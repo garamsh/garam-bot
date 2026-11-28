@@ -39,6 +39,11 @@ type Config struct {
 	Issuer string
 	// Pods reads the Pod a credential is bound to, which must be a live Pod of the issuer (ISS-1).
 	Pods Pods
+	// Serving, where set, says whether the gateway may serve no pair now, while its successor is not yet
+	// trusted: every call is then answered 503 with Retry-After. Nil, it always may.
+	Serving interface {
+		Pending() (time.Duration, bool)
+	}
 	// Record receives each forwarded call's usage (USE-1). It is called once per call, as its answer
 	// ends, and must not block.
 	Record func(Usage)
@@ -160,6 +165,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path, below := strings.CutPrefix(r.URL.EscapedPath(), g.cfg.BasePath)
 	if !below {
 		path = ""
+	}
+	if g.cfg.Serving != nil {
+		if wait, pending := g.cfg.Serving.Pending(); pending {
+			w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			const reason = "the gateway's serving certificate is not yet trusted"
+			if strings.HasPrefix(path, gateway.PathPrefix) {
+				writeError(answer, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, reason)
+			} else {
+				writeProvider(answer, http.StatusServiceUnavailable, gateway.ErrorAPI, reason)
+			}
+			return
+		}
 	}
 	if strings.HasPrefix(path, gateway.PathPrefix) {
 		g.issue(answer, r, path)

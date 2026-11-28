@@ -102,12 +102,20 @@ const (
 	connectorPod     = "garam-connector-0"
 	connectorPodUID  = "connector-pod-uid"
 	connectorAccount = "garam-connector"
+	// connectorSub is the sub of the connector's credentials.
+	connectorSub = "system:serviceaccount:garam-system:garam-connector"
 )
 
 // boundTo is the kubernetes.io claim of a projected token of sub's ServiceAccount, bound to the Pod pod
 // of uid. An empty pod binds it to none.
 func boundTo(sub, pod, uid string) map[string]any {
-	namespace, name, _ := strings.Cut(strings.TrimPrefix(sub, "system:serviceaccount:"), ":")
+	namespace, _, _ := strings.Cut(strings.TrimPrefix(sub, "system:serviceaccount:"), ":")
+	return boundIn(namespace, sub, pod, uid)
+}
+
+// boundIn is boundTo's claim, naming namespace as the one the token is bound in.
+func boundIn(namespace, sub, pod, uid string) map[string]any {
+	_, name, _ := strings.Cut(strings.TrimPrefix(sub, "system:serviceaccount:"), ":")
 	claim := map[string]any{"namespace": namespace, "serviceaccount": map[string]any{"name": name}}
 	if pod != "" {
 		claim["pod"] = map[string]any{"name": pod, "uid": uid}
@@ -135,15 +143,15 @@ func (p *podsServer) Pod(_ context.Context, namespace, name string) (modelgatewa
 	return pod, ok, nil
 }
 
-// put holds pod as namespace/name, or deletes it where pod is nil.
-func (p *podsServer) put(namespace, name string, pod *modelgateway.Pod) {
+// put holds pod as the connector's Pod in namespace, or deletes it where pod is nil.
+func (p *podsServer) put(namespace string, pod *modelgateway.Pod) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if pod == nil {
-		delete(p.pods, namespace+"/"+name)
+		delete(p.pods, namespace+"/"+connectorPod)
 		return
 	}
-	p.pods[namespace+"/"+name] = *pod
+	p.pods[namespace+"/"+connectorPod] = *pod
 }
 
 func (p *podsServer) failing(fail bool) {
@@ -252,7 +260,7 @@ func (r *rig) modelToken(t *testing.T, key *ecdsa.PrivateKey, bot gateway.TokenR
 	body, err := json.Marshal(bot)
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, gateway.TokensPath, bytes.NewReader(body))
-	cred := credential(t, key, connectorKey, apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock())
+	cred := credential(t, key, connectorKey, apiIssuer, connectorSub, r.clock())
 	request.Header.Set(gateway.HeaderAuthorization, "Bearer "+cred)
 	answer := httptest.NewRecorder()
 	r.gateway.ServeHTTP(answer, request)
@@ -299,14 +307,13 @@ func TestIssue_ReadsTheAPIServersKeysAgainForAKeyItDoesNotHoldOnlyAfterAWhile(t 
 	first, rotated := newKey(t), newKey(t)
 	api := &apiServer{keys: map[string]*ecdsa.PrivateKey{"first": first}}
 	r := newRig(t, api)
-	const sub = "system:serviceaccount:garam-system:garam-connector"
-	status, _ := r.issue(t, credential(t, first, "first", apiIssuer, sub, r.clock()))
+	status, _ := r.issue(t, credential(t, first, "first", apiIssuer, connectorSub, r.clock()))
 	require.Equal(t, http.StatusOK, status, "control: a credential of a key the API server holds")
 	reads := api.readCount()
 
 	// The API server rotates to a key the gateway has not read.
 	api.set("rotated", rotated, false)
-	signed := credential(t, rotated, "rotated", apiIssuer, sub, r.clock())
+	signed := credential(t, rotated, "rotated", apiIssuer, connectorSub, r.clock())
 	status, _ = r.issue(t, signed)
 	assert.Equal(t, http.StatusUnauthorized, status, "within 10 s of a read, a key not held is refused")
 	assert.Equal(t, reads, api.readCount(), "within 10 s of a read, a key not held reads the API server again")
@@ -315,7 +322,7 @@ func TestIssue_ReadsTheAPIServersKeysAgainForAKeyItDoesNotHoldOnlyAfterAWhile(t 
 	assert.Equal(t, http.StatusOK, status, "a while later, the rotated key's credential is refused: %+v", refusal)
 	assert.Equal(t, reads+1, api.readCount(), "a key not held is read once")
 
-	unknown := credential(t, newKey(t), "unknown", apiIssuer, sub, r.clock())
+	unknown := credential(t, newKey(t), "unknown", apiIssuer, connectorSub, r.clock())
 	for range 3 {
 		status, _ = r.issue(t, unknown)
 		assert.Equal(t, http.StatusUnauthorized, status)
@@ -327,7 +334,7 @@ func TestIssue_AnswersUnreadableKeys503AndRefusesNoCredentialForThem(t *testing.
 	key := newKey(t)
 	api := &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}, fail: true}
 	r := newRig(t, api)
-	cred := credential(t, key, "k", apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock())
+	cred := credential(t, key, "k", apiIssuer, connectorSub, r.clock())
 	status, refusal := r.issue(t, cred)
 	assert.Equal(t, http.StatusServiceUnavailable, status)
 	assert.Equal(t, gateway.CodeTemporarilyUnavailable, refusal.Error)
@@ -344,7 +351,7 @@ func TestIssue_TakesTheConnectorsServiceAccountAlone(t *testing.T) {
 	key := newKey(t)
 	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}})
 	for sub, want := range map[string]int{
-		"system:serviceaccount:garam-system:garam-connector":   http.StatusOK,
+		connectorSub: http.StatusOK,
 		"system:serviceaccount:garam-system:another":           http.StatusForbidden,
 		"system:serviceaccount:garam-system:garam-connector-x": http.StatusForbidden,
 		"system:serviceaccount:garam-system2:garam-connector":  http.StatusForbidden,
@@ -357,27 +364,26 @@ func TestIssue_TakesTheConnectorsServiceAccountAlone(t *testing.T) {
 		status, _ := r.issue(t, credential(t, key, "k", apiIssuer, sub, r.clock()))
 		assert.Equal(t, want, status, "%s", sub)
 	}
-	status, _ := r.issue(t, credential(t, key, "k", "https://another.issuer", "system:serviceaccount:garam-system:garam-connector", r.clock()))
+	status, _ := r.issue(t, credential(t, key, "k", "https://another.issuer", connectorSub, r.clock()))
 	assert.Equal(t, http.StatusUnauthorized, status, "a credential of another issuer than the API server's")
 }
 
 func TestIssue_TakesACredentialOfALivePodOfTheIssuerAlone(t *testing.T) {
 	key := newKey(t)
 	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}})
-	const sub = "system:serviceaccount:garam-system:garam-connector"
 	boundAs := func(account, pod, uid string) string {
 		t.Helper()
 		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
 			(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), "k"))
 		require.NoError(t, err)
 		raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-			Issuer: apiIssuer, Subject: sub, Audience: jwt.Audience{gateway.Audience},
+			Issuer: apiIssuer, Subject: connectorSub, Audience: jwt.Audience{gateway.Audience},
 			IssuedAt: jwt.NewNumericDate(r.clock()), Expiry: jwt.NewNumericDate(r.clock().Add(10 * time.Minute)),
 		}).Claims(boundTo(account, pod, uid)).Serialize()
 		require.NoError(t, err)
 		return raw
 	}
-	bound := func(pod, uid string) string { return boundAs(sub, pod, uid) }
+	bound := func(pod, uid string) string { return boundAs(connectorSub, pod, uid) }
 	status, _ := r.issue(t, bound(connectorPod, connectorPodUID))
 	require.Equal(t, http.StatusOK, status, "control: a credential bound to a live Pod of the connector's")
 	for name, cred := range map[string]string{
@@ -393,7 +399,7 @@ func TestIssue_TakesACredentialOfALivePodOfTheIssuerAlone(t *testing.T) {
 	}
 
 	// The Pod is deleted: its credential is taken while its live read is fresh, and refused after.
-	r.pods.put("garam-system", connectorPod, nil)
+	r.pods.put("garam-system", nil)
 	status, _ = r.issue(t, bound(connectorPod, connectorPodUID))
 	assert.Equal(t, http.StatusOK, status, "within 10 s of a live read, the Pod is not read again")
 	r.advance(10 * time.Second)
@@ -402,12 +408,14 @@ func TestIssue_TakesACredentialOfALivePodOfTheIssuerAlone(t *testing.T) {
 	assert.Equal(t, gateway.CodeInvalidCredential, refusal.Error)
 
 	// A Pod of the same name and UID that runs under another ServiceAccount.
-	r.pods.put("garam-system", connectorPod, &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: "another"})
+	r.pods.put("garam-system", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: "another"})
+	r.advance(10 * time.Second)
 	status, _ = r.issue(t, bound(connectorPod, connectorPodUID))
 	assert.Equal(t, http.StatusUnauthorized, status, "a credential of a Pod of another ServiceAccount")
 
 	// The API server cannot be read: the credential is not refused, and the call is answered 503.
-	r.pods.put("garam-system", connectorPod, &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
+	r.pods.put("garam-system", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
+	r.advance(10 * time.Second)
 	r.pods.failing(true)
 	status, refusal = r.issue(t, bound(connectorPod, connectorPodUID))
 	assert.Equal(t, http.StatusServiceUnavailable, status, "a Pod that cannot be read")
@@ -465,9 +473,9 @@ func credentialLiving(t *testing.T, key *ecdsa.PrivateKey, kid string, issuedAt,
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), kid))
 	require.NoError(t, err)
 	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: apiIssuer, Subject: "system:serviceaccount:garam-system:garam-connector",
+		Issuer: apiIssuer, Subject: connectorSub,
 		Audience: jwt.Audience{gateway.Audience}, IssuedAt: jwt.NewNumericDate(issuedAt), Expiry: jwt.NewNumericDate(expiry),
-	}).Claims(boundTo("system:serviceaccount:garam-system:garam-connector", connectorPod, connectorPodUID)).Serialize()
+	}).Claims(boundTo(connectorSub, connectorPod, connectorPodUID)).Serialize()
 	require.NoError(t, err)
 	return raw
 }
@@ -488,11 +496,11 @@ func TestIssue_StopsTakingAKeyTheAPIServerDroppedOnceItsKeysAreFresh(t *testing.
 	key := newKey(t)
 	api := &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key, "other": newKey(t)}}
 	r := newRig(t, api)
-	status, _ := r.issue(t, credential(t, key, "k", apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock()))
+	status, _ := r.issue(t, credential(t, key, "k", apiIssuer, connectorSub, r.clock()))
 	require.Equal(t, http.StatusOK, status, "control")
 	api.drop("k")
 	r.advance(5*time.Minute + time.Second)
-	status, _ = r.issue(t, credential(t, key, "k", apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock()))
+	status, _ = r.issue(t, credential(t, key, "k", apiIssuer, connectorSub, r.clock()))
 	assert.Equal(t, http.StatusUnauthorized, status, "a key the API server no longer holds is taken past keysFresh")
 }
 
@@ -675,7 +683,7 @@ func TestIssue_ReadsTheKeysForEveryCallerWaitingEvenWhenTheFirstHangsUp(t *testi
 	gate := make(chan struct{})
 	api := &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}, gate: gate}
 	r := newRig(t, api)
-	cred := credential(t, key, "k", apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock())
+	cred := credential(t, key, "k", apiIssuer, connectorSub, r.clock())
 	issue := func(ctx context.Context) int {
 		body, err := json.Marshal(bot("ns", "bot", "uid"))
 		require.NoError(t, err)
@@ -725,7 +733,7 @@ func TestRefusals_NameNoCredentialAndNoToken(t *testing.T) {
 	server := httptest.NewServer(r.gateway)
 	t.Cleanup(server.Close)
 	other := newKey(t)
-	unknown := credential(t, other, connectorKey, apiIssuer, "system:serviceaccount:garam-system:garam-connector", r.clock())
+	unknown := credential(t, other, connectorKey, apiIssuer, connectorSub, r.clock())
 	status, refusal := r.issue(t, unknown)
 	require.Equal(t, http.StatusUnauthorized, status)
 	raw, err := json.Marshal(refusal)
@@ -741,4 +749,83 @@ func TestRefusals_NameNoCredentialAndNoToken(t *testing.T) {
 		assert.NotContains(t, strings.Join(value, ","), forged[len(forged)-20:], "the header %s names the token", name)
 	}
 	assert.NotContains(t, string(body), forged[len(forged)-20:], "the model surface's refusal names the token")
+}
+
+func TestIssue_RefusesACredentialBoundInAnotherNamespaceThanItsSub(t *testing.T) {
+	key := newKey(t)
+	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}})
+	signed := func(namespace string) string {
+		t.Helper()
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
+			(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), "k"))
+		require.NoError(t, err)
+		raw, err := jwt.Signed(signer).Claims(jwt.Claims{
+			Issuer: apiIssuer, Subject: connectorSub,
+			Audience: jwt.Audience{gateway.Audience},
+			IssuedAt: jwt.NewNumericDate(r.clock()), Expiry: jwt.NewNumericDate(r.clock().Add(10 * time.Minute)),
+		}).Claims(boundIn(namespace, connectorSub, connectorPod, connectorPodUID)).Serialize()
+		require.NoError(t, err)
+		return raw
+	}
+	status, _ := r.issue(t, signed("garam-system"))
+	require.Equal(t, http.StatusOK, status, "control: bound in its sub's namespace")
+	r.pods.put("another-ns", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
+	status, refusal := r.issue(t, signed("another-ns"))
+	assert.Equal(t, http.StatusUnauthorized, status, "bound in another namespace than its sub")
+	assert.Equal(t, gateway.CodeInvalidCredential, refusal.Error)
+}
+
+func TestIssue_ReadsAGonePodOnceWithinItsFreshness(t *testing.T) {
+	key := newKey(t)
+	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}})
+	r.pods.put("garam-system", nil)
+	cred := credential(t, key, "k", apiIssuer, connectorSub, r.clock())
+
+	status, _ := r.issue(t, cred)
+	assert.Equal(t, http.StatusUnauthorized, status, "a credential of a gone Pod")
+	reads := r.pods.readCount()
+	for range 4 {
+		status, _ := r.issue(t, cred)
+		assert.Equal(t, http.StatusUnauthorized, status)
+	}
+	assert.Equal(t, reads, r.pods.readCount(), "a gone Pod's refusal is kept within 10 s, and the Pod is not read again")
+	r.advance(10 * time.Second)
+	_, _ = r.issue(t, cred)
+	assert.Equal(t, reads+1, r.pods.readCount(), "control: the Pod is read again once its refusal is not fresh")
+}
+
+// pendingServing is a serving certificate that may serve no pair for wait.
+type pendingServing struct{ wait time.Duration }
+
+func (p pendingServing) Pending() (time.Duration, bool) { return p.wait, p.wait > 0 }
+
+func TestGateway_AnswersEveryCall503WhileItsServingCertificateIsNotYetTrusted(t *testing.T) {
+	key := newKey(t)
+	pending := func(c *modelgateway.Config) { c.Serving = pendingServing{wait: 90*time.Second + time.Millisecond} }
+	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}}, pending)
+	cred := credential(t, key, "k", apiIssuer, connectorSub, r.clock())
+
+	request := httptest.NewRequest(http.MethodPost, gateway.TokensPath, strings.NewReader(`{}`))
+	request.Header.Set(gateway.HeaderAuthorization, "Bearer "+cred)
+	answer := httptest.NewRecorder()
+	r.gateway.ServeHTTP(answer, request)
+	assert.Equal(t, http.StatusServiceUnavailable, answer.Code, "the issue surface")
+	assert.Equal(t, "91", answer.Header().Get(gateway.HeaderRetryAfter), "Retry-After, rounded up to the second")
+	var refusal gateway.ErrorBody
+	require.NoError(t, json.Unmarshal(answer.Body.Bytes(), &refusal))
+	assert.Equal(t, gateway.CodeTemporarilyUnavailable, refusal.Error)
+	assert.Zero(t, r.pods.readCount(), "no credential is checked")
+
+	request = httptest.NewRequest(http.MethodPost, gateway.MessagesPath, strings.NewReader(messages))
+	request.Header.Set(gateway.HeaderAuthorization, "Bearer a-model-token")
+	answer = httptest.NewRecorder()
+	r.gateway.ServeHTTP(answer, request)
+	assert.Equal(t, http.StatusServiceUnavailable, answer.Code, "the model surface")
+	assert.Equal(t, "91", answer.Header().Get(gateway.HeaderRetryAfter))
+	assert.Contains(t, answer.Body.String(), `"api_error"`, "answered as the provider answers")
+
+	served := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}},
+		func(c *modelgateway.Config) { c.Serving = pendingServing{} })
+	status, _ := served.issue(t, credential(t, key, "k", apiIssuer, connectorSub, served.clock()))
+	assert.Equal(t, http.StatusOK, status, "control: a gateway whose pair may be served answers")
 }

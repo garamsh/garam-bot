@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -121,13 +122,9 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	cfg.Keys = apiServerKeys{botkube.Keys{Kube: kube}}
 	cfg.SigningKeys = gatewaykube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
 	cfg.Pods = gatewaykube.Pods{Kube: kube}
-	gateway, err := modelgateway.New(ctx, cfg)
-	if err != nil {
-		return err
-	}
 	serving, err := modelgateway.NewServing(modelgateway.ServingConfig{
 		Store:    gatewaykube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
-		Trust:    botkube.TrustStore{Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: trustKey},
+		Trust:    gatewaykube.TrustConfigMap{Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: trustKey},
 		DNSNames: serviceNames(o.service, o.namespace), Log: log,
 	})
 	if err != nil {
@@ -137,6 +134,11 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		return fmt.Errorf("load the serving certificate: %w", err)
 	}
 	go serving.Run(ctx)
+	cfg.Serving = serving
+	gateway, err := modelgateway.New(ctx, cfg)
+	if err != nil {
+		return err
+	}
 	metricsListener, err := net.Listen("tcp", o.metricsAddress)
 	if err != nil {
 		return fmt.Errorf("listen for metrics: %w", err)
@@ -172,6 +174,9 @@ func configOf(o options, record func(modelgateway.Usage)) (modelgateway.Config, 
 			"--provider-key-file is required: a gateway with no key serves no model call (KEY-2)")
 	case o.issuer == "" || o.namespace == "" || o.service == "":
 		return modelgateway.Config{}, nil, errors.New("--issuer, --namespace and --service are required")
+	case !strings.HasPrefix(o.issuer, o.namespace+"/"):
+		return modelgateway.Config{}, nil, errors.New(
+			"--issuer is a ServiceAccount of --namespace: the gateway reads the issuer's Pods in its own namespace alone")
 	}
 	upstream, err := url.Parse(o.upstream)
 	if err != nil || upstream.Scheme != "https" || upstream.Host == "" || upstream.User != nil {
