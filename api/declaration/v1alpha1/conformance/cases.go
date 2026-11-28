@@ -36,6 +36,15 @@ func secrets(ref string) string {
 	return bot("  permissions: {secrets: [\"" + ref + "\"]}\n")
 }
 
+// tool returns a Bot whose permissions name the one tool entry, a YAML flow-mapping body, and the
+// secret reference deploy-key/token.
+func tool(entry string) string {
+	return bot("  permissions: {secrets: [deploy-key/token], tools: [{name: deploy, " + entry + "}]}\n")
+}
+
+// federated is a federated credential every TOOL-1 case that changes another field starts from.
+const federated = "federated: {tokenURL: \"https://sts.example.com/v1/token\", audience: sts.example.com, scope: \"repo:read deploy\"}"
+
 // metadata returns the minimal Bot with fields, a YAML flow-mapping body, added to its metadata.
 func metadata(fields string) string {
 	return strings.Replace(bot(""), "{name: mira}", "{name: mira, "+fields+"}", 1)
@@ -157,6 +166,40 @@ func Cases() []Case {
 			Manifest: secrets("deploy-key/" + strings.Repeat("k", 254))},
 		{Requirement: "SEC-2", Name: "a reference resolves in the object's namespace",
 			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},
+
+		{Requirement: "TOOL-1", Name: "a tool by secretRef is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated tool is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com:8443/mcp\", " + federated)},
+		{Requirement: "TOOL-1", Name: "a tool with no credential, the garam mode, is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com/deploy\"")},
+		{Requirement: "TOOL-1", Name: "a tool named alone is admitted", Admit: true,
+			Manifest: bot("  permissions: {tools: [{name: deploy}]}\n")},
+		{Requirement: "TOOL-1", Name: "a secretRef outside permissions.secrets is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: other-key/token")},
+		{Requirement: "TOOL-1", Name: "a secretRef with no permissions.secrets is refused",
+			Manifest: bot("  permissions: {tools: [{name: deploy, server: \"https://mcp.example.com\", secretRef: deploy-key/token}]}\n")},
+		{Requirement: "TOOL-1", Name: "a tool with both credentials is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token, " + federated)},
+		{Requirement: "TOOL-1", Name: "a secretRef with no server is refused", Manifest: tool("secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated tool with no server is refused", Manifest: tool(federated)},
+		{Requirement: "TOOL-1", Name: "a server that is not https is refused",
+			Manifest: tool("server: \"http://mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server with a query is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy?key=x\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server with credentials is refused",
+			Manifest: tool("server: \"https://user:secret@mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated credential with no token URL is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {audience: sts.example.com}")},
+		{Requirement: "TOOL-1", Name: "a federated credential with no audience is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\"}")},
+		{Requirement: "TOOL-1", Name: "an audience with a space is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: \"a b\"}")},
+		{Requirement: "TOOL-1", Name: "a scope with a quote is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: a, scope: \"repo\\\"\"}")},
+
+		{Requirement: "TOOL-2", Name: "a tool's credential reaches its server alone",
+			Pending: "a reader suite; the first reader is the tool proxy at a place, interface 8"},
 
 		{Requirement: "WS-1", Name: "a second Exclusive claim on a Workspace does not attach it",
 			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},

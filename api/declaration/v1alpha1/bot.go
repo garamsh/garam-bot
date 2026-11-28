@@ -14,7 +14,7 @@ import (
 // +kubebuilder:printcolumn:name="Placement",type=string,JSONPath=`.spec.placement`
 // +kubebuilder:printcolumn:name="Running",type=string,JSONPath=`.status.conditions[?(@.type=="Running")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.1.1"
+// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.2.0"
 type Bot struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -148,6 +148,8 @@ const (
 )
 
 // Permissions are what the bot may do, enforced where the bot acts.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.tools) || self.tools.all(t, !has(t.secretRef) || (has(self.secrets) && t.secretRef in self.secrets))",message="a tool's secretRef is one of permissions.secrets"
 type Permissions struct {
 	// Tools are the tools the bot may call, each named once.
 	// +optional
@@ -170,12 +172,53 @@ type Permissions struct {
 	Egress []EgressPermission `json:"egress,omitempty"`
 }
 
-// ToolPermission is one tool the bot may call.
+// ToolPermission is one tool the bot may call: an MCP server, and the credential the place adds to
+// each call to it (TOOL-1). A tool with no credential is the garam mode.
+//
+// +kubebuilder:validation:XValidation:rule="!(has(self.secretRef) && has(self.federated))",message="a tool takes at most one of secretRef and federated"
+// +kubebuilder:validation:XValidation:rule="!(has(self.secretRef) || has(self.federated)) || has(self.server)",message="a tool with a credential names its server"
 type ToolPermission struct {
 	// Name is the tool's name.
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
+
+	// Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL with no
+	// credentials, query or fragment.
+	// +optional
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
+	Server string `json:"server,omitempty"`
+
+	// SecretRef is the Secret key whose value is the bearer token the place sends the server. It is
+	// one of permissions.secrets.
+	// +optional
+	SecretRef SecretKeyRef `json:"secretRef,omitempty"`
+
+	// Federated is the exchange at the tool's issuer that gives the token the place sends the server.
+	// +optional
+	Federated *FederatedCredential `json:"federated,omitempty"`
+}
+
+// FederatedCredential is an RFC 8693 token exchange at a tool's own issuer: the place presents a
+// token of the bot's own identity, issued for Audience, and sends the server the token it is given.
+type FederatedCredential struct {
+	// TokenURL is the issuer's token endpoint: an https URL with no credentials, query or fragment.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
+	TokenURL string `json:"tokenURL"`
+
+	// Audience is the audience the bot's token is issued for, and the one the exchange names.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[\x21-\x7e]+$`
+	Audience string `json:"audience"`
+
+	// Scope is the scope the exchange asks for, space-separated scope tokens as RFC 6749 spells them.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$`
+	Scope string `json:"scope,omitempty"`
 }
 
 // EgressPermission is one host the bot may reach.

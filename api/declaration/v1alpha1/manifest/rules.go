@@ -3,6 +3,7 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,35 @@ var rules = map[string]func(self any) bool{
 		for _, name := range []string{"cpu", "memory", "disk"} {
 			value, err := resource.ParseQuantity(fmt.Sprint(object[name]))
 			if err != nil || value.Sign() <= 0 {
+				return false
+			}
+		}
+
+		return true
+	},
+	"!(has(self.secretRef) && has(self.federated))": func(self any) bool {
+		object, _ := self.(map[string]any)
+		_, secretRef := object["secretRef"]
+		_, federated := object["federated"]
+
+		return !secretRef || !federated
+	},
+	"!(has(self.secretRef) || has(self.federated)) || has(self.server)": func(self any) bool {
+		object, _ := self.(map[string]any)
+		_, secretRef := object["secretRef"]
+		_, federated := object["federated"]
+		_, server := object["server"]
+
+		return !secretRef && !federated || server
+	},
+	"!has(self.tools) || self.tools.all(t, !has(t.secretRef) || (has(self.secrets) && t.secretRef in self.secrets))": func(self any) bool {
+		object, _ := self.(map[string]any)
+		tools, _ := object["tools"].([]any)
+		secrets, _ := object["secrets"].([]any)
+		for _, tool := range tools {
+			entry, _ := tool.(map[string]any)
+			ref, ok := entry["secretRef"]
+			if ok && !slices.Contains(secrets, ref) {
 				return false
 			}
 		}
