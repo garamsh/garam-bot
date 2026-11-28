@@ -158,9 +158,32 @@ func (g *Gateway) Usage() []Usage {
 	return slices.Clone(g.usage)
 }
 
+// surfaces are which of the two surfaces a handler serves.
+type surfaces int
+
+const (
+	bothSurfaces surfaces = iota
+	modelSurface
+	issueSurface
+)
+
 // ServeHTTP serves the issue surface below PathPrefix and the model surface at its paths, both below
 // BasePath. Paths are compared as the request carries them (T-2).
-func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.serve(w, r, bothSurfaces) }
+
+// ModelSurface serves the model surface alone, for a gateway whose issue surface has a base URL of its
+// own (T-2): it answers the issue surface's paths as any path it does not name (MOD-3).
+func (g *Gateway) ModelSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, modelSurface) })
+}
+
+// IssueSurface serves the issue surface alone, below its own base URL (T-2): it answers a path not below
+// PathPrefix 404 not_found.
+func (g *Gateway) IssueSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, issueSurface) })
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, served surfaces) {
 	answer := &started{ResponseWriter: w}
 	defer func() {
 		v := recover()
@@ -177,11 +200,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !below {
 		path = ""
 	}
-	if strings.HasPrefix(path, v1alpha1.PathPrefix) {
+	switch issuePath := strings.HasPrefix(path, v1alpha1.PathPrefix); {
+	case issuePath && served != modelSurface:
 		g.issue(answer, r, path)
-		return
+	case served == issueSurface:
+		writeError(answer, http.StatusNotFound, v1alpha1.CodeNotFound, "no call of the issue surface")
+	default:
+		g.model(answer, r, path)
 	}
-	g.model(answer, r, path)
 }
 
 // started notes whether an answer has begun, so a failure after it is not answered into it.

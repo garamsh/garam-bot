@@ -32,9 +32,12 @@ import (
 
 // The environment a run is given.
 const (
-	EnvBaseURL   = "CONFORMANCE_BASE_URL"
-	EnvTrustFile = "CONFORMANCE_TRUST_FILE"
-	EnvFixture   = "CONFORMANCE_FIXTURE"
+	EnvBaseURL = "CONFORMANCE_BASE_URL"
+	// EnvIssueBaseURL is the issue surface's base URL, where the gateway serves it apart from the model
+	// surface's (T-2). Empty is EnvBaseURL's.
+	EnvIssueBaseURL = "CONFORMANCE_ISSUE_BASE_URL"
+	EnvTrustFile    = "CONFORMANCE_TRUST_FILE"
+	EnvFixture      = "CONFORMANCE_FIXTURE"
 	// EnvProfile is the profile the gateway is run in, `place` or `model` (PRO-1, PRO-2). Empty is
 	// `place`.
 	EnvProfile = "CONFORMANCE_PROFILE"
@@ -42,10 +45,13 @@ const (
 
 var (
 	baseURL string
-	client  *http.Client
-	fixture []string
-	place   bool
-	bots    atomic.Int32
+	// issueBaseURL is the issue surface's base URL, and apart whether it differs from baseURL (T-2).
+	issueBaseURL string
+	apart        bool
+	client       *http.Client
+	fixture      []string
+	place        bool
+	bots         atomic.Int32
 )
 
 func TestMain(m *testing.M) {
@@ -58,6 +64,15 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	place = profile != "model"
+	issueBaseURL = strings.TrimRight(os.Getenv(EnvIssueBaseURL), "/")
+	apart = issueBaseURL != "" && issueBaseURL != baseURL
+	if issueBaseURL == "" {
+		issueBaseURL = baseURL
+	}
+	if apart && !place {
+		fmt.Fprintf(os.Stderr, "%s is the place profile's: a gateway of the model profile serves no issue surface\n", EnvIssueBaseURL)
+		os.Exit(2)
+	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(trust)
 	client = &http.Client{
@@ -168,11 +183,22 @@ type answer struct {
 	body   []byte
 }
 
-// request is a call of path below the base URL. A path is sent as it is written, neither cleaned nor
+// request is a call of path below the base URL of the surface the path is of: the issue surface's
+// below PathPrefix, the model surface's otherwise. A path is sent as it is written, neither cleaned nor
 // decoded (T-2).
 func request(t *testing.T, method, path, authorization string, body io.Reader, header http.Header) *http.Request {
 	t.Helper()
-	r, err := http.NewRequest(method, baseURL+path, body)
+	base := baseURL
+	if strings.HasPrefix(path, v1alpha1.PathPrefix) {
+		base = issueBaseURL
+	}
+	return requestAt(t, base, method, path, authorization, body, header)
+}
+
+// requestAt is a call of path below base.
+func requestAt(t *testing.T, base, method, path, authorization string, body io.Reader, header http.Header) *http.Request {
+	t.Helper()
+	r, err := http.NewRequest(method, base+path, body)
 	require.NoError(t, err)
 	for name, values := range header {
 		r.Header[name] = values
@@ -370,6 +396,31 @@ func TestServer(t *testing.T) {
 		wantCode(t, issueRaw(t, "", bad), http.StatusUnauthorized, v1alpha1.CodeInvalidCredential)
 		wantCode(t, issueRaw(t, credential(t, "--issuer", "another-issuer"), bad), http.StatusForbidden, v1alpha1.CodeForbidden)
 		wantCode(t, issueRaw(t, credential(t), bad), http.StatusBadRequest, v1alpha1.CodeInvalid)
+	})
+	t.Run("T-2/a gateway serving the issue surface apart answers each surface's paths on the other's base URL as no path of its own", func(t *testing.T) {
+		placeProfile(t)
+		if !apart {
+			t.Skip("T-2: this run serves both surfaces below one base URL")
+		}
+		bot := newBot()
+		encoded, err := json.Marshal(bot)
+		require.NoError(t, err)
+		issueHeader := http.Header{"Content-Type": {"application/json"}}
+		cred := "Bearer " + credential(t)
+		atModel := send(t, requestAt(t, baseURL, http.MethodPost, v1alpha1.TokensPath, cred, bytes.NewReader(encoded), issueHeader))
+		wantProvider(t, atModel, http.StatusUnauthorized, v1alpha1.ErrorAuthentication)
+		token := tokenFor(t, bot)
+		authorization, header := headerOf(token.Token, issueHeader)
+		atModel = send(t, requestAt(t, baseURL, http.MethodPost, v1alpha1.TokensPath, authorization, bytes.NewReader(encoded), header))
+		wantProvider(t, atModel, http.StatusNotFound, v1alpha1.ErrorNotFound)
+
+		before := len(upstream(t))
+		authorization, header = headerOf(token.Token, nil)
+		atIssue := send(t, requestAt(t, issueBaseURL, http.MethodPost, v1alpha1.MessagesPath, authorization, bytes.NewReader(message), header))
+		wantCode(t, atIssue, http.StatusNotFound, v1alpha1.CodeNotFound)
+		assert.Len(t, upstream(t), before, "a model call at the issue surface's base URL reaches the upstream")
+		assert.Equal(t, http.StatusOK, call(t, token.Token, v1alpha1.MessagesPath, nil).status,
+			"control: the model call is forwarded below the model surface's base URL")
 	})
 	t.Run("T-4/the Bearer scheme is taken in any case", func(t *testing.T) {
 		bot := newBot()

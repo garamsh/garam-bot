@@ -5,7 +5,7 @@
 package v1alpha1
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).
-const SpecRelease = "0.1.0"
+const SpecRelease = "0.2.0"
 
 // Version is the version of the protocol these names speak.
 const Version = "model-gateway/v1alpha1"
@@ -37,7 +37,8 @@ const (
 	CodeInvalidCredential Code = "invalid_credential"
 	// CodeForbidden is a credential naming no issuer the gateway serves (ISS-1).
 	CodeForbidden Code = "forbidden"
-	// CodeNotFound is a path below PathPrefix that is no call of the issue surface (ISS-3).
+	// CodeNotFound is a path below PathPrefix that is no call of the issue surface (ISS-3), or, where the
+	// issue surface is served apart, a path of its base URL not below PathPrefix (T-2).
 	CodeNotFound Code = "not_found"
 	// CodeTemporarilyUnavailable is a 429 past a limit, or a 503 the gateway cannot answer now.
 	CodeTemporarilyUnavailable Code = "temporarily_unavailable"

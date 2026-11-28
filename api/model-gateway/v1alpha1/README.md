@@ -27,7 +27,7 @@ The normative specification of garam-bot's interface 5, the model gateway, at ve
 | Implementation | Place | Profiles | State |
 |---|---|---|---|
 | `gatewayfake` | none: it issues and checks its own tokens, forwards to an upstream it is given with a key it is given, and records each model request it forwards | model, place | the reference implementation, built, passing the server suite in both profiles; the stub interface 2's MODEL-1 case runs against |
-| `operator/cmd/model-gateway` | a user's cluster, beside the connector | model, place | first production implementation; to build (garam-bot#1211) |
+| `operator/cmd/model-gateway` | a user's cluster, beside the connector | model, place | first production implementation, built, passing the server suite in both profiles (garam-bot#1306, #1310) |
 | `ai.garam.sh` | garam's cloud | model | garam's implementation, to build (garam ADR-0190); its token is garam's exchange of a bot's token, which TOKEN-1 admits (garam ADR-0195) |
 
 ## Profiles
@@ -38,11 +38,15 @@ The normative specification of garam-bot's interface 5, the model gateway, at ve
 ## Transport
 
 - **T-1.** The gateway MUST serve HTTPS, TLS 1.2 at least. A caller MUST verify the gateway's certificate against the trust its place gives it.
-- **T-2.** Both surfaces are below the base URL interface 2's `model.baseUrl` names, whose path MAY be empty or a path of its own:
-  - the model surface at the provider's own paths below it, so `/v1/messages` is `<base>/v1/messages`;
-  - the issue surface below `<base>/model-gateway/v1alpha1/`, `PathPrefix`.
+- **T-2.** Each surface is below a base URL, whose path MAY be empty or a path of its own:
+  - the model surface below the base URL interface 2's `model.baseUrl` names, at the provider's own paths, so `/v1/messages` is `<base>/v1/messages`;
+  - the issue surface below `<issue base>/model-gateway/v1alpha1/`, `PathPrefix`, where `<issue base>` is the base URL the place gives its issuer.
 
-  A path is compared as the request carries it, byte for byte, neither decoded nor cleaned.
+  `<issue base>` is the model surface's base URL, or MAY differ from it in port alone, so a place can admit the issuer alone to the issue surface at the network (release 0.2.0). Where the two differ:
+  - the model surface's base URL answers the issue surface's paths as any path it does not name (MOD-3);
+  - the issue surface's base URL answers a path not below `PathPrefix` 404 `not_found`, and forwards it nowhere.
+
+  An issuer calls the issue surface below the base URL its place gives it, never one it derives from `model.baseUrl`. A path is compared as the request carries it, byte for byte, neither decoded nor cleaned.
 - **T-3.** Bodies of the issue surface are JSON, and a request body is exactly one object. The gateway MUST answer 400 `invalid` to a request body that names a member it does not know, names a member twice, or carries anything after its object. Member names are compared case-sensitively, so `NAMESPACE` is a member it does not know. Both sides MUST ignore a member they do not know in an answer.
   - Every refusal of the issue surface is `ErrorBody`, `{"error": <code>, "error_description": <text>}`, with one of `Code`'s codes. A failure of the gateway's own is answered 503 `temporarily_unavailable`.
 - **T-4.** A caller's token or credential is `Authorization: Bearer <value>`. The scheme is case-insensitive (RFC 6750), so `bearer` is taken as `Bearer` is.
@@ -59,7 +63,7 @@ The normative specification of garam-bot's interface 5, the model gateway, at ve
 | 400 | `invalid` | A body or member the specification refuses (T-3, ISS-2) |
 | 401 | `invalid_credential` | The issuer's credential is missing, does not verify, has expired, names another audience, or lives longer than an hour (ISS-1) |
 | 403 | `forbidden` | The credential verifies and names no issuer the gateway serves (ISS-1) |
-| 404 | `not_found` | A path below `PathPrefix` that is no call of this table (ISS-3) |
+| 404 | `not_found` | A path below `PathPrefix` that is no call of this table (ISS-3), or, where the issue surface is served apart, a path not below `PathPrefix` (T-2) |
 | 405 | `invalid` | A method other than `POST` to `model-tokens` (ISS-3) |
 | 429 | `temporarily_unavailable` | The issuer's limit is reached: try again after `Retry-After` (LIMIT-2) |
 | 503 | `temporarily_unavailable` | The gateway cannot answer now: try again after `Retry-After` where it is given |
@@ -170,6 +174,7 @@ The surface is the provider's own API, passed through. This release names one pr
 
   A new version is served at a new path, beside the earlier one while callers move.
 - **A new requirement of the gateway** that no conforming caller relies on, a tightening, is a release. One a caller must act on is a new version.
+- **A freedom a place gives itself** is a release where every caller is given what it needs by its place, as T-2's issue surface apart from the model surface's base URL is (release 0.2.0). A gateway serving both below one base URL conforms as before, and an issuer calls the base its place gives it.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite in the model profile, the place's gateway and garam's at `ai.garam.sh`, and the place's gateway passing it in the place profile too.
