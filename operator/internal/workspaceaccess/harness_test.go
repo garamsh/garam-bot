@@ -238,22 +238,54 @@ func (p *provider) WriteFile(ctx context.Context, name workspace.Name, path stri
 	return p.Provider.WriteFile(ctx, name, path, content)
 }
 
-// issuer answers session tokens it records, so a test can look for them where they must not be.
+// issuer answers model and tool tokens it records, so a test can look for them where they must not
+// be, and the trust it is given. unavailable, while set, has it answer no gateway; empty, while set,
+// has it answer an empty model token; refusal, while set, is the model token's error; asked are the
+// UIDs each model token was asked for.
 type issuer struct {
-	mu     sync.Mutex
-	issued []string
+	mu          sync.Mutex
+	issued      []string
+	asked       []string
+	trust       string
+	unavailable bool
+	empty       bool
+	refusal     error
 }
 
-func (i *issuer) Available(context.Context) bool { return true }
-
-func (i *issuer) Tokens(_ context.Context, _ workspaceaccess.Bot, tools []string) (access.SessionTokens, error) {
+func (i *issuer) Available(context.Context) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	answer := access.SessionTokens{Model: access.Token{Token: "model_" + rand.Text(), ExpiresIn: 3600}, Tools: map[string]access.Token{}}
-	i.issued = append(i.issued, answer.Model.Token)
+	return !i.unavailable
+}
+
+func (i *issuer) ModelToken(_ context.Context, _ workspaceaccess.Bot, uid string) (access.Token, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.refusal != nil {
+		return access.Token{}, i.refusal
+	}
+	token := access.Token{Token: "model_" + rand.Text(), ExpiresIn: 3600}
+	if i.empty {
+		token.Token = ""
+	}
+	i.issued = append(i.issued, token.Token)
+	i.asked = append(i.asked, uid)
+	return token, nil
+}
+
+func (i *issuer) Trust(context.Context) (string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.trust, nil
+}
+
+func (i *issuer) ToolTokens(_ context.Context, _ workspaceaccess.Bot, _ string, tools []string) (map[string]access.Token, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	answer := map[string]access.Token{}
 	for _, tool := range tools {
-		answer.Tools[tool] = access.Token{Token: "tool_" + rand.Text(), ExpiresIn: 3600}
-		i.issued = append(i.issued, answer.Tools[tool].Token)
+		answer[tool] = access.Token{Token: "tool_" + rand.Text(), ExpiresIn: 3600}
+		i.issued = append(i.issued, answer[tool].Token)
 	}
 	return answer, nil
 }
@@ -291,6 +323,8 @@ type harness struct {
 }
 
 type options struct {
+	// noToolIssuer gives the place no tool issuer.
+	noToolIssuer bool
 	maxDials     int
 	bindingFresh time.Duration
 	dialTimeout  time.Duration
@@ -315,6 +349,13 @@ func newHarness(t *testing.T, o options) *harness {
 		issuer: &issuer{},
 		log:    &syncBuffer{},
 	}
+	place := workspaceaccess.Place{
+		Provider: h.provider, ModelURL: "https://gateway.invalid/v1", ToolProxyURL: "https://tools.invalid",
+		Model: h.issuer, Tools: h.issuer,
+	}
+	if o.noToolIssuer {
+		place.Tools = nil
+	}
 	var handler = http.NotFoundHandler()
 	h.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)
@@ -325,10 +366,8 @@ func newHarness(t *testing.T, o options) *harness {
 		Release:    workspaceaccess.Release{Namespace: "garam-system", Name: "garam"},
 		Namespaces: []string{watched}, Origins: []string{h.server.URL},
 		Keys: h.api, Pods: h.api, Bots: h.namespaces, LiveBots: h.namespaces,
-		Places: map[string]workspaceaccess.Place{podProvider: {
-			Provider: h.provider, ModelURL: "https://gateway.invalid/v1", ToolProxyURL: "https://tools.invalid",
-		}},
-		Images: map[string]string{harnessName: image}, Issuer: h.issuer,
+		Places:   map[string]workspaceaccess.Place{podProvider: place},
+		Images:   map[string]string{harnessName: image},
 		MaxDials: o.maxDials, BindingFresh: o.bindingFresh, Recheck: 20 * time.Millisecond, DialTimeout: o.dialTimeout,
 		Now: func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) },
 		Log: slog.New(slog.NewJSONHandler(h.log, &slog.HandlerOptions{Level: slog.LevelDebug})),

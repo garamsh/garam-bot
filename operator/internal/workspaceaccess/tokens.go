@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 )
 
 // maxTokenLife bounds a session token's life (TOK-1).
@@ -20,7 +22,8 @@ func (s *service) tokens(w http.ResponseWriter, r *http.Request, c caller) error
 	if err != nil {
 		return err
 	}
-	if s.cfg.Issuer == nil || !s.cfg.Issuer.Available(ctx) {
+	model, tools := t.place.Model, t.place.Tools
+	if model == nil || len(c.declared.Tools) > 0 && tools == nil || !model.Available(ctx) {
 		return errWaitingForGateway
 	}
 	// The Bot's limit is taken before the first call that reaches the provider (LIMIT-1).
@@ -30,13 +33,18 @@ func (s *service) tokens(w http.ResponseWriter, r *http.Request, c caller) error
 	if _, err := t.place.Provider.Get(ctx, t.name); err != nil {
 		return providerError(err)
 	}
-	answer, err := s.cfg.Issuer.Tokens(ctx, c.bot, c.declared.Tools)
-	if err != nil {
-		return fmt.Errorf("obtain the session's tokens: %w", err)
+	answer := access.SessionTokens{Tools: map[string]access.Token{}}
+	if answer.Model, err = model.ModelToken(ctx, c.bot, c.declared.UID); err != nil {
+		return fmt.Errorf("obtain the session's model token: %w", err)
+	}
+	if len(c.declared.Tools) > 0 {
+		if answer.Tools, err = tools.ToolTokens(ctx, c.bot, c.declared.UID, c.declared.Tools); err != nil {
+			return fmt.Errorf("obtain the session's tool tokens: %w", err)
+		}
 	}
 	life := int64(maxTokenLife / time.Second)
-	if answer.Model.ExpiresIn > life || len(answer.Tools) != len(c.declared.Tools) {
-		return fmt.Errorf("the issuer answered a token past an hour, or not one per tool")
+	if answer.Model.Token == "" || answer.Model.ExpiresIn > life || len(answer.Tools) != len(c.declared.Tools) {
+		return fmt.Errorf("the issuer answered an empty model token, one past an hour, or not one per tool")
 	}
 	for _, tool := range c.declared.Tools {
 		if token, ok := answer.Tools[tool]; !ok || token.ExpiresIn > life {

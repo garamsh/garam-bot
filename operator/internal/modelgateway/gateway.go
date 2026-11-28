@@ -143,9 +143,32 @@ func validIssuer(issuer string) bool {
 	return ok && namespace != "" && name != "" && !strings.ContainsAny(issuer, ": ") && !strings.Contains(name, "/")
 }
 
+// surfaces are which of the two surfaces a handler serves.
+type surfaces int
+
+const (
+	bothSurfaces surfaces = iota
+	modelSurface
+	issueSurface
+)
+
 // ServeHTTP serves the issue surface below PathPrefix and the model surface at its paths, both below
 // BasePath. Paths are compared as the request carries them (T-2).
-func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.serve(w, r, bothSurfaces) }
+
+// ModelSurface serves the model surface alone, for a gateway whose issue surface has a listener of its
+// own: it answers the issue surface's paths as any path it does not name (T-2, MOD-3).
+func (g *Gateway) ModelSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, modelSurface) })
+}
+
+// IssueSurface serves the issue surface alone, on a listener of its own: it answers a path not below
+// PathPrefix 404 not_found, and forwards it nowhere (T-2).
+func (g *Gateway) IssueSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, issueSurface) })
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, served surfaces) {
 	answer := &started{ResponseWriter: w}
 	defer func() {
 		v := recover()
@@ -166,11 +189,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !below {
 		path = ""
 	}
+	issuePath := strings.HasPrefix(path, gateway.PathPrefix) && served != modelSurface
 	if g.cfg.Serving != nil {
 		if wait, pending := g.cfg.Serving.Pending(); pending {
 			w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 			const reason = "the gateway's serving certificate is not yet trusted"
-			if strings.HasPrefix(path, gateway.PathPrefix) {
+			if issuePath || served == issueSurface {
 				writeError(answer, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, reason)
 			} else {
 				writeProvider(answer, http.StatusServiceUnavailable, gateway.ErrorAPI, reason)
@@ -178,11 +202,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if strings.HasPrefix(path, gateway.PathPrefix) {
+	switch {
+	case issuePath:
 		g.issue(answer, r, path)
-		return
+	case served == issueSurface:
+		writeError(answer, http.StatusNotFound, gateway.CodeNotFound, "no call of the issue surface")
+	default:
+		g.model(answer, r, path)
 	}
-	g.model(answer, r, path)
 }
 
 // started notes whether an answer has begun, so a failure after it is not answered into it.

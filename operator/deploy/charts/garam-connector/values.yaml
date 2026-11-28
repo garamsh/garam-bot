@@ -19,6 +19,8 @@ images:
   # workspaceHelper is the Pod provider's file helper, which every Pod workspace runs. Required where
   # workspaces.namespace is set.
   workspaceHelper: ""
+  # modelGateway is garam-bot/operator-model-gateway. Required where modelGateway is enabled.
+  modelGateway: ""
   # agents are the workspace images, one per harness: a Bot's spec.agent.harness picks one, and a
   # harness with none is answered unsupported (ADR 0099 decision 8). For example
   # {claude-code: <repository>:<tag>@sha256:<digest>}.
@@ -129,7 +131,7 @@ workspaces:
     # is false, a workspace with egress rules is refused, and so every Pod workspace is.
     enforcesNetworkPolicy: true
     # modelGatewayURL and toolProxyURL are the model gateway and tool proxy a Pod workspace reaches.
-    # Both are required.
+    # Both are required, except modelGatewayURL where modelGateway is enabled, which then is unset.
     modelGatewayURL: ""
     toolProxyURL: ""
     # egress are the addresses a Pod workspace reaches: a list of {cidr, protocol, port, endPort},
@@ -143,6 +145,45 @@ workspaces:
     modelGatewayURL: ""
     toolProxyURL: ""
     egress: []
+
+# modelGateway is interface 5's model gateway, which the chart runs for the Pod workspaces where enabled
+# (operator ADR 0100): the workspaces call the provider through it with short-lived model tokens, and it
+# swaps in your organization's own provider key, which never reaches a workspace. It needs the bots'
+# workspaces on, and workspaces.pod.modelGatewayURL then is unset, since the chart gives the Pod
+# workspaces this gateway, and needs workspaces.pod.enforcesNetworkPolicy. A naru Machine runs outside
+# the cluster and cannot reach it, so workspaces.naru.modelGatewayURL still names a gateway of yours;
+# the connector obtains no model token for a naru Machine in v1, so its Bots wait for one.
+modelGateway:
+  enabled: false
+  # namespace is the gateway's own, which the chart renders and keeps on uninstall with the gateway's
+  # keys and roots. Required where enabled, and refused where it is the release namespace, a watched
+  # one or the workspace namespace, each of which would give the manager or the connector rights over
+  # the gateway's keys, its roots or the connector's credential.
+  namespace: ""
+  # replicas share one signing key and one serving certificate. Each holds its own limits, so the
+  # gateway admits replicas times each limit in all.
+  replicas: 2
+  # providerKey is the Secret you create holding the provider key, under key. The chart refuses to run
+  # the gateway without it, and the gateway reads it again when it changes and never logs it.
+  providerKey:
+    secret: garam-model-gateway-provider-key
+    key: key
+  # upstream is the provider's API the gateway forwards to, and egress the address ranges and ports it
+  # is reached at: a list of {cidr, port}. The default admits any address on 443, in-cluster ones too
+  # where the network plugin applies ipBlock to Pod addresses; name the provider's published ranges to
+  # keep the program holding the provider key from the cluster's own endpoints.
+  upstream:
+    url: https://api.anthropic.com
+    egress:
+      - cidr: 0.0.0.0/0
+        port: 443
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      # The gateway holds at most 32 model calls at once, each with up to 32 MiB of its body.
+      memory: 1536Mi
 
 # proxy is the forward proxy the connector reaches garam through. Where url is set, the connector's
 # egress to garam goes to cidr:port alone, and a garam-owned Bot's Pod reaches garam's mailbox through it

@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -20,7 +24,9 @@ import (
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
+	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 )
 
@@ -31,6 +37,10 @@ const (
 	watchedTeam = "game-team"
 	workspaces  = "garam-workspaces"
 	gatewayURL  = "https://gateway.invalid"
+	// toolProxyURL is the Pod workspaces' tool proxy.
+	toolProxyURL = "https://tools.invalid"
+	// gatewayNamespace is the model gateway's namespace.
+	gatewayNamespace = "garam-model-gateway"
 	// defaultAccount is the ServiceAccount every namespace is given.
 	defaultAccount = "default"
 )
@@ -112,7 +122,7 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 	}
 	complete := workspaceOptions{
 		namespace: workspaces, helperImage: "registry.invalid/helper@sha256:" + digest,
-		podModelURL: gatewayURL, podToolProxyURL: "https://tools.invalid",
+		podModelURL: gatewayURL, podToolProxyURL: toolProxyURL,
 	}
 	// Every namespace has its default ServiceAccount, so a refusal is the option's alone.
 	accounts := func() kubernetes.Interface {
@@ -154,6 +164,9 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 		{"an agent image not by digest", func(o *workspaceOptions) { o.agentImages = stringList{"claude-code=agent"} }},
 		{"egress that does not parse", func(o *workspaceOptions) { o.podEgress = "anywhere" }},
 		{"a naru option without naru", func(o *workspaceOptions) { o.naruModelURL = gatewayURL }},
+		{"the gateway's roots without the issuers' credential", func(o *workspaceOptions) {
+			o.podGatewayTrust = gatewayNamespace + "/garam-model-gateway-trust"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,6 +178,76 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 		})
 	}
 }
+
+func TestPlacesOf_GivesThePodPlaceAloneAnIssuerAtItsGatewaysIssueSurface(t *testing.T) {
+	issued := 0
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		issued++
+		assert.Equal(t, modelgateway.TokensPath, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token":"model-token","expiresIn":60}`))
+	}))
+	t.Cleanup(gateway.Close)
+	encoded, err := os.ReadFile(rootOf(t, gateway))
+	require.NoError(t, err)
+	root := string(encoded)
+	credential := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(credential, []byte("connector-credential"), 0o600))
+	env := workspaceEnv{
+		naru: naruStub{},
+		kube: kubefake.NewClientset(&corev1.ConfigMap{
+			Namespace: gatewayNamespace, Name: "garam-model-gateway-trust",
+			Data: map[string]string{gatewaykube.TrustKey: root},
+		}),
+	}
+	with := workspaceOptions{
+		podModelURL: gatewayURL, podToolProxyURL: toolProxyURL,
+		naruModelURL: "https://naru-gateway.invalid", naruToolProxyURL: "https://naru-tools.invalid",
+		gatewayCredentialFile: credential, podIssueURL: gateway.URL,
+		podGatewayTrust: gatewayNamespace + "/garam-model-gateway-trust",
+	}
+
+	places, err := placesOf(with, env, nil, nil)
+	require.NoError(t, err)
+	pod := places["pod"]
+	require.NotNil(t, pod.Model, "with the credential, the Pod place's issuer is the chart's gateway's")
+	trust, err := pod.Model.Trust(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, root, trust, "the Pod place's trust is the roots its gateway publishes")
+	token, err := pod.Model.ModelToken(context.Background(), workspaceaccess.Bot{Namespace: watchedTeam, Name: "a"}, "u")
+	require.NoError(t, err)
+	assert.Equal(t, "model-token", token.Token)
+	assert.Equal(t, 1, issued, "the issuer calls the issue surface's base URL, not the model surface's")
+	assert.Nil(t, pod.Tools, "no place has a tool issuer before the tool proxy (G6)")
+	naru, ok := places["naru"]
+	require.True(t, ok)
+	assert.Nil(t, naru.Model, "the naru place has no issuer in v1, so the credential never leaves the chart")
+	assert.Nil(t, naru.Tools)
+
+	without, err := placesOf(workspaceOptions{podModelURL: gatewayURL, podToolProxyURL: toolProxyURL},
+		workspaceEnv{}, nil, nil)
+	require.NoError(t, err)
+	assert.Nil(t, without["pod"].Model, "with no credential, the Pod place has no issuer and its Bots wait for one")
+
+	for name, change := range map[string]func(*workspaceOptions){
+		"the trust without the credential": func(o *workspaceOptions) { o.gatewayCredentialFile = "" },
+		"the credential without the trust": func(o *workspaceOptions) { o.podGatewayTrust = "" },
+		"no issue URL":                     func(o *workspaceOptions) { o.podIssueURL = "" },
+		"a trust with no namespace":        func(o *workspaceOptions) { o.podGatewayTrust = "garam-model-gateway-trust" },
+		"a trust with an empty name":       func(o *workspaceOptions) { o.podGatewayTrust = gatewayNamespace + "/" },
+		"a trust of three parts":           func(o *workspaceOptions) { o.podGatewayTrust = "a/b/c" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := with
+			change(&o)
+			_, err := placesOf(o, env, nil, nil)
+			assert.Error(t, err)
+		})
+	}
+}
+
+// naruStub is the naru Machine provider, which building the places calls nothing of.
+type naruStub struct{ workspace.Provider }
 
 // placeStub is the place's keys, Pods and Bots, which building the service reads none of.
 type placeStub struct{}

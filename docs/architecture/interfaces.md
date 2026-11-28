@@ -65,6 +65,8 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **Its implementations** are the reference server in `reference/`, which stands in for a place's connector, workloads and workspaces at once, and the cluster's connector, built in `operator/internal/workspaceaccess` (garam-bot#1281). At a cluster, garam-bot-operator ADR 0099 decides the connector's side.
   - **Its server suite** sits behind the build tag `conformance`. `make conformance-workspace-access`, a stage of `make ci`, runs it against the reference server. `make -C operator conformance-workspace-access`, a stage of the operator's `make ci`, runs it against the connector's `internal/workspaceaccess` over stand-ins for the API server and a provider (`conformance.md` §The connector's harness). Running it against the connector in a cluster arrives with the end-to-end suite on kind (garam-bot#1252).
 
+- **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
+
 ## Rationale
 
 - ADR 0031: the interface-first principle, and the five interfaces it named.

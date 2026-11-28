@@ -5,7 +5,7 @@
 // (api/model-gateway/v1alpha1/conformance.md). Its upstream is the suite's, gatewayfake.Provider. It
 // is built for that run alone, under the build tag e2e, and no release carries it.
 //
-//	modelgateway --dir DIR serve [--base-path PATH]
+//	modelgateway --dir DIR serve [--base-path PATH] [--issue-apart]
 //	modelgateway --dir DIR <fixture subcommand> [arguments]
 package main
 
@@ -52,9 +52,11 @@ import (
 
 // The files serve writes in its directory for the suite and the fixture.
 const (
-	trustFile   = "ca.pem"
-	urlFile     = "url"
-	controlFile = "control"
+	trustFile = "ca.pem"
+	urlFile   = "url"
+	// issueURLFile is the issue surface's base URL, written where serve serves it apart (T-2).
+	issueURLFile = "issue-url"
+	controlFile  = "control"
 )
 
 // emptySecret is the signing key's Secret as the chart creates it, holding no key.
@@ -83,7 +85,7 @@ const (
 
 const usage = `usage: modelgateway --dir DIR <subcommand> [arguments]
 
-  serve [--base-path PATH]
+  serve [--base-path PATH] [--issue-apart]
   credential [--issuer NAME] [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--foreign]
   token --namespace NS --name NAME --uid UID [--foreign]
   provider-key
@@ -112,10 +114,12 @@ func run(args []string, out io.Writer) error {
 	if command == "serve" {
 		serveFlags := flag.NewFlagSet("serve", flag.ContinueOnError)
 		basePath := serveFlags.String("base-path", "", "the path of the gateway's base URL (T-2)")
+		apart := serveFlags.Bool("issue-apart", false,
+			"serve the issue surface on a listener of its own, as the binary's --issue-address does (T-2)")
 		if err := serveFlags.Parse(rest); err != nil {
 			return err
 		}
-		return serve(*dir, *basePath)
+		return serve(*dir, *basePath, *apart)
 	}
 	body := map[string]string{}
 	sub := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -280,7 +284,7 @@ func (p *place) current() *modelgateway.Gateway {
 
 func newKey() (*ecdsa.PrivateKey, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) }
 
-func serve(dir, basePath string) error {
+func serve(dir, basePath string, apart bool) error {
 	p := &place{
 		basePath: basePath, provider: &gatewayfake.Provider{}, elsewhere: &gatewayfake.Recorder{},
 		secrets: fake.NewClientset(emptySecret()),
@@ -314,27 +318,43 @@ func serve(dir, basePath string) error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	// The gateway is served as the binary serves it: HTTP/2 and HTTP/1.1 over TLS, its certificate
+	// read through internal/certificate's reloader, and with the issue surface apart on a listener of
+	// its own where the binary's --issue-address is set.
+	files := map[string][]byte{}
+	listen := func(surface func(*modelgateway.Gateway) http.Handler) (string, error) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return "", err
+		}
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { surface(p.current()).ServeHTTP(w, r) })
+		go func() {
+			_ = modelgateway.Serve(context.Background(), listener, handler, certificates.GetCertificate,
+				slog.New(slog.DiscardHandler))
+		}()
+		return "https://" + listener.Addr().String() + basePath, nil
+	}
+	modelSurface := func(g *modelgateway.Gateway) http.Handler { return g }
+	if apart {
+		modelSurface = (*modelgateway.Gateway).ModelSurface
+		issueURL, err := listen((*modelgateway.Gateway).IssueSurface)
+		if err != nil {
+			return err
+		}
+		files[issueURLFile] = []byte(issueURL)
+	}
+	modelURL, err := listen(modelSurface)
 	if err != nil {
 		return err
 	}
-	// The gateway is served as the binary serves it: HTTP/2 and HTTP/1.1 over TLS, its certificate
-	// read through internal/certificate's reloader.
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.current().ServeHTTP(w, r) })
-	go func() {
-		_ = modelgateway.Serve(context.Background(), listener, handler, certificates.GetCertificate,
-			slog.New(slog.DiscardHandler))
-	}()
 	control, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	go func() { _ = (&http.Server{Handler: p.control(), ReadHeaderTimeout: 10 * time.Second}).Serve(control) }()
-	for name, content := range map[string][]byte{
-		trustFile:   trust,
-		urlFile:     []byte("https://" + listener.Addr().String() + basePath),
-		controlFile: []byte("http://" + control.Addr().String()),
-	} {
+	files[trustFile], files[urlFile] = trust, []byte(modelURL)
+	files[controlFile] = []byte("http://" + control.Addr().String())
+	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
 			return err
 		}

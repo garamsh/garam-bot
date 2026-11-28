@@ -47,7 +47,7 @@ func connectorRules(t *testing.T, objects []unstructured.Unstructured) []rbacv1.
 
 func hasSecret(objects []unstructured.Unstructured, name string) bool {
 	return slices.ContainsFunc(objects, func(o unstructured.Unstructured) bool {
-		return o.GetKind() == "Secret" && o.GetNamespace() == releaseNamespace && o.GetName() == name
+		return o.GetKind() == secretKind && o.GetNamespace() == releaseNamespace && o.GetName() == name
 	})
 }
 

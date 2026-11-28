@@ -6,13 +6,19 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,6 +31,7 @@ import (
 	gateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 
 	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
+	"github.com/garamsh/garam-bot/operator/internal/certificate"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
 )
 
@@ -46,17 +53,26 @@ func TestConfigOf_ReadsTheProviderKeyOnceTrimmed(t *testing.T) {
 	assert.Equal(t, "garam-system/garam-connector", cfg.Issuer)
 }
 
+func TestConfigOf_TakesAnIssuerOfAnotherNamespaceThanTheGateways(t *testing.T) {
+	o := validOptions(t, "sk-organization-own")
+	o.namespace, o.issuer = "garam-model-gateway", "garam-system/garam-connector"
+	cfg, _, err := configOf(o, func(modelgateway.Usage) {})
+	require.NoError(t, err, "the chart runs the gateway in a namespace of its own, apart from the connector's")
+	assert.Equal(t, "garam-system/garam-connector", cfg.Issuer)
+}
+
 func TestConfigOf_RefusesToStartWithoutWhatTheGatewayNeeds(t *testing.T) {
 	for name, change := range map[string]func(*options){
-		"no service":                     func(o *options) { o.service = "" },
-		"no key file":                    func(o *options) { o.providerKeyFile = "" },
-		"a key file not there":           func(o *options) { o.providerKeyFile = filepath.Join(t.TempDir(), "absent") },
-		"no issuer":                      func(o *options) { o.issuer = "" },
-		"no namespace":                   func(o *options) { o.namespace = "" },
-		"an issuer of another namespace": func(o *options) { o.issuer = "another-ns/garam-connector" },
-		"an issuer of a namespace the gateway's prefixes": func(o *options) { o.issuer = "garam-system-two/garam-connector" },
-		"an http upstream":       func(o *options) { o.upstream = "http://api.anthropic.com" },
-		"credentials in the url": func(o *options) { o.upstream = "https://user:secret@api.anthropic.com" },
+		"no service":                  func(o *options) { o.service = "" },
+		"no key file":                 func(o *options) { o.providerKeyFile = "" },
+		"a key file not there":        func(o *options) { o.providerKeyFile = filepath.Join(t.TempDir(), "absent") },
+		"no issuer":                   func(o *options) { o.issuer = "" },
+		"no namespace":                func(o *options) { o.namespace = "" },
+		"an issuer of no namespace":   func(o *options) { o.issuer = "garam-connector" },
+		"an issuer of an empty name":  func(o *options) { o.issuer = "garam-system/" },
+		"an issuer of two separators": func(o *options) { o.issuer = "garam-system/garam/connector" },
+		"an http upstream":            func(o *options) { o.upstream = "http://api.anthropic.com" },
+		"credentials in the url":      func(o *options) { o.upstream = "https://user:secret@api.anthropic.com" },
 		"a key of no header value": func(o *options) {
 			require.NoError(t, os.WriteFile(o.providerKeyFile, []byte("sk-one\nsk-two"), 0o600))
 		},
@@ -121,4 +137,65 @@ func TestAPIServerKeys_ReadsTheIssuerAndItsKeysFromTheAPIServersDiscovery(t *tes
 	require.NoError(t, err)
 	assert.Equal(t, "https://kubernetes.default.svc", read.URL)
 	assert.NotEmpty(t, read.Keys.Key("k"), "the API server's key is not read")
+}
+
+// named answers each surface with its own name, so a call shows which one served it.
+type named struct{}
+
+func (named) ServeHTTP(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("both")) }
+
+func (named) ModelSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("model")) })
+}
+
+func (named) IssueSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("issue")) })
+}
+
+func TestServe_ServesTheIssueSurfaceApartWhereItHasAListenerOfItsOwn(t *testing.T) {
+	served, err := certificate.Issue("gateway", []string{"localhost"}, time.Now(), time.Hour)
+	require.NoError(t, err)
+	key, err := x509.MarshalPKCS8PrivateKey(served.PrivateKey)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.crt"), certificate.Bundle(served), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.key"),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600))
+	reloader, err := certificate.NewReloader(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	require.NoError(t, err)
+	get := reloader.GetCertificate
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(certificate.Bundle(served)))
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12,
+	}}}
+	listen := func() net.Listener {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		return listener
+	}
+	answer := func(listener net.Listener) string {
+		response, err := client.Get("https://" + listener.Addr().String() + "/")
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+	log := slog.New(slog.DiscardHandler)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	model, issue := listen(), listen()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, model, issue, named{}, get, log) }()
+	assert.Equal(t, "model", answer(model), "the model listener serves the model surface alone")
+	assert.Equal(t, "issue", answer(issue), "the issue listener serves the issue surface alone")
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled, "the gateway ends with its context")
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	both := listen()
+	go func() { done <- serve(ctx, both, nil, named{}, get, log) }()
+	assert.Equal(t, "both", answer(both), "control: with no issue listener, one listener serves both surfaces")
 }

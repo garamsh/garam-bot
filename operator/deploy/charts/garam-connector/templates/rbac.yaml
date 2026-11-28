@@ -53,7 +53,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- if .Values.connector.enabled }}
 ---
-# The connector, in the release namespace: its identity Secret where garam is on, and its trust
+# The connector, in the release namespace: its identity Secret where garam is on, its trust
 # ConfigMap, each by name.
 # It creates neither, because RBAC cannot narrow create by name. Where the naru Machine provider is on,
 # also its caller Secret by name, and the Warning Events it raises on the connector's Deployment.

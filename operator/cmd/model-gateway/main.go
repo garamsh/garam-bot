@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,15 +30,13 @@ import (
 	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
 )
 
-// trustKey is the key of the trust ConfigMap the serving certificates are published under.
-const trustKey = "ca.crt"
-
 // keyReread is how often the provider key file is read again, as the kubelet replaces a mounted
 // Secret's files within about a minute of the Secret's change.
 const keyReread = 10 * time.Second
 
 type options struct {
 	address         string
+	issueAddress    string
 	metricsAddress  string
 	service         string
 	servingSecret   string
@@ -52,13 +51,18 @@ type options struct {
 }
 
 func (o *options) register(flags *flag.FlagSet) {
-	flags.StringVar(&o.address, "listen-address", ":8443", "The address the gateway serves HTTPS on.")
+	flags.StringVar(&o.address, "listen-address", ":8443",
+		"The address the gateway serves HTTPS on: the model surface, and the issue surface too where "+
+			"--issue-address is empty.")
+	flags.StringVar(&o.issueAddress, "issue-address", "",
+		"The address the gateway serves its issue surface on, apart from the model surface, so the network can admit the "+
+			"issuer alone to it (T-2). Empty, both surfaces are served on --listen-address.")
 	flags.StringVar(&o.service, "service", "garam-model-gateway",
 		"The Service in --namespace the workspaces reach the gateway by. The serving certificate names it.")
 	flags.StringVar(&o.servingSecret, "serving-secret", "garam-model-gateway-serving",
 		"The Secret in --namespace every replica's serving certificate and key are shared in. The chart creates it empty.")
 	flags.StringVar(&o.trustConfigMap, "trust-configmap", "garam-model-gateway-trust",
-		"The ConfigMap in --namespace the serving certificates are published to, under "+trustKey+
+		"The ConfigMap in --namespace the serving certificates are published to, under "+gatewaykube.TrustKey+
 			", which the connector answers as the model's trust. The chart creates it empty.")
 	flags.StringVar(&o.basePath, "base-path", "",
 		"The path of the gateway's base URL, below which both surfaces are. Empty is the root.")
@@ -70,7 +74,8 @@ func (o *options) register(flags *flag.FlagSet) {
 		"The one ServiceAccount, as <namespace>/<name>, whose projected token of the audience garam-model-gateway "+
 			"obtains model tokens: the connector's.")
 	flags.StringVar(&o.namespace, "namespace", "",
-		"The namespace the gateway runs in, which holds its signing key's Secret.")
+		"The namespace the gateway runs in, which holds its signing key's and serving Secrets and its trust ConfigMap. "+
+			"The issuer's Pods are read in the issuer's own namespace.")
 	flags.StringVar(&o.signingSecret, "signing-key-secret", "garam-model-gateway-signing-key",
 		"The Secret the gateway writes its signing key to once, and every replica reads it from.")
 	flags.IntVar(&o.limits.Bot.Burst, "bot-burst", 60, "How many model calls a bot may make at once.")
@@ -123,8 +128,10 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	cfg.SigningKeys = gatewaykube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
 	cfg.Pods = gatewaykube.Pods{Kube: kube}
 	serving, err := modelgateway.NewServing(modelgateway.ServingConfig{
-		Store:    gatewaykube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
-		Trust:    gatewaykube.TrustConfigMap{Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: trustKey},
+		Store: gatewaykube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
+		Trust: gatewaykube.TrustConfigMap{
+			Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: gatewaykube.TrustKey,
+		},
 		DNSNames: serviceNames(o.service, o.namespace), Log: log,
 	})
 	if err != nil {
@@ -148,7 +155,34 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	return modelgateway.Serve(ctx, listener, gateway, serving.GetCertificate, log)
+	var issueListener net.Listener
+	if o.issueAddress != "" {
+		if issueListener, err = net.Listen("tcp", o.issueAddress); err != nil {
+			return fmt.Errorf("listen for the issue surface: %w", err)
+		}
+	}
+	return serve(ctx, listener, issueListener, gateway, serving.GetCertificate, log)
+}
+
+// surfaces is the gateway as the binary serves it: both its surfaces, or each apart.
+type surfaces interface {
+	http.Handler
+	ModelSurface() http.Handler
+	IssueSurface() http.Handler
+}
+
+// serve serves both of gateway's surfaces on listener, or, where issue is set, its model surface on
+// listener and its issue surface on issue (T-2). Either listener's end ends the gateway, so no replica
+// serves one surface without the other.
+func serve(ctx context.Context, listener, issue net.Listener, gateway surfaces,
+	get func(*tls.ClientHelloInfo) (*tls.Certificate, error), log *slog.Logger) error {
+	if issue == nil {
+		return modelgateway.Serve(ctx, listener, gateway, get, log)
+	}
+	served := make(chan error, 2)
+	go func() { served <- modelgateway.Serve(ctx, issue, gateway.IssueSurface(), get, log) }()
+	go func() { served <- modelgateway.Serve(ctx, listener, gateway.ModelSurface(), get, log) }()
+	return <-served
 }
 
 // serveMetrics serves registry's metrics on listener until ctx ends.
@@ -174,9 +208,8 @@ func configOf(o options, record func(modelgateway.Usage)) (modelgateway.Config, 
 			"--provider-key-file is required: a gateway with no key serves no model call (KEY-2)")
 	case o.issuer == "" || o.namespace == "" || o.service == "":
 		return modelgateway.Config{}, nil, errors.New("--issuer, --namespace and --service are required")
-	case !strings.HasPrefix(o.issuer, o.namespace+"/"):
-		return modelgateway.Config{}, nil, errors.New(
-			"--issuer is a ServiceAccount of --namespace: the gateway reads the issuer's Pods in its own namespace alone")
+	case strings.Count(o.issuer, "/") != 1 || strings.HasPrefix(o.issuer, "/") || strings.HasSuffix(o.issuer, "/"):
+		return modelgateway.Config{}, nil, errors.New("--issuer is a ServiceAccount, as <namespace>/<name>")
 	}
 	upstream, err := url.Parse(o.upstream)
 	if err != nil || upstream.Scheme != "https" || upstream.Host == "" || upstream.User != nil {

@@ -23,8 +23,13 @@ import (
 )
 
 const (
-	team    = "game-team"
-	release = "garam-system/garam"
+	// gatewayTrust and trustKey are the model gateway's trust ConfigMap and its key.
+	gatewayTrust = "garam-model-gateway-trust"
+	trustKey     = "ca.crt"
+	// releaseNamespace holds the gateway's trust ConfigMap.
+	releaseNamespace = "garam-system"
+	team             = "game-team"
+	release          = "garam-system/garam"
 	// mira names the Bot, its StatefulSet and its ServiceAccount.
 	mira      = "mira"
 	botUID    = "bot-uid"
@@ -221,4 +226,24 @@ func TestLiveBots_AnswersTheBotsUIDAndAnAbsentBotAsAbsent(t *testing.T) {
 	_, exists, err = live.UID(context.Background(), workspaceaccess.Bot{Namespace: team, Name: "rin"})
 	require.NoError(t, err)
 	assert.False(t, exists)
+}
+
+func TestGatewayRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testing.T) {
+	apiServer := kubefake.NewClientset(&corev1.ConfigMap{Namespace: releaseNamespace, Name: gatewayTrust})
+	roots := kube.GatewayRoots{Kube: apiServer, Namespace: releaseNamespace, Name: gatewayTrust, Key: trustKey}
+	read, err := roots.Roots(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, read, "the ConfigMap the chart creates empty holds no root")
+
+	_, err = apiServer.CoreV1().ConfigMaps(releaseNamespace).Update(context.Background(), &corev1.ConfigMap{
+		Namespace: releaseNamespace, Name: gatewayTrust, Data: map[string]string{trustKey: "the roots"},
+	}, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	read, err = roots.Roots(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "the roots", read)
+
+	_, err = kube.GatewayRoots{Kube: kubefake.NewClientset(), Namespace: releaseNamespace, Name: "absent", Key: trustKey}.
+		Roots(context.Background())
+	assert.Error(t, err, "a ConfigMap that does not exist is no absent root")
 }

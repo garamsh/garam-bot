@@ -3,6 +3,8 @@
 {{- $selector := dict "root" . "program" "connector" -}}
 {{- $c := .Values.connector -}}
 {{- $garam := include "garam-connector.garamOn" . -}}
+{{- $gateway := include "garam-connector.modelGatewayOn" . -}}
+{{- $mounts := or $garam $c.naru.enabled $gateway -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -119,7 +121,15 @@ spec:
             - --workspace-helper-image={{ include "garam-connector.image" (dict "name" "workspaceHelper" "ref" $.Values.images.workspaceHelper) }}
             - --max-dials={{ .maxDials | int }}
             - --pod-workspace-enforces-egress={{ .pod.enforcesNetworkPolicy }}
-            - --pod-model-gateway-url={{ required "workspaces.pod.modelGatewayURL is required where workspaces.namespace is set" .pod.modelGatewayURL }}
+            {{- if $gateway }}
+            {{- $host := printf "%s.%s.svc" (include "garam-connector.modelGatewayService" $) $.Values.modelGateway.namespace }}
+            - --pod-model-gateway-url=https://{{ $host }}
+            - --pod-model-gateway-issue-url=https://{{ $host }}:{{ include "garam-connector.modelGatewayIssuePort" $ }}
+            - --pod-model-gateway-trust-configmap={{ $.Values.modelGateway.namespace }}/{{ include "garam-connector.modelGatewayTrustConfigMap" $ }}
+            - --model-gateway-credential-file=/var/run/secrets/garam-model-gateway/token
+            {{- else }}
+            - --pod-model-gateway-url={{ required "workspaces.pod.modelGatewayURL is required where workspaces.namespace is set and modelGateway is off" .pod.modelGatewayURL }}
+            {{- end }}
             - --pod-tool-proxy-url={{ required "workspaces.pod.toolProxyURL is required where workspaces.namespace is set" .pod.toolProxyURL }}
             - --pod-workspace-egress={{ include "garam-connector.workspaceEgress" (dict "name" "pod" "rules" .pod.egress) }}
             {{- if $.Values.connector.naru.enabled }}
@@ -144,7 +154,7 @@ spec:
             {{- toYaml $c.resources | nindent 12 }}
           securityContext:
             {{- include "garam-connector.containerSecurity" . | nindent 12 }}
-          {{- if or $garam $c.naru.enabled }}
+          {{- if $mounts }}
           volumeMounts:
             {{- if $garam }}
             - name: garam-root
@@ -167,8 +177,13 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
+            {{- if $gateway }}
+            - name: model-gateway-credential
+              mountPath: /var/run/secrets/garam-model-gateway
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or $garam $c.naru.enabled }}
+      {{- if $mounts }}
       volumes:
         {{- if $garam }}
         - name: garam-root
@@ -195,6 +210,17 @@ spec:
             name: {{ $c.naru.proxyRoot.configMap }}
         {{- end }}
         {{- end }}
+        {{- if $gateway }}
+        # The credential each place's issuer obtains its Bots' model tokens with (ISS-1): a projected
+        # token of the connector's ServiceAccount, of the gateway's audience, bound to this Pod.
+        - name: model-gateway-credential
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ include "garam-connector.modelGatewayAudience" . }}
+                  expirationSeconds: 600
+                  path: token
+        {{- end }}
       {{- end }}
 ---
 # The bot token server, which the bots' processes of the watched namespaces reach (ADR 0097 decision 4).
@@ -216,7 +242,8 @@ spec:
 ---
 # The connector admits the bots' processes of the watched namespaces on its bot token port alone, and
 # reaches garam where it is on, through the proxy where one is set, cluster DNS and the API server (ADR 0091 decision
-# 4, ADR 0097 decision 4), and orch and naru-proxy where the naru Machine provider is on.
+# 4, ADR 0097 decision 4), orch and naru-proxy where the naru Machine provider is on, and the chart's
+# model gateway's issue surface where it is on (ADR 0100).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -272,6 +299,18 @@ spec:
         - protocol: TCP
           port: {{ required "each connector.naru.egress entry needs a port" .port }}
     {{- end }}
+    {{- end }}
+    {{- if $gateway }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.modelGateway.namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" (dict "root" . "program" "model-gateway") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.modelGatewayIssuePort" . }}
     {{- end }}
     {{- include "garam-connector.dnsEgress" . | nindent 4 }}
     {{- include "garam-connector.apiServerEgress" . | nindent 4 }}

@@ -43,6 +43,7 @@ import (
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 	"github.com/garamsh/garam-bot/api/workspace/v1alpha1/workspacefake"
+	issued "github.com/garamsh/garam-bot/operator/internal/certificate"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 )
 
@@ -160,6 +161,11 @@ func serve(ctx context.Context, dir string) error {
 		}
 	}
 	p := newPlace(&issuerKey.PublicKey)
+	gateway, err := issued.Issue("gateway.harness.invalid", []string{"gateway.harness.invalid"}, time.Now(), time.Hour)
+	if err != nil {
+		return err
+	}
+	p.trust = string(issued.Bundle(gateway))
 	watched := make([]string, 0, namespaces+1)
 	for n := range namespaces + 1 {
 		watched = append(watched, fmt.Sprintf("conformance-%d", n))
@@ -170,9 +176,10 @@ func serve(ctx context.Context, dir string) error {
 		Keys: p, Pods: p, Bots: p, LiveBots: p,
 		Places: map[string]workspaceaccess.Place{podProvider: {
 			Provider: p.provider, ModelURL: "https://gateway.harness.invalid/v1", ToolProxyURL: "https://tools.harness.invalid",
+			Model: p, Tools: p,
 		}},
-		Images: map[string]string{harness: image}, Issuer: p,
-		Now: p.now, BindingFresh: time.Millisecond, Recheck: 100 * time.Millisecond,
+		Images: map[string]string{harness: image},
+		Now:    p.now, BindingFresh: time.Millisecond, Recheck: 100 * time.Millisecond,
 	})
 	if err != nil {
 		return err
@@ -214,6 +221,8 @@ type place struct {
 	bots   map[workspaceaccess.Bot]*bot
 	pods   map[string]*pod // by instance
 	issuer bool
+	// trust is the root of the place's gateway, answered as its workspaces' model trust.
+	trust string
 }
 
 type bot struct {
@@ -301,12 +310,18 @@ func (p *place) Available(context.Context) bool {
 	return p.issuer
 }
 
-func (p *place) Tokens(_ context.Context, _ workspaceaccess.Bot, tools []string) (access.SessionTokens, error) {
-	answer := access.SessionTokens{
-		Model: access.Token{Token: "harness_model_" + rand.Text(), ExpiresIn: 3600}, Tools: map[string]access.Token{},
-	}
+func (p *place) ModelToken(context.Context, workspaceaccess.Bot, string) (access.Token, error) {
+	return access.Token{Token: "harness_model_" + rand.Text(), ExpiresIn: 3600}, nil
+}
+
+func (p *place) Trust(context.Context) (string, error) { return p.trust, nil }
+
+func (p *place) ToolTokens(
+	_ context.Context, _ workspaceaccess.Bot, _ string, tools []string,
+) (map[string]access.Token, error) {
+	answer := map[string]access.Token{}
 	for _, tool := range tools {
-		answer.Tools[tool] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
+		answer[tool] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
 	}
 	return answer, nil
 }
