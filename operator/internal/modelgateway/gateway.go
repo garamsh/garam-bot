@@ -37,6 +37,13 @@ type Config struct {
 	// one ServiceAccount, as <namespace>/<name>, the gateway issues model tokens to (ISS-1).
 	Keys   Keys
 	Issuer string
+	// Pods reads the Pod a credential is bound to, which must be a live Pod of the issuer (ISS-1).
+	Pods Pods
+	// Serving, where set, says whether the gateway may serve no pair now, while its successor is not yet
+	// trusted: every call is then answered 503 with Retry-After. Nil, it always may.
+	Serving interface {
+		Pending() (time.Duration, bool)
+	}
 	// Record receives each forwarded call's usage (USE-1). It is called once per call, as its answer
 	// ends, and must not block.
 	Record func(Usage)
@@ -58,6 +65,7 @@ type Gateway struct {
 	cfg         Config
 	tokens      *tokens
 	credentials *credentials
+	pods        *livePods
 	proxy       *httputil.ReverseProxy
 	bots        *limiter
 	issuers     *limiter
@@ -76,8 +84,8 @@ func New(ctx context.Context, cfg Config) (*Gateway, error) {
 		return nil, errors.New("the upstream is no http or https URL")
 	case cfg.Key == nil || cfg.Key.Current() == "":
 		return nil, errors.New("the provider's key is empty")
-	case cfg.SigningKeys == nil || cfg.Keys == nil || cfg.Record == nil:
-		return nil, errors.New("the gateway needs its signing keys, the API server's keys and a usage recorder")
+	case cfg.SigningKeys == nil || cfg.Keys == nil || cfg.Pods == nil || cfg.Record == nil:
+		return nil, errors.New("the gateway needs its signing keys, the API server's keys and Pods, and a usage recorder")
 	case !validIssuer(cfg.Issuer):
 		return nil, errors.New("the issuer is no <namespace>/<name> of a ServiceAccount")
 	}
@@ -115,6 +123,7 @@ func New(ctx context.Context, cfg Config) (*Gateway, error) {
 	}
 	g := &Gateway{
 		cfg: cfg, tokens: signed, credentials: &credentials{keys: cfg.Keys, now: cfg.Now},
+		pods: newLivePods(cfg.Pods, cfg.Now),
 		bots: newLimiter(cfg.Limits.Bot, cfg.Now), issuers: newLimiter(cfg.Limits.Issuer, cfg.Now),
 		calls: newInFlight(cfg.Limits.BotCalls, cfg.Limits.Calls), log: cfg.Log,
 	}
@@ -156,6 +165,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path, below := strings.CutPrefix(r.URL.EscapedPath(), g.cfg.BasePath)
 	if !below {
 		path = ""
+	}
+	if g.cfg.Serving != nil {
+		if wait, pending := g.cfg.Serving.Pending(); pending {
+			w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			const reason = "the gateway's serving certificate is not yet trusted"
+			if strings.HasPrefix(path, gateway.PathPrefix) {
+				writeError(answer, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, reason)
+			} else {
+				writeProvider(answer, http.StatusServiceUnavailable, gateway.ErrorAPI, reason)
+			}
+			return
+		}
 	}
 	if strings.HasPrefix(path, gateway.PathPrefix) {
 		g.issue(answer, r, path)
@@ -199,7 +220,7 @@ func (g *Gateway) issue(w http.ResponseWriter, r *http.Request, path string) {
 		writeError(w, http.StatusMethodNotAllowed, gateway.CodeInvalid, "POST alone")
 		return
 	}
-	issuer, err := g.credentials.verify(r.Context(), gateway.BearerToken(r.Header.Get(gateway.HeaderAuthorization)))
+	credential, err := g.credentials.verify(r.Context(), gateway.BearerToken(r.Header.Get(gateway.HeaderAuthorization)))
 	switch {
 	case errors.Is(err, errCredential):
 		writeError(w, http.StatusUnauthorized, gateway.CodeInvalidCredential, "the credential is missing, invalid or expired")
@@ -209,11 +230,24 @@ func (g *Gateway) issue(w http.ResponseWriter, r *http.Request, path string) {
 		writeError(w, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, "the API server's keys could not be read")
 		return
 	}
-	if issuer != g.cfg.Issuer {
+	if credential.issuer != g.cfg.Issuer {
 		writeError(w, http.StatusForbidden, gateway.CodeForbidden, "the credential names no issuer the gateway serves")
 		return
 	}
-	if wait, ok := g.issuers.allow(issuer); !ok {
+	// The Pod is read for the issuer's credentials alone: the gateway may read Pods of its own
+	// namespace, which is the issuer's.
+	err = g.pods.check(r.Context(), credential)
+	switch {
+	case errors.Is(err, errCredential):
+		writeError(w, http.StatusUnauthorized, gateway.CodeInvalidCredential, "the credential is missing, invalid or expired")
+		return
+	case err != nil:
+		g.log.Warn("the issuer's Pod could not be read", "error", err)
+		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int(keysRetry/time.Second)))
+		writeError(w, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, "the issuer's Pod could not be read")
+		return
+	}
+	if wait, ok := g.issuers.allow(credential.issuer); !ok {
 		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(wait))
 		writeError(w, http.StatusTooManyRequests, gateway.CodeTemporarilyUnavailable, "the issuer's limit is reached")
 		return

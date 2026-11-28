@@ -33,7 +33,7 @@ func validOptions(t *testing.T, key string) options {
 	file := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(file, []byte(key), 0o600))
 	return options{
-		certFile: "tls.crt", keyFile: "tls.key", upstream: "https://api.anthropic.com", providerKeyFile: file,
+		service: "garam-model-gateway", upstream: "https://api.anthropic.com", providerKeyFile: file,
 		issuer: "garam-system/garam-connector", namespace: "garam-system",
 	}
 }
@@ -48,11 +48,13 @@ func TestConfigOf_ReadsTheProviderKeyOnceTrimmed(t *testing.T) {
 
 func TestConfigOf_RefusesToStartWithoutWhatTheGatewayNeeds(t *testing.T) {
 	for name, change := range map[string]func(*options){
-		"no serving certificate": func(o *options) { o.certFile = "" },
-		"no key file":            func(o *options) { o.providerKeyFile = "" },
-		"a key file not there":   func(o *options) { o.providerKeyFile = filepath.Join(t.TempDir(), "absent") },
-		"no issuer":              func(o *options) { o.issuer = "" },
-		"no namespace":           func(o *options) { o.namespace = "" },
+		"no service":                     func(o *options) { o.service = "" },
+		"no key file":                    func(o *options) { o.providerKeyFile = "" },
+		"a key file not there":           func(o *options) { o.providerKeyFile = filepath.Join(t.TempDir(), "absent") },
+		"no issuer":                      func(o *options) { o.issuer = "" },
+		"no namespace":                   func(o *options) { o.namespace = "" },
+		"an issuer of another namespace": func(o *options) { o.issuer = "another-ns/garam-connector" },
+		"an issuer of a namespace the gateway's prefixes": func(o *options) { o.issuer = "garam-system-two/garam-connector" },
 		"an http upstream":       func(o *options) { o.upstream = "http://api.anthropic.com" },
 		"credentials in the url": func(o *options) { o.upstream = "https://user:secret@api.anthropic.com" },
 		"a key of no header value": func(o *options) {

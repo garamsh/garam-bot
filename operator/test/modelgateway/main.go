@@ -182,7 +182,30 @@ func (a apiServer) Keys(context.Context) (modelgateway.Issuer, error) {
 	}}}, nil
 }
 
-// credential is a projected ServiceAccount token of the ServiceAccount name in namespace.
+// The Pod every credential the harness signs is bound to, which its Pods hold as the connector's.
+const (
+	connectorPod    = "garam-connector-0"
+	connectorPodUID = "connector-pod-uid"
+)
+
+// named is an object a projected token's kubernetes.io claim names: its ServiceAccount or its Pod.
+type named struct {
+	Name string `json:"name"`
+	UID  string `json:"uid,omitempty"`
+}
+
+// connectorPods stands in for the API server's Pods: it holds the connector's Pod alone.
+type connectorPods struct{}
+
+func (connectorPods) Pod(_ context.Context, ns, name string) (modelgateway.Pod, bool, error) {
+	if ns != namespace || name != connectorPod {
+		return modelgateway.Pod{}, false, nil
+	}
+	return modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connector}, true, nil
+}
+
+// credential is a projected ServiceAccount token of the ServiceAccount name in namespace, bound to
+// connectorPod.
 func (a apiServer) credential(name, audience string, issuedAt time.Time, life time.Duration) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: a.key},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), keyID))
@@ -193,7 +216,9 @@ func (a apiServer) credential(name, audience string, issuedAt time.Time, life ti
 		Issuer: apiIssuer, Subject: "system:serviceaccount:" + namespace + ":" + name, Audience: jwt.Audience{audience},
 		IssuedAt: jwt.NewNumericDate(issuedAt), NotBefore: jwt.NewNumericDate(issuedAt),
 		Expiry: jwt.NewNumericDate(issuedAt.Add(life)),
-	}).Serialize()
+	}).Claims(map[string]any{"kubernetes.io": map[string]any{
+		"namespace": namespace, "serviceaccount": named{Name: name}, "pod": named{Name: connectorPod, UID: connectorPodUID},
+	}}).Serialize()
 }
 
 // place is what serve runs: the gateway, restartable over the same Secrets, its upstream, and its
@@ -226,7 +251,7 @@ func (p *place) config(secrets *fake.Clientset) modelgateway.Config {
 	return modelgateway.Config{
 		BasePath: p.basePath, Upstream: p.upstream, Key: modelgateway.StaticKey(providerKey),
 		SigningKeys: gatewaykube.SigningKeys{Kube: secrets, Namespace: namespace, Name: secretName},
-		Keys:        p.api, Issuer: namespace + "/" + connector, Record: p.record, Now: p.now,
+		Keys:        p.api, Issuer: namespace + "/" + connector, Pods: connectorPods{}, Record: p.record, Now: p.now,
 		Limits: modelgateway.Limits{
 			Bot:    modelgateway.Limit{Burst: botBurst, Every: botEvery},
 			Issuer: modelgateway.Limit{Burst: issuerBurst, Every: issuerEvery},

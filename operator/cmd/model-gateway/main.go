@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,10 +25,12 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
-	"github.com/garamsh/garam-bot/operator/internal/certificate"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
 	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
 )
+
+// trustKey is the key of the trust ConfigMap the serving certificates are published under.
+const trustKey = "ca.crt"
 
 // keyReread is how often the provider key file is read again, as the kubelet replaces a mounted
 // Secret's files within about a minute of the Secret's change.
@@ -36,8 +39,9 @@ const keyReread = 10 * time.Second
 type options struct {
 	address         string
 	metricsAddress  string
-	certFile        string
-	keyFile         string
+	service         string
+	servingSecret   string
+	trustConfigMap  string
 	basePath        string
 	upstream        string
 	providerKeyFile string
@@ -49,10 +53,13 @@ type options struct {
 
 func (o *options) register(flags *flag.FlagSet) {
 	flags.StringVar(&o.address, "listen-address", ":8443", "The address the gateway serves HTTPS on.")
-	flags.StringVar(&o.certFile, "tls-cert-file", "",
-		"PEM file of the serving certificate chain, read again when it changes.")
-	flags.StringVar(&o.keyFile, "tls-key-file", "",
-		"PEM file of the serving certificate's key, read again when it changes.")
+	flags.StringVar(&o.service, "service", "garam-model-gateway",
+		"The Service in --namespace the workspaces reach the gateway by. The serving certificate names it.")
+	flags.StringVar(&o.servingSecret, "serving-secret", "garam-model-gateway-serving",
+		"The Secret in --namespace every replica's serving certificate and key are shared in. The chart creates it empty.")
+	flags.StringVar(&o.trustConfigMap, "trust-configmap", "garam-model-gateway-trust",
+		"The ConfigMap in --namespace the serving certificates are published to, under "+trustKey+
+			", which the connector answers as the model's trust. The chart creates it empty.")
 	flags.StringVar(&o.basePath, "base-path", "",
 		"The path of the gateway's base URL, below which both surfaces are. Empty is the root.")
 	flags.StringVar(&o.upstream, "upstream-url", "https://api.anthropic.com",
@@ -103,10 +110,6 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	}
 	cfg.Log = log
 	go key.Watch(ctx, keyReread, log)
-	certificates, err := certificate.NewReloader(o.certFile, o.keyFile)
-	if err != nil {
-		return fmt.Errorf("load the serving certificate: %w", err)
-	}
 	restConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{}).ClientConfig()
 	if err != nil {
@@ -118,6 +121,20 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	}
 	cfg.Keys = apiServerKeys{botkube.Keys{Kube: kube}}
 	cfg.SigningKeys = gatewaykube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
+	cfg.Pods = gatewaykube.Pods{Kube: kube}
+	serving, err := modelgateway.NewServing(modelgateway.ServingConfig{
+		Store:    gatewaykube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
+		Trust:    gatewaykube.TrustConfigMap{Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: trustKey},
+		DNSNames: serviceNames(o.service, o.namespace), Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	if err := serving.Load(ctx); err != nil {
+		return fmt.Errorf("load the serving certificate: %w", err)
+	}
+	go serving.Run(ctx)
+	cfg.Serving = serving
 	gateway, err := modelgateway.New(ctx, cfg)
 	if err != nil {
 		return err
@@ -131,7 +148,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	return modelgateway.Serve(ctx, listener, gateway, certificates.GetCertificate, log)
+	return modelgateway.Serve(ctx, listener, gateway, serving.GetCertificate, log)
 }
 
 // serveMetrics serves registry's metrics on listener until ctx ends.
@@ -152,14 +169,14 @@ func serveMetrics(ctx context.Context, listener net.Listener, registry *promethe
 // The key file it answers is read again while its Watch runs.
 func configOf(o options, record func(modelgateway.Usage)) (modelgateway.Config, *modelgateway.KeyFile, error) {
 	switch {
-	case o.certFile == "" || o.keyFile == "":
-		return modelgateway.Config{}, nil, errors.New(
-			"--tls-cert-file and --tls-key-file are required: the gateway serves HTTPS alone (T-1)")
 	case o.providerKeyFile == "":
 		return modelgateway.Config{}, nil, errors.New(
 			"--provider-key-file is required: a gateway with no key serves no model call (KEY-2)")
-	case o.issuer == "" || o.namespace == "":
-		return modelgateway.Config{}, nil, errors.New("--issuer and --namespace are required")
+	case o.issuer == "" || o.namespace == "" || o.service == "":
+		return modelgateway.Config{}, nil, errors.New("--issuer, --namespace and --service are required")
+	case !strings.HasPrefix(o.issuer, o.namespace+"/"):
+		return modelgateway.Config{}, nil, errors.New(
+			"--issuer is a ServiceAccount of --namespace: the gateway reads the issuer's Pods in its own namespace alone")
 	}
 	upstream, err := url.Parse(o.upstream)
 	if err != nil || upstream.Scheme != "https" || upstream.Host == "" || upstream.User != nil {
@@ -194,4 +211,9 @@ type apiServerKeys struct {
 func (k apiServerKeys) Keys(ctx context.Context) (modelgateway.Issuer, error) {
 	read, err := k.keys.Keys(ctx)
 	return modelgateway.Issuer{URL: read.URL, Keys: read.Keys}, err
+}
+
+// serviceNames are the DNS names a Service is reached by from another namespace.
+func serviceNames(service, namespace string) []string {
+	return []string{service + "." + namespace + ".svc", service + "." + namespace + ".svc.cluster.local"}
 }

@@ -56,58 +56,89 @@ type credentials struct {
 	failedAt time.Time
 }
 
-// verify answers the ServiceAccount raw names, as <namespace>/<name>, or errCredential where it is
-// missing, does not verify against the API server's keys, has expired, names another audience, lives
-// longer than an hour, or carries no iat (ISS-1).
-func (c *credentials) verify(ctx context.Context, raw string) (string, error) {
-	if raw == "" || len(raw) > maxCredential {
-		return "", fmt.Errorf("%w: it is missing or too long", errCredential)
-	}
-	name, err := c.check(ctx, raw)
-	if err != nil && !errors.Is(err, errKeysUnread) {
-		return "", fmt.Errorf("%w: %w", errCredential, err)
-	}
-	if err != nil {
-		return "", err
-	}
-	return name, nil
+// boundPod is the Pod a projected ServiceAccount token names in its kubernetes.io claim.
+type boundPod struct {
+	Name string `json:"name"`
+	UID  string `json:"uid"`
 }
 
-func (c *credentials) check(ctx context.Context, raw string) (string, error) {
+// kubernetesClaims is the kubernetes.io claim of a projected ServiceAccount token.
+type kubernetesClaims struct {
+	Kubernetes *struct {
+		Namespace      string    `json:"namespace"`
+		Pod            *boundPod `json:"pod"`
+		ServiceAccount struct {
+			Name string `json:"name"`
+		} `json:"serviceaccount"`
+	} `json:"kubernetes.io"`
+}
+
+// verified is a credential that verified: the ServiceAccount it names, as <namespace>/<name>, and the
+// Pod it is bound to.
+type verified struct {
+	issuer    string
+	namespace string
+	pod       boundPod
+}
+
+// verify answers the credential raw, or errCredential where it is missing, does not verify against the
+// API server's keys, has expired, names another audience, lives longer than an hour, carries no iat, or
+// is bound to no Pod of its ServiceAccount (ISS-1).
+func (c *credentials) verify(ctx context.Context, raw string) (verified, error) {
+	if raw == "" || len(raw) > maxCredential {
+		return verified{}, fmt.Errorf("%w: it is missing or too long", errCredential)
+	}
+	v, err := c.check(ctx, raw)
+	if err != nil && !errors.Is(err, errKeysUnread) {
+		return verified{}, fmt.Errorf("%w: %w", errCredential, err)
+	}
+	if err != nil {
+		return verified{}, err
+	}
+	return v, nil
+}
+
+func (c *credentials) check(ctx context.Context, raw string) (verified, error) {
 	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
 	if err != nil {
-		return "", errors.New("not a signed JWT")
+		return verified{}, errors.New("not a signed JWT")
 	}
 	if len(token.Headers) != 1 {
-		return "", errors.New("not one signature")
+		return verified{}, errors.New("not one signature")
 	}
 	issuer, err := c.issuerFor(ctx, token.Headers[0].KeyID)
 	if err != nil {
-		return "", err
+		return verified{}, err
 	}
 	var claims jwt.Claims
-	if err := token.Claims(issuer.Keys, &claims); err != nil {
-		return "", errors.New("its signature does not verify")
+	var private kubernetesClaims
+	if err := token.Claims(issuer.Keys, &claims, &private); err != nil {
+		return verified{}, errors.New("its signature does not verify")
 	}
 	now := c.now()
 	expected := jwt.Expected{Issuer: issuer.URL, AnyAudience: jwt.Audience{gateway.Audience}, Time: now}
 	if err := claims.ValidateWithLeeway(expected, leeway); err != nil {
-		return "", err
+		return verified{}, err
 	}
 	switch {
 	case claims.Expiry == nil || claims.IssuedAt == nil:
-		return "", errors.New("it carries no exp or no iat")
+		return verified{}, errors.New("it carries no exp or no iat")
 	case !now.Before(claims.Expiry.Time()):
-		return "", errors.New("it has expired")
+		return verified{}, errors.New("it has expired")
 	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > gateway.MaxTokenLife:
-		return "", fmt.Errorf("it lives longer than %v", gateway.MaxTokenLife)
+		return verified{}, fmt.Errorf("it lives longer than %v", gateway.MaxTokenLife)
 	}
 	namespace, name, ok := strings.Cut(strings.TrimPrefix(claims.Subject, serviceAccountPrefix), ":")
 	if !strings.HasPrefix(claims.Subject, serviceAccountPrefix) || !ok || namespace == "" || name == "" ||
 		strings.Contains(name, ":") {
-		return "", errors.New("it names no ServiceAccount")
+		return verified{}, errors.New("it names no ServiceAccount")
 	}
-	return namespace + "/" + name, nil
+	bound := private.Kubernetes
+	if bound == nil || bound.Namespace != namespace || bound.ServiceAccount.Name != name ||
+		bound.Pod == nil || bound.Pod.Name == "" || bound.Pod.UID == "" {
+		return verified{}, errors.New("it is bound to no Pod of its ServiceAccount")
+	}
+	return verified{issuer: namespace + "/" + name, namespace: namespace, pod: *bound.Pod}, nil
 }
 
 // issuerFor answers the issuer, read again where kid names no key held and the last read is old enough.
