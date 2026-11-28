@@ -22,15 +22,19 @@ var gatewayImage = "example.com/garam-bot/operator-model-gateway:0123456789ab@sh
 // without the Pod workspaces' own gateway URL, which the chart then derives.
 var gatewayValues = append(slices.DeleteFunc(slices.Clone(workspaceValues), func(arg string) bool {
 	return strings.HasPrefix(arg, "--set=workspaces.pod.modelGatewayURL=")
-}), "--set=modelGateway.enabled=true", "--set=images.modelGateway="+gatewayImage)
+}), "--set=modelGateway.enabled=true", "--set=modelGateway.namespace="+gatewayNamespace,
+	"--set=images.modelGateway="+gatewayImage)
 
 const (
+	// gatewayNamespace is gatewayValues's model gateway namespace.
+	gatewayNamespace     = "garam-model-gateway"
 	gatewayName          = releaseName + "-model-gateway"
 	gatewayService       = "garam-model-gateway"
 	gatewaySigningSecret = "garam-model-gateway-signing-key"
 	gatewayServingSecret = "garam-model-gateway-serving"
 	gatewayTrust         = "garam-model-gateway-trust"
 	gatewayPort          = 8443
+	gatewayIssuePort     = 8444
 	credentialPath       = "/var/run/secrets/garam-model-gateway"
 )
 
@@ -63,6 +67,27 @@ func gatewayArgs(t *testing.T, objects []unstructured.Unstructured) []string {
 	return found
 }
 
+func TestChart_RunsTheModelGatewayInANamespaceOfItsOwn(t *testing.T) {
+	on := render(t, gatewayValues...)
+	namespace := named[corev1.Namespace](t, on, "Namespace", "", gatewayNamespace)
+	if got := namespace.Labels["pod-security.kubernetes.io/enforce"] + " " +
+		namespace.Annotations["helm.sh/resource-policy"]; got != "restricted keep" {
+		t.Errorf("the gateway's Namespace = %+v, want PodSecurity restricted, kept on uninstall", namespace.ObjectMeta)
+	}
+	// Beside its namespace, the gateway's one Role in the release namespace and the workspaces' peer rule.
+	elsewhere := []string{
+		"Namespace /" + gatewayNamespace,
+		"Role " + releaseNamespace + "/" + gatewayName + "-pods",
+		"RoleBinding " + releaseNamespace + "/" + gatewayName + "-pods",
+		"NetworkPolicy " + workspaceNamespace + "/" + releaseName + "-workspaces-model-gateway",
+	}
+	for _, found := range gatewayObjects(on) {
+		if !strings.Contains(found, " "+gatewayNamespace+"/") && !slices.Contains(elsewhere, found) {
+			t.Errorf("%s is rendered outside the gateway's namespace", found)
+		}
+	}
+}
+
 func TestChart_RunsTheModelGatewayOnlyWhereItIsOn(t *testing.T) {
 	off := render(t, workspaceValues...)
 	if found := gatewayObjects(off); len(found) != 0 {
@@ -73,16 +98,18 @@ func TestChart_RunsTheModelGatewayOnlyWhereItIsOn(t *testing.T) {
 	}
 
 	on := render(t, gatewayValues...)
+	host := gatewayService + "." + gatewayNamespace + ".svc"
 	want := []string{
-		"--pod-model-gateway-url=https://" + gatewayService + "." + releaseNamespace + ".svc",
-		"--pod-model-gateway-trust-configmap=" + gatewayTrust,
+		"--pod-model-gateway-url=https://" + host,
+		fmt.Sprintf("--pod-model-gateway-issue-url=https://%s:%d", host, gatewayIssuePort),
+		"--pod-model-gateway-trust-configmap=" + gatewayNamespace + "/" + gatewayTrust,
 		"--model-gateway-credential-file=" + credentialPath + "/token",
 	}
 	if got := gatewayArgs(t, on); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("the connector's gateway arguments = %v, want %v", got, want)
 	}
 
-	gateway := named[appsv1.Deployment](t, on, "Deployment", releaseNamespace, gatewayName)
+	gateway := named[appsv1.Deployment](t, on, "Deployment", gatewayNamespace, gatewayName)
 	if gateway.Spec.Replicas == nil || *gateway.Spec.Replicas != 2 {
 		t.Errorf("the gateway's replicas = %v, want 2", gateway.Spec.Replicas)
 	}
@@ -93,8 +120,9 @@ func TestChart_RunsTheModelGatewayOnlyWhereItIsOn(t *testing.T) {
 	container := pod.Containers[0]
 	wantArgs := []string{
 		fmt.Sprintf("--listen-address=:%d", gatewayPort),
+		fmt.Sprintf("--issue-address=:%d", gatewayIssuePort),
 		"--metrics-address=:8080",
-		"--namespace=" + releaseNamespace,
+		"--namespace=" + gatewayNamespace,
 		"--service=" + gatewayService,
 		"--serving-secret=" + gatewayServingSecret,
 		"--trust-configmap=" + gatewayTrust,
@@ -115,11 +143,28 @@ func TestChart_RunsTheModelGatewayOnlyWhereItIsOn(t *testing.T) {
 		t.Errorf("the gateway's volumes = %+v, want the provider key's Secret alone, not optional", pod.Volumes)
 	}
 
-	service := named[corev1.Service](t, on, "Service", releaseNamespace, gatewayService)
-	if service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 ||
-		service.Spec.Ports[0].Port != 443 || service.Spec.Ports[0].TargetPort.String() != "https" ||
-		service.Spec.Selector["app.kubernetes.io/name"] != "model-gateway" {
-		t.Errorf("the gateway's Service = %+v, want ClusterIP 443 to the gateway's https port", service.Spec)
+	ports := map[string]int32{}
+	for _, port := range container.Ports {
+		ports[port.Name] = port.ContainerPort
+	}
+	if fmt.Sprint(ports) != fmt.Sprintf("map[https:%d issue:%d]", gatewayPort, gatewayIssuePort) {
+		t.Errorf("the gateway's ports = %v, want https %d and issue %d", ports, gatewayPort, gatewayIssuePort)
+	}
+	probe := container.ReadinessProbe
+	if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.String() != "https" || probe.PeriodSeconds != 5 {
+		t.Errorf("the gateway's readiness probe = %+v, want a TCP probe of its https port every 5 s", probe)
+	}
+
+	service := named[corev1.Service](t, on, "Service", gatewayNamespace, gatewayService)
+	described := make([]string, 0, len(service.Spec.Ports))
+	for _, port := range service.Spec.Ports {
+		described = append(described, fmt.Sprintf("%s %d>%s", port.Name, port.Port, port.TargetPort.String()))
+	}
+	if service.Spec.Type != corev1.ServiceTypeClusterIP ||
+		service.Spec.Selector["app.kubernetes.io/name"] != "model-gateway" ||
+		strings.Join(described, ", ") != fmt.Sprintf("https 443>https, issue %d>issue", gatewayIssuePort) {
+		t.Errorf("the gateway's Service = %+v, want ClusterIP 443 to its https port and %d to its issue port",
+			service.Spec, gatewayIssuePort)
 	}
 }
 
@@ -128,7 +173,7 @@ func TestChart_CreatesTheGatewaysObjectsEmptyAndKeepsThem(t *testing.T) {
 	for _, object := range []struct{ kind, name string }{
 		{secretKind, gatewaySigningSecret}, {secretKind, gatewayServingSecret}, {"ConfigMap", gatewayTrust},
 	} {
-		rendered := named[unstructured.Unstructured](t, on, object.kind, releaseNamespace, object.name)
+		rendered := named[unstructured.Unstructured](t, on, object.kind, gatewayNamespace, object.name)
 		if data, found, _ := unstructured.NestedMap(rendered.Object, "data"); found || len(data) > 0 {
 			t.Errorf("%s %s is rendered with data %v, which the gateway alone writes", object.kind, object.name, data)
 		}
@@ -136,47 +181,101 @@ func TestChart_CreatesTheGatewaysObjectsEmptyAndKeepsThem(t *testing.T) {
 			t.Errorf("%s %s's resource policy = %q, want keep", object.kind, object.name, policy)
 		}
 	}
-	if hasSecret(on, "garam-model-gateway-provider-key") {
-		t.Error("the chart renders the provider key's Secret, which you create")
+	for _, object := range on {
+		if object.GetKind() == secretKind && object.GetName() == "garam-model-gateway-provider-key" {
+			t.Error("the chart renders the provider key's Secret, which you create")
+		}
 	}
 }
 
 func TestChart_GrantsTheGatewayItsRightsAloneAndTheConnectorARead(t *testing.T) {
 	on := render(t, gatewayValues...)
 	all := roles(t, on)
-	gateway, ok := all[releaseNamespace+"/"+gatewayName]
-	if !ok {
-		t.Fatalf("no gateway Role in %s", releaseNamespace)
+	want := map[string][]string{
+		gatewayNamespace + "/" + gatewayName: {
+			"secrets get [" + gatewaySigningSecret + " " + gatewayServingSecret + "]",
+			"secrets update [" + gatewaySigningSecret + " " + gatewayServingSecret + "]",
+			"configmaps get [" + gatewayTrust + "]",
+			"configmaps update [" + gatewayTrust + "]",
+		},
+		releaseNamespace + "/" + gatewayName + "-pods":                    {"pods get []"},
+		gatewayNamespace + "/" + releaseName + "-connector-model-gateway": {"configmaps get [" + gatewayTrust + "]"},
 	}
-	want := []string{
-		"secrets get [" + gatewaySigningSecret + " " + gatewayServingSecret + "]",
-		"secrets update [" + gatewaySigningSecret + " " + gatewayServingSecret + "]",
-		"configmaps get [" + gatewayTrust + "]",
-		"configmaps update [" + gatewayTrust + "]",
-		"pods get []",
-	}
-	if got := describedRights(gateway.Rules); strings.Join(got, ", ") != strings.Join(want, ", ") {
-		t.Errorf("the gateway's Role grants %v, want %v", got, want)
+	for key, rights := range want {
+		role, ok := all[key]
+		if !ok {
+			t.Errorf("no Role %s", key)
+			continue
+		}
+		if got := describedRights(role.Rules); strings.Join(got, ", ") != strings.Join(rights, ", ") {
+			t.Errorf("Role %s grants %v, want %v", key, got, rights)
+		}
 	}
 	for key := range all {
-		if strings.HasSuffix(key, "/"+gatewayName) && key != releaseNamespace+"/"+gatewayName {
-			t.Errorf("a gateway Role is rendered as %s, outside the release namespace", key)
+		if _, ok := want[key]; !ok && strings.HasPrefix(key, gatewayNamespace+"/") {
+			t.Errorf("Role %s is rendered in the gateway's namespace", key)
 		}
 	}
+	bindings := map[string]string{}
+	for _, binding := range typed[rbacv1.RoleBinding](t, on, "RoleBinding") {
+		for _, subject := range binding.Subjects {
+			bindings[binding.Namespace+"/"+binding.RoleRef.Name] += subject.Namespace + "/" + subject.Name + " "
+		}
+	}
+	gatewayAccount, connectorAccount := gatewayNamespace+"/"+gatewayName, releaseNamespace+"/"+releaseName+"-connector"
+	for key, subject := range map[string]string{
+		gatewayNamespace + "/" + gatewayName:                              gatewayAccount,
+		releaseNamespace + "/" + gatewayName + "-pods":                    gatewayAccount,
+		gatewayNamespace + "/" + releaseName + "-connector-model-gateway": connectorAccount,
+	} {
+		if strings.TrimSpace(bindings[key]) != subject {
+			t.Errorf("Role %s is bound to %q, want %s alone", key, bindings[key], subject)
+		}
+	}
+	for _, rule := range describedRights(all[releaseNamespace+"/"+releaseName+"-connector"].Rules) {
+		if strings.Contains(rule, "model-gateway") {
+			t.Errorf("the connector's Role in the release namespace grants %s", rule)
+		}
+	}
+}
 
-	gatewayRead := "configmaps get [" + gatewayTrust + "]"
-	connector := describedRights(all[releaseNamespace+"/"+releaseName+"-connector"].Rules)
-	if !slices.Contains(connector, gatewayRead) {
-		t.Errorf("the connector's Role grants %v, without a read of the gateway's roots", connector)
-	}
-	for _, rule := range connector {
-		if strings.Contains(rule, gatewayTrust) && rule != gatewayRead {
-			t.Errorf("the connector's Role grants %s, more than a read of the gateway's roots", rule)
+// TestChart_GivesNoProgramButTheGatewayARightOverItsKeysOrRoots checks what ADR 0100 decision 8 holds:
+// with the gateway on, no Role but the gateway's own grants a right in its namespace beyond the
+// connector's read of its roots, none names the provider key's Secret, none grants secrets without
+// naming them where the provider key could lie, and none in the release namespace lets a workload be
+// made there, which could run as the connector and take its credential.
+func TestChart_GivesNoProgramButTheGatewayARightOverItsKeysOrRoots(t *testing.T) {
+	for name, args := range valueSets {
+		if !slices.Contains(args, "--set=modelGateway.enabled=true") {
+			continue
 		}
-	}
-	off := describedRights(roles(t, render(t, workspaceValues...))[releaseNamespace+"/"+releaseName+"-connector"].Rules)
-	if slices.Contains(off, gatewayRead) {
-		t.Error("with modelGateway off the connector may read the gateway's roots")
+		t.Run(name, func(t *testing.T) {
+			for key, role := range roles(t, render(t, args...)) {
+				for _, rule := range role.Rules {
+					if slices.Contains(rule.ResourceNames, "garam-model-gateway-provider-key") {
+						t.Errorf("Role %s names the provider key's Secret", key)
+					}
+					if slices.Contains(rule.Resources, "secrets") && len(rule.ResourceNames) == 0 &&
+						(role.Namespace == gatewayNamespace || role.Namespace == releaseNamespace) {
+						t.Errorf("Role %s grants %v on every Secret", key, rule.Verbs)
+					}
+				}
+				for _, rule := range role.Rules {
+					made := slices.ContainsFunc(rule.Resources, func(resource string) bool {
+						return slices.Contains(workloads, resource)
+					})
+					if role.Namespace == releaseNamespace && made && slices.ContainsFunc(rule.Verbs, func(verb string) bool {
+						return !slices.Contains(readVerbs, verb)
+					}) {
+						t.Errorf("Role %s grants %v on %v in the release namespace", key, rule.Verbs, rule.Resources)
+					}
+				}
+				if role.Namespace == gatewayNamespace && role.Name != gatewayName &&
+					strings.Join(describedRights(role.Rules), ", ") != "configmaps get ["+gatewayTrust+"]" {
+					t.Errorf("Role %s grants %v in the gateway's namespace", key, describedRights(role.Rules))
+				}
+			}
+		})
 	}
 }
 
@@ -246,52 +345,76 @@ func TestChart_GivesTheConnectorAProjectedCredentialOfTheGatewaysAudience(t *tes
 	}
 }
 
-// gatewayPeer is the egress rule to the gateway's Pods, as egress describes it.
-var gatewayPeer = fmt.Sprintf(
-	"map[kubernetes.io/metadata.name:%s]/map[app.kubernetes.io/instance:%s app.kubernetes.io/name:model-gateway] TCP/%d",
-	releaseNamespace, releaseName, gatewayPort)
+// overlapRefusal is the chart's refusal of a gateway namespace another's is.
+const overlapRefusal = "is the release namespace, a watched one or the workspace namespace"
+
+// workloads are the resources a Pod is made through.
+var workloads = []string{
+	string(corev1.ResourcePods), "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs",
+}
+
+// gatewayPeer and gatewayIssuePeer are the egress rules to the gateway's Pods at its model and issue
+// surfaces' ports, as egress describes them.
+var (
+	gatewayPeer = fmt.Sprintf(
+		"map[kubernetes.io/metadata.name:%s]/map[app.kubernetes.io/instance:%s app.kubernetes.io/name:model-gateway] TCP/%d",
+		gatewayNamespace, releaseName, gatewayPort)
+	gatewayIssuePeer = fmt.Sprintf(
+		"map[kubernetes.io/metadata.name:%s]/map[app.kubernetes.io/instance:%s app.kubernetes.io/name:model-gateway] TCP/%d",
+		gatewayNamespace, releaseName, gatewayIssuePort)
+)
 
 func TestChart_AdmitsTheConnectorAndThePodWorkspacesToTheGatewayAlone(t *testing.T) {
 	on := render(t, gatewayValues...)
 	gateway := policy(t, on, "model-gateway")
-	if len(gateway.Spec.Ingress) != 1 {
-		t.Fatalf("the gateway admits %d ingress rules, want 1", len(gateway.Spec.Ingress))
+	if gateway.Namespace != gatewayNamespace {
+		t.Errorf("the gateway's NetworkPolicy is in %s, want %s", gateway.Namespace, gatewayNamespace)
 	}
-	rule := gateway.Spec.Ingress[0]
-	if len(rule.Ports) != 1 || rule.Ports[0].Port.IntValue() != gatewayPort {
-		t.Errorf("the gateway admits ports %+v, want %d alone", rule.Ports, gatewayPort)
+	if len(gateway.Spec.Ingress) != 2 {
+		t.Fatalf("the gateway admits %d ingress rules, want the connector's and the workspaces'", len(gateway.Spec.Ingress))
 	}
-	if len(rule.From) != 2 {
-		t.Fatalf("the gateway admits %d peers, want the connector and the Pod workspaces", len(rule.From))
+	for i, want := range []struct {
+		port int
+		peer string
+	}{
+		{gatewayIssuePort, "the connector's Pods"}, {gatewayPort, "the workspace namespace's workspace Pods"},
+	} {
+		rule := gateway.Spec.Ingress[i]
+		if len(rule.Ports) != 1 || rule.Ports[0].Port.IntValue() != want.port || len(rule.From) != 1 {
+			t.Fatalf("the gateway's rule %d = %+v, want %s on %d alone", i, rule, want.peer, want.port)
+		}
 	}
-	connectorPeer, workspacePeer := rule.From[0], rule.From[1]
+	connectorPeer, workspacePeer := gateway.Spec.Ingress[0].From[0], gateway.Spec.Ingress[1].From[0]
 	if connectorPeer.NamespaceSelector == nil || connectorPeer.PodSelector == nil ||
 		connectorPeer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != releaseNamespace ||
 		connectorPeer.PodSelector.MatchLabels["app.kubernetes.io/name"] != "connector" {
-		t.Errorf("the gateway's first peer = %+v, want the connector's Pods", connectorPeer)
+		t.Errorf("the gateway's issue surface admits %+v, want the connector's Pods", connectorPeer)
 	}
 	if workspacePeer.NamespaceSelector == nil || workspacePeer.PodSelector == nil ||
 		workspacePeer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != workspaceNamespace ||
 		fmt.Sprint(workspacePeer.PodSelector.MatchExpressions) != "[{garam-bot.garam.sh/workspace Exists []}]" {
-		t.Errorf("the gateway's second peer = %+v, want the workspace namespace's workspace Pods", workspacePeer)
+		t.Errorf("the gateway's model surface admits %+v, want the workspace namespace's workspace Pods", workspacePeer)
 	}
 	wantEgress := []string{"0.0.0.0/0[] TCP/443", dnsEgress, apiEgress}
 	if got := egress(gateway.Spec.Egress); strings.Join(got, "; ") != strings.Join(wantEgress, "; ") {
 		t.Errorf("the gateway's egress = %v, want %v", got, wantEgress)
 	}
 
-	if got := egress(policy(t, on, "connector").Spec.Egress); !slices.Contains(got, gatewayPeer) {
-		t.Errorf("the connector's egress = %v, without the gateway's Pods", got)
+	if got := egress(policy(t, on, "connector").Spec.Egress); !slices.Contains(got, gatewayIssuePeer) ||
+		slices.Contains(got, gatewayPeer) {
+		t.Errorf("the connector's egress = %v, want the gateway's issue surface and not its model surface", got)
 	}
 	off := render(t, workspaceValues...)
-	if got := egress(policy(t, off, "connector").Spec.Egress); slices.Contains(got, gatewayPeer) {
+	if got := egress(policy(t, off, "connector").Spec.Egress); slices.ContainsFunc(got, func(rule string) bool {
+		return strings.Contains(rule, "model-gateway")
+	}) {
 		t.Errorf("with modelGateway off the connector's egress = %v, with the gateway's Pods", got)
 	}
 
 	metrics := policy(t, render(t, append(slices.Clone(gatewayValues), "--set=metrics.enabled=true",
 		`--set-json=metrics.from=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]`)...),
 		"model-gateway")
-	if len(metrics.Spec.Ingress) != 2 || metrics.Spec.Ingress[1].Ports[0].Port.IntValue() != 8080 {
+	if len(metrics.Spec.Ingress) != 3 || metrics.Spec.Ingress[2].Ports[0].Port.IntValue() != 8080 {
 		t.Errorf("with metrics on the gateway admits %+v, want its metrics port from the named peers", metrics.Spec.Ingress)
 	}
 }
@@ -312,12 +435,23 @@ func TestChart_GivesThePodWorkspacesEgressToTheGatewayAlone(t *testing.T) {
 	}
 }
 
-func TestChart_SendsTheConnectorToTheIssuersOutsideTheChart(t *testing.T) {
-	args := append(slices.Clone(naruWorkspaceValues),
-		`--set-json=connector.issuers.egress=[{"cidr":"10.50.0.0/24","port":443}]`)
-	got := egress(policy(t, render(t, args...), "connector").Spec.Egress)
-	if !slices.Contains(got, "10.50.0.0/24[] TCP/443") {
-		t.Errorf("the connector's egress = %v, without connector.issuers.egress", got)
+func TestChart_SendsTheConnectorToNoIssuerOutsideTheChart(t *testing.T) {
+	for name, args := range map[string][]string{
+		"naru, gateway off": naruWorkspaceValues, "naru, gateway on": valueSets["naru model gateway"],
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects := render(t, args...)
+			for _, arg := range workspaceArgs(t, objects) {
+				if strings.HasPrefix(arg, "--naru-") && strings.Contains(arg, "credential") {
+					t.Errorf("the naru place is given %s", arg)
+				}
+			}
+			for _, rule := range egress(policy(t, objects, "connector").Spec.Egress) {
+				if strings.Contains(rule, "10.50.") {
+					t.Errorf("the connector's egress admits %s, an issuer outside the chart", rule)
+				}
+			}
+		})
 	}
 }
 
@@ -349,9 +483,29 @@ func TestChart_RefusesAnIncompleteModelGateway(t *testing.T) {
 			[]string{"--set=images.modelGateway=example.com/garam-bot/operator-model-gateway:0123456789ab"},
 			"must be <repository>:<tag>@sha256:<digest>",
 		},
-		"with an issuer of no cidr": {
-			[]string{`--set-json=connector.issuers.egress=[{"port":443}]`},
-			"each connector.issuers.egress entry needs a cidr",
+		"without its namespace": {
+			[]string{"--set=modelGateway.namespace="},
+			"modelGateway.namespace is required",
+		},
+		"in the release namespace": {
+			[]string{"--set=modelGateway.namespace=" + releaseNamespace},
+			overlapRefusal,
+		},
+		"in a watched namespace": {
+			[]string{"--set=modelGateway.namespace=game-team"},
+			overlapRefusal,
+		},
+		"where the release namespace is watched, as by default": {
+			[]string{"--set-json=watchNamespaces=[]"},
+			"modelGateway.enabled needs watchNamespaces that leave out the release namespace",
+		},
+		"in the workspace namespace": {
+			[]string{"--set=modelGateway.namespace=" + workspaceNamespace},
+			overlapRefusal,
+		},
+		"where NetworkPolicy is not enforced": {
+			[]string{"--set=workspaces.pod.enforcesNetworkPolicy=false"},
+			"modelGateway.enabled needs workspaces.pod.enforcesNetworkPolicy",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

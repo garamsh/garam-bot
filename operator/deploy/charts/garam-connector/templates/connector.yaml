@@ -122,8 +122,10 @@ spec:
             - --max-dials={{ .maxDials | int }}
             - --pod-workspace-enforces-egress={{ .pod.enforcesNetworkPolicy }}
             {{- if $gateway }}
-            - --pod-model-gateway-url=https://{{ include "garam-connector.modelGatewayService" $ }}.{{ $.Release.Namespace }}.svc
-            - --pod-model-gateway-trust-configmap={{ include "garam-connector.modelGatewayTrustConfigMap" $ }}
+            {{- $host := printf "%s.%s.svc" (include "garam-connector.modelGatewayService" $) $.Values.modelGateway.namespace }}
+            - --pod-model-gateway-url=https://{{ $host }}
+            - --pod-model-gateway-issue-url=https://{{ $host }}:{{ include "garam-connector.modelGatewayIssuePort" $ }}
+            - --pod-model-gateway-trust-configmap={{ $.Values.modelGateway.namespace }}/{{ include "garam-connector.modelGatewayTrustConfigMap" $ }}
             - --model-gateway-credential-file=/var/run/secrets/garam-model-gateway/token
             {{- else }}
             - --pod-model-gateway-url={{ required "workspaces.pod.modelGatewayURL is required where workspaces.namespace is set and modelGateway is off" .pod.modelGatewayURL }}
@@ -240,8 +242,8 @@ spec:
 ---
 # The connector admits the bots' processes of the watched namespaces on its bot token port alone, and
 # reaches garam where it is on, through the proxy where one is set, cluster DNS and the API server (ADR 0091 decision
-# 4, ADR 0097 decision 4), orch and naru-proxy where the naru Machine provider is on, and the session
-# tokens' issuers: the chart's model gateway where it is on, and connector.issuers.egress (ADR 0100).
+# 4, ADR 0097 decision 4), orch and naru-proxy where the naru Machine provider is on, and the chart's
+# model gateway's issue surface where it is on (ADR 0100).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -302,21 +304,13 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+              kubernetes.io/metadata.name: {{ .Values.modelGateway.namespace }}
           podSelector:
             matchLabels:
               {{- include "garam-connector.selector" (dict "root" . "program" "model-gateway") | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ include "garam-connector.modelGatewayPort" . }}
-    {{- end }}
-    {{- range $c.issuers.egress }}
-    - to:
-        - ipBlock:
-            cidr: {{ required "each connector.issuers.egress entry needs a cidr" .cidr }}
-      ports:
-        - protocol: TCP
-          port: {{ required "each connector.issuers.egress entry needs a port" .port }}
+          port: {{ include "garam-connector.modelGatewayIssuePort" . }}
     {{- end }}
     {{- include "garam-connector.dnsEgress" . | nindent 4 }}
     {{- include "garam-connector.apiServerEgress" . | nindent 4 }}

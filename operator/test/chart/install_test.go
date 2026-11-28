@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -164,12 +165,14 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 	})
 
 	It("runs each program's Pod as a namespace enforcing PodSecurity restricted admits it", func() {
-		var deployments, fourth appsv1.DeploymentList
+		var deployments, fourth, gateway appsv1.DeploymentList
 		Expect(k8sClient.List(ctx, &deployments, client.InNamespace(releaseNamespace))).To(Succeed())
 		Expect(deployments.Items).To(HaveLen(2))
 		Expect(k8sClient.List(ctx, &fourth, client.InNamespace(fourthNamespace))).To(Succeed())
-		Expect(fourth.Items).To(HaveLen(3), "the manager, the connector and the model gateway")
-		for _, deployment := range append(deployments.Items, fourth.Items...) {
+		Expect(fourth.Items).To(HaveLen(2), "the manager and the connector")
+		Expect(k8sClient.List(ctx, &gateway, client.InNamespace(gatewayNamespace))).To(Succeed())
+		Expect(gateway.Items).To(HaveLen(1), "the model gateway, in its own namespace")
+		for _, deployment := range slices.Concat(deployments.Items, fourth.Items, gateway.Items) {
 			pod := &corev1.Pod{
 				Name: deployment.Name, Namespace: deployment.Namespace,
 				Spec: deployment.Spec.Template.Spec,
@@ -187,20 +190,23 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 		}
 	})
 
-	It("keeps the model gateway's key, serving pair and roots when the release is uninstalled", func() {
+	It("keeps the model gateway's namespace, key, serving pair and roots when the release is uninstalled", func() {
 		cmd := exec.Command(helm, "uninstall", "fourth", "--namespace", fourthNamespace, "--kubeconfig", kubeconfig)
 		cmd.Env = append(os.Environ(), "HELM_CACHE_HOME="+GinkgoT().TempDir(),
 			"HELM_CONFIG_HOME="+GinkgoT().TempDir(), "HELM_DATA_HOME="+GinkgoT().TempDir())
 		out, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
+		var namespace corev1.Namespace
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: gatewayNamespace}, &namespace)).To(Succeed())
+		Expect(namespace.DeletionTimestamp).To(BeNil(), "the gateway's namespace is being deleted")
 		for _, name := range []string{gatewaySigningSecret, gatewayServingSecret} {
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: fourthNamespace, Name: name}, &corev1.Secret{})).
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: gatewayNamespace, Name: name}, &corev1.Secret{})).
 				To(Succeed(), name)
 		}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: fourthNamespace, Name: gatewayTrust}, &corev1.ConfigMap{})).
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: gatewayNamespace, Name: gatewayTrust}, &corev1.ConfigMap{})).
 			To(Succeed())
 		// The control: the release's other objects are gone.
-		gateway := client.ObjectKey{Namespace: fourthNamespace, Name: "fourth-model-gateway"}
+		gateway := client.ObjectKey{Namespace: gatewayNamespace, Name: "fourth-model-gateway"}
 		err = k8sClient.Get(ctx, gateway, &appsv1.Deployment{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the gateway's Deployment: %v", err)
 	})

@@ -69,11 +69,6 @@ connector:
   registrationToken:
     secret: garam-connector-registration
     key: token
-  # issuers are where the connector obtains a session's tokens outside the chart: egress, the address
-  # ranges and ports of the naru Machines' model gateway, as a list of {cidr, port}. The chart's own
-  # model gateway needs none.
-  issuers:
-    egress: []
   # reportOnly applies and deletes nothing garam sends, and still reports (DECL-15).
   reportOnly: false
   # rotationPeriod is how long the cluster's key signs before the connector rotates it.
@@ -155,11 +150,16 @@ workspaces:
 # (operator ADR 0100): the workspaces call the provider through it with short-lived model tokens, and it
 # swaps in your organization's own provider key, which never reaches a workspace. It needs the bots'
 # workspaces on, and workspaces.pod.modelGatewayURL then is unset, since the chart gives the Pod
-# workspaces this gateway. A naru Machine runs outside the cluster and cannot reach it, so
-# workspaces.naru.modelGatewayURL still names a gateway of yours, reached through
-# connector.issuers.egress.
+# workspaces this gateway, and needs workspaces.pod.enforcesNetworkPolicy. A naru Machine runs outside
+# the cluster and cannot reach it, so workspaces.naru.modelGatewayURL still names a gateway of yours;
+# the connector obtains no model token for a naru Machine in v1, so its Bots wait for one.
 modelGateway:
   enabled: false
+  # namespace is the gateway's own, which the chart renders and keeps on uninstall with the gateway's
+  # keys and roots. Required where enabled, and refused where it is the release namespace, a watched
+  # one or the workspace namespace, each of which would give the manager or the connector rights over
+  # the gateway's keys, its roots or the connector's credential.
+  namespace: ""
   # replicas share one signing key and one serving certificate. Each holds its own limits, so the
   # gateway admits replicas times each limit in all.
   replicas: 2
@@ -169,7 +169,9 @@ modelGateway:
     secret: garam-model-gateway-provider-key
     key: key
   # upstream is the provider's API the gateway forwards to, and egress the address ranges and ports it
-  # is reached at: a list of {cidr, port}.
+  # is reached at: a list of {cidr, port}. The default admits any address on 443, in-cluster ones too
+  # where the network plugin applies ipBlock to Pod addresses; name the provider's published ranges to
+  # keep the program holding the provider key from the cluster's own endpoints.
   upstream:
     url: https://api.anthropic.com
     egress:

@@ -235,8 +235,8 @@ var valueSets = map[string][]string{
 	"model gateway":           gatewayValues,
 	"naru model gateway": append(slices.DeleteFunc(slices.Clone(naruWorkspaceValues), func(arg string) bool {
 		return strings.HasPrefix(arg, "--set=workspaces.pod.modelGatewayURL=")
-	}), "--set=modelGateway.enabled=true", "--set=images.modelGateway="+gatewayImage,
-		`--set-json=connector.issuers.egress=[{"cidr":"10.50.0.0/24","port":443}]`),
+	}), "--set=modelGateway.enabled=true", "--set=modelGateway.namespace="+gatewayNamespace,
+		"--set=images.modelGateway="+gatewayImage),
 }
 
 // naruValues turn the naru Machine provider on, with every value it requires.
