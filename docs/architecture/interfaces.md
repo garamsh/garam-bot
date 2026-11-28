@@ -68,6 +68,13 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **Its implementations** are the reference server in `reference/`, which stands in for a place's connector, workloads and workspaces at once, and the cluster's connector, built in `operator/internal/workspaceaccess` (garam-bot#1281). At a cluster, garam-bot-operator ADR 0099 decides the connector's side.
   - **Its server suite** sits behind the build tag `conformance`. `make conformance-workspace-access`, a stage of `make ci`, runs it against the reference server. `make -C operator conformance-workspace-access`, a stage of the operator's `make ci`, runs it against the connector's `internal/workspaceaccess` over stand-ins for the API server and a provider (`conformance.md` §The connector's harness). Running it against the connector in a cluster arrives with the end-to-end suite on kind (garam-bot#1252).
 
+- **Interface 8, the tool proxy, is `api/tool-proxy/v1alpha1/`:** where a workspace's harness calls a bot's MCP servers, the proxy adding each tool's own credential so no workspace holds one (ADR 0045).
+  - **Two surfaces, apart.** The tool surface passes MCP's Streamable HTTP transport through at `<tool base>/tool-proxy/v1alpha1/tools/<tool>`, with a tool token as a bearer. The issue surface answers a tool token for one bot's tool to the place's issuer, which authenticates with a credential of the place, of the audience `garam-tool-proxy`. The two base URLs always differ (T-2).
+  - **The modes** are interface 1's. A `secretRef` tool's credential is read at the place for each call. A `federated` tool's is exchanged at its issuer for the bot's own token, which interface 7's session tokens call carries as its subject, and held for the tool token's life (FED-1, FED-2). The `garam` mode is answered `unsupported` until B6.
+  - **The token** names its bot, by uid, and its tool, lives at most an hour, and is checked by its proxy alone (TOKEN-1).
+  - **Its implementations** are the reference proxy in `toolproxyfake/` and, to build, `pkg/toolproxy`, run in the cluster's `cmd/tool-proxy` and later linked by the daemon (garam-bot#1213).
+  - **Its suite** is the package `conformance/`, which an implementation's test runs with `conformance.Run`, as interface 2's is. The suite runs each case's tool servers and federated issuer itself. `toolproxyfake`'s test runs it in `make test`.
+
 - **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
 
 ## Rationale
@@ -80,6 +87,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - ADR 0042: why the bot token is an interface of its own, and why the key its token is bound to stays in the bot's process.
 - ADR 0043: why a bot's process reaches its workspace through its connector rather than by linking a provider, and why the calls are cut to what interface 2's caller needs.
 - ADR 0044: why the model gateway issues its own token at the place, why it holds the organization's own key alone in v1, and why it is a program apart from the connector.
+- ADR 0045: why the tool proxy is an interface of its own beside the model gateway, why its token names a bot and a tool, and why a federated tool's subject is the bot's own token.
 
 ## Open questions
 
