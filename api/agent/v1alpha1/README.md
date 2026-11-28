@@ -76,6 +76,9 @@ The first two implementations the suite runs against are `agentfake` and the cla
   - **A caller sends it** only to an adapter whose `specRelease` is 0.2.0 or later, since an earlier one refuses the member (WIRE-1).
 - **The model gateway and the tool servers are reached by the workspace's egress.** Their URLs are addresses the workspace's egress rules allow (interface 3's NET-1), so the place runs them where its workspaces can reach them.
 - **TOOL-1.** The harness's tools are the MCP servers of `tools`, over MCP's Streamable HTTP transport, and the harness's own tools inside the workspace (its file edits and its shell). The adapter MUST NOT configure an MCP server the session does not name. Each request to a server carries the token in its `tokenFile`, read again for each request.
+- **TOOL-2.** Where a tool's `trustFile` is given, the adapter and its harness MUST verify that tool's `url` against the roots in that file alone, as MODEL-2 verifies the model gateway, and MUST read the file again when it changes. A file that cannot be read, or holds no certificate, sends no request on to that server. Without it, the system's roots verify the server.
+  - **What the file is.** The caller writes it from the roots the place gives for its tool proxy (interface 7's TRUST-2), and rewrites it with the tokens.
+  - **A caller sends it** only to an adapter whose `specRelease` is 0.3.0 or later.
 - **One Tool interface, three ways of authenticating, all outside the workspace.** Every tool reaches the harness as one MCP server URL with a token file, whatever it is. What the tool itself authenticates with is decided at the execution place, where the bot's process, or a proxy of its own, holds it and adds it to each call:
   - `garam`: a short-lived token garam issues for the bot and the tool, narrowed to the bot's scope (`docs/architecture/bot-system.md` §External apps, garam-bot#1208);
   - `secretRef`: a secret the declaration names by reference (interface 1's SEC-1), read at the place;
@@ -91,6 +94,7 @@ The first two implementations the suite runs against are `agentfake` and the cla
 
 - **A release of `v1alpha1` may add** an operation, an optional member of a request, a member of an answer, an event type, a session state or an error code. An adapter refuses a request member it does not know (WIRE-1), so a caller sends a member only to an adapter whose `specRelease` names it.
   - **Release 0.2.0** adds `model.trustFile`, an optional member of a request (MODEL-2).
+  - **Release 0.3.0** adds a tool's `trustFile`, an optional member of a request (TOOL-2).
 - **A new version is required** to remove or rename anything, make a member required, tighten a rule of `check.go`, or change what an operation means, its idempotency or the state it leaves after a failure. A new version is served at a new path, beside the earlier one while callers move.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, which `info` answers, and the `api/` module's tag moves with every release.
 - **VER-2.** A caller MUST skip an event type it does not know, and read a session state it does not know as `unknown`. This is what makes adding either a compatible release.

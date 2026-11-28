@@ -21,7 +21,8 @@ func TestCheckSession_SES1(t *testing.T) {
 	require.NoError(t, v1alpha1.CheckSession("s", valid())) // control
 	trusted := valid()
 	trusted.Model.TrustFile = "/run/garam-bot/model/trust.pem"
-	require.NoError(t, v1alpha1.CheckSession("s", trusted), "control: a trust file for an https gateway")
+	trusted.Tools[0].URL, trusted.Tools[0].TrustFile = "https://tools.example/memory", "/run/garam-bot/tools/memory/trust.pem"
+	require.NoError(t, v1alpha1.CheckSession("s", trusted), "control: trust files for an https gateway and an https tool")
 	assert.Error(t, v1alpha1.CheckSession("S", valid()), "an identifier that is not a DNS label")
 	for name, change := range map[string]func(*v1alpha1.SessionSpec){
 		"no bot name":           func(s *v1alpha1.SessionSpec) { s.Bot.Name = "" },
@@ -33,10 +34,14 @@ func TestCheckSession_SES1(t *testing.T) {
 		"a trust file for http": func(s *v1alpha1.SessionSpec) {
 			s.Model.BaseURL, s.Model.TrustFile = "http://gateway.example", "/run/garam-bot/model/trust.pem"
 		},
-		"an unclean token file":  func(s *v1alpha1.SessionSpec) { s.Tools[0].TokenFile = "/run/../token" },
-		"a tool without a name":  func(s *v1alpha1.SessionSpec) { s.Tools[0].Name = "" },
-		"a tool repeated":        func(s *v1alpha1.SessionSpec) { s.Tools = append(s.Tools, s.Tools[0]) },
-		"a relative working dir": func(s *v1alpha1.SessionSpec) { s.WorkingDir = "work" },
+		"an unclean token file": func(s *v1alpha1.SessionSpec) { s.Tools[0].TokenFile = "/run/../token" },
+		"a relative tool trust file": func(s *v1alpha1.SessionSpec) {
+			s.Tools[0].URL, s.Tools[0].TrustFile = "https://tools.example/memory", "trust.pem"
+		},
+		"a tool trust file for http": func(s *v1alpha1.SessionSpec) { s.Tools[0].TrustFile = "/run/garam-bot/tools/memory/trust.pem" },
+		"a tool without a name":      func(s *v1alpha1.SessionSpec) { s.Tools[0].Name = "" },
+		"a tool repeated":            func(s *v1alpha1.SessionSpec) { s.Tools = append(s.Tools, s.Tools[0]) },
+		"a relative working dir":     func(s *v1alpha1.SessionSpec) { s.WorkingDir = "work" },
 	} {
 		spec := valid()
 		change(&spec)
