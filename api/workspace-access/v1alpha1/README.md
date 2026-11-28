@@ -138,9 +138,12 @@ Interface 3's errors reach the client so:
   - `phase`: one of interface 3's phases;
   - `reason`: why it is pending, failed or unknown, and empty otherwise;
   - `model`: `{"baseUrl": <url>, "trust": <PEM>}`, the model gateway this workspace reaches, and the roots its certificate chains to where TRUST-1 asks for them;
-  - `tools`: an array of `{"name": <tool>, "url": <MCP URL>}`, one per tool the bot may use, at the tool proxy this workspace reaches.
+  - `tools`: an array of `{"name": <tool>, "url": <MCP URL>, "trust": <PEM>, "federated": {"audience": <audience>}}`, one per tool the bot may use, at the tool proxy this workspace reaches.
+    - `trust` is the roots the tool proxy's certificate chains to, where TRUST-1 asks for them.
+    - `federated` is present only for a tool whose token the place obtains by an exchange of the bot's own token at the tool's issuer. Its `audience` is the audience that token is issued for, which TOK-1's subject carries.
 - **TRUST-1.** Where the workspace's system roots do not verify the model gateway's certificate, `model.trust` MUST carry the roots it chains to, as `CheckTrust` takes them: one or more PEM `CERTIFICATE` blocks, `MaxTrustBytes`, 16 KiB, at most, and nothing else. Where they do, it MAY be absent. A server MUST NOT answer a root the gateway's chain does not end in.
-  - **A root that replaces another** MUST be answered beside it for `TrustOverlap`, an hour, before the gateway serves a chain ending in it. The root replaced stays in the answer while the gateway still serves a chain ending in it.
+  - **A tool's `trust`** holds to the same rules for the tool proxy's certificate.
+  - **A root that replaces another** MUST be answered beside it for `TrustOverlap`, an hour, before the gateway or the tool proxy serves a chain ending in it. The root replaced stays in the answer while a chain ending in it is still served.
   - **Why an hour.** A client writes the trust with its tokens (TRUST-2), at least every 40 minutes, so a new root reaches the workspace before the gateway's chain ends in it.
 - **WS-3.** While the phase is `pending`, the answer MUST carry `Retry-After`, and the client MUST NOT read again sooner. A client that is given none backs off from 1 second, doubling to 60.
 - **VER-2.** A client MUST read a phase it does not know as `unknown`.
@@ -177,15 +180,21 @@ Interface 3's errors reach the client so:
 
 ## Session tokens
 
-- **TOK-1.** `POST .../session-tokens`, with no body, answers `SessionTokens`:
+- **TOK-1.** `POST .../session-tokens` answers `SessionTokens`:
   - `model`: `{"token": <token>, "expiresIn": <seconds>}`;
   - `tools`: an object keyed by each tool name of WS-1's answer, each `{"token": <token>, "expiresIn": <seconds>}`.
 
   Each token lives at most an hour, and grants nothing outside its own service and this bot's workspace.
   - **The issuers.** The server obtains the tokens from the place's model gateway (interface 5) and tool proxy for the bot, and MUST NOT keep them past its answer.
   - **No issuer.** A server with no issuer configured MUST answer 503 `waiting_for_gateway`.
+  - **The body.** The call carries no body, or `TokensRequest`, `{"subjects": {<tool>: <token>}}`.
+    - **What a subject is.** For each tool WS-1's answer names `federated`, the client sends the bot's own token issued for that tool's `audience`. The server passes it to the tool proxy, which exchanges it at the tool's issuer.
+    - **What is refused.** A subject for a tool the answer does not name `federated`, an empty one, or one above `MaxSubjectBytes`, 16 KiB, MUST be answered 400 `invalid`, and no token is issued.
+    - **A federated tool with no subject.** The call MUST be answered 503 `waiting_for_gateway`, and no token is issued. A client of an earlier release sends none, and its bot waits as a bot with no issuer does.
+    - **Keeping them.** The server MUST NOT keep a subject past its answer. A subject is a token, so SEC-1 binds it.
 - **TOK-2.** The client MUST write the tokens into the workspace's token files with FILE-1, and MUST obtain and write new ones before two thirds of the shortest `expiresIn` have passed. So none in the workspace is more than an hour old (interface 2's CRED-1).
 - **TRUST-2.** A client that gives its harness `model.trust` MUST write it into one file under `TokenDir` in each of TOK-2's writes, from a read of the workspace (WS-2) made for that write. Where the answer carries no trust, it writes none. A trust `CheckTrust` refuses MUST NOT be written, and the client writes no tokens with it. The trust is no secret, and interface 2's `model.trustFile` names its file to the adapter.
+  - **A tool's trust.** A client that gives its harness a tool's `trust` writes it the same way, one file for each tool, and interface 2's `tools[].trustFile` names it.
 
 ## Limits
 
@@ -218,7 +227,8 @@ Interface 3's errors reach the client so:
   - change what a status means.
 
   A new version is served at a new path, beside the earlier one while clients move.
-- **An added member of an answer** is a release, as `model.trust` is (release 0.3.0). A client of an earlier release ignores it (T-2), and its workspace verifies the gateway against its system roots, as before. TRUST-2 binds only a client that reads it.
+- **An added member of an answer** is a release, as `model.trust` is (release 0.3.0), and a tool's `trust` and `federated` are (release 0.4.0). A client of an earlier release ignores it (T-2), and its workspace verifies the gateway against its system roots, as before. TRUST-2 binds only a client that reads it.
+- **A request body that an added answer member asks for** is a release, as TOK-1's `TokensRequest` is (release 0.4.0). A client sends it only to a server whose answer names that member, so no server of an earlier release is sent one, and a client of an earlier release, which sends none, is answered as TOK-1 states.
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.

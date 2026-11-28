@@ -316,6 +316,27 @@ func noBody(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// subjectsOf reads the session tokens call's body, empty, {} or a TokensRequest, and refuses with 400
+// invalid a subject for a tool the bot does not obtain by exchange, an empty one, or one above
+// MaxSubjectBytes.
+func subjectsOf(w http.ResponseWriter, r *http.Request, b *bot) (map[string]string, bool) {
+	read, err := io.ReadAll(io.LimitReader(r.Body, int64(len(b.federated)+1)*(v1alpha1.MaxSubjectBytes+1024)))
+	var body v1alpha1.TokensRequest
+	if err == nil && len(bytes.TrimSpace(read)) > 0 {
+		err = decodeWhole(bytes.NewReader(read), &body)
+	}
+	for name, subject := range body.Subjects {
+		if _, federated := b.federated[name]; err == nil && (!federated || subject == "" || len(subject) > v1alpha1.MaxSubjectBytes) {
+			err = errors.New("a subject for a tool the bot does not obtain by exchange, empty, or too long")
+		}
+	}
+	if err != nil {
+		refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "the body is not a session tokens request the bot's tools take")
+		return nil, false
+	}
+	return body.Subjects, true
+}
+
 // decodeWhole decodes one JSON value into into, refusing a member it does not name and anything after
 // the value (T-2).
 func decodeWhole(r io.Reader, into any) error {
@@ -385,7 +406,11 @@ func (s *server) read(w http.ResponseWriter, _ *http.Request, c caller) {
 func (s *server) answer(c caller, sp *space) v1alpha1.Workspace {
 	tools := []v1alpha1.Tool{}
 	for _, name := range c.bot.sortedTools() {
-		tools = append(tools, v1alpha1.Tool{Name: name, URL: toolProxy + name})
+		tool := v1alpha1.Tool{Name: name, URL: toolProxy + name, Trust: s.trust}
+		if audience, ok := c.bot.federated[name]; ok {
+			tool.Federated = &v1alpha1.Federated{Audience: audience}
+		}
+		tools = append(tools, tool)
 	}
 	return v1alpha1.Workspace{
 		Attachment: c.attachment, Phase: sp.phase, Reason: sp.reason, Tools: tools,
@@ -469,9 +494,11 @@ func (sp *space) linkAbove(path string) string {
 	return ""
 }
 
-// tokens answers the session's tokens (TOK-1).
+// tokens answers the session's tokens (TOK-1), taking a subject for each federated tool, and holding
+// none past the answer.
 func (s *server) tokens(w http.ResponseWriter, r *http.Request, c caller) {
-	if !noBody(w, r) {
+	subjects, ok := subjectsOf(w, r, c.bot)
+	if !ok {
 		return
 	}
 	p := s.place
@@ -486,6 +513,13 @@ func (s *server) tokens(w http.ResponseWriter, r *http.Request, c caller) {
 	case !issuer:
 		refuse(w, http.StatusServiceUnavailable, v1alpha1.CodeWaitingForGateway, "the place has no issuer of session tokens")
 		return
+	}
+	for name := range c.bot.federated {
+		if subjects[name] == "" {
+			refuse(w, http.StatusServiceUnavailable, v1alpha1.CodeWaitingForGateway,
+				"the call carries no subject for the federated tool "+name)
+			return
+		}
 	}
 	if !s.takeBot(w, c.bot) {
 		return

@@ -29,8 +29,10 @@ const (
 	ProofMemory = 2 * ProofWindow
 	// MaxCredentialLife bounds a credential's exp - iat (CRED-2).
 	MaxCredentialLife = time.Hour
-	// MaxTrustBytes is the most a model's trust holds (TRUST-1).
+	// MaxTrustBytes is the most a model's or a tool's trust holds (TRUST-1).
 	MaxTrustBytes = 16 << 10
+	// MaxSubjectBytes is the most one subject of a session tokens call holds (TOK-1).
+	MaxSubjectBytes = 16 << 10
 	// TrustOverlap is how long a root that replaces another is answered beside it before the gateway
 	// serves a chain ending in it (TRUST-1).
 	TrustOverlap = time.Hour
@@ -70,6 +72,24 @@ type Model struct {
 type Tool struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	// Trust is the PEM of the roots the tool proxy's certificate chains to, where the workspace's
+	// system roots do not verify it (TRUST-1). Empty, they do. Added in release 0.4.0.
+	Trust string `json:"trust,omitempty"`
+	// Federated, where set, names the audience of the bot's own token the session tokens call carries
+	// for this tool (TOK-1). Added in release 0.4.0.
+	Federated *Federated `json:"federated,omitempty"`
+}
+
+// Federated is a tool whose token the place obtains by an exchange of the bot's own token, issued
+// for Audience, at the tool's issuer.
+type Federated struct {
+	Audience string `json:"audience"`
+}
+
+// TokensRequest is the session tokens call's optional body (TOK-1): Subjects maps each tool whose
+// Workspace answer names Federated to the bot's token issued for its audience. Added in release 0.4.0.
+type TokensRequest struct {
+	Subjects map[string]string `json:"subjects,omitempty"`
 }
 
 // Files is the body of a write (FILE-1).

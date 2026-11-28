@@ -6,6 +6,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -73,7 +74,11 @@ func TestServer(t *testing.T) {
 		{"DIAL-4/a dial closes when its bot is gone", dialClosesWithBot},
 		{"DIAL-4/a dial closes when its workspace stops", dialClosesWithWorkspace},
 		{"TRUST-1/a model's trust is PEM roots, as CheckTrust takes them", trustAnswered},
+		{"TRUST-1/a tool's trust, where answered, is PEM roots, as CheckTrust takes them", toolTrustAnswered},
+		{"WS-1/a tool the place obtains by exchange names its audience", federatedAnswered},
 		{"TOK-1/session tokens name the model and every tool", tokensAnswered},
+		{"TOK-1/a federated tool's token is answered for its subject, and waits without one", tokensForSubject},
+		{"TOK-1/a subject for another tool, an empty one, or one above MaxSubjectBytes is refused", subjectRefused},
 		{"TOK-1/a server with no issuer answers waiting_for_gateway", tokensNoIssuer},
 		{"LIMIT-1/a bot past its limit is answered 429 alone, for each call that reaches a provider or an issuer", limitBot},
 		{"LIMIT-1/a call refused before a provider or an issuer is asked takes nothing", limitRefusedTakesNothing},
@@ -340,6 +345,75 @@ func trustAnswered(t *testing.T) {
 	trust := workspaceOf(t, acquired).Model.Trust
 	assert.NoError(t, v1alpha1.CheckTrust(trust))
 	assert.Equal(t, trust, workspaceOf(t, read).Model.Trust, "a read answers other roots than the acquire before it")
+}
+
+func toolTrustAnswered(t *testing.T) {
+	b := newBot(t, "--tool", "github")
+	acquired := b.acquire(t, "main")
+	require.Equal(t, http.StatusOK, acquired.status, acquired.raw)
+	tools := workspaceOf(t, acquired).Tools
+	require.Len(t, tools, 1)
+	if tools[0].Trust == "" {
+		t.Skip("the server answers no tool trust: the workspace's system roots verify its tool proxy")
+	}
+	assert.NoError(t, v1alpha1.CheckTrust(tools[0].Trust))
+	read := b.call(t, http.MethodGet, ws("main"), nil)
+	require.Equal(t, http.StatusOK, read.status, read.raw)
+	assert.Equal(t, tools[0].Trust, workspaceOf(t, read).Tools[0].Trust, "a read answers other roots than the acquire before it")
+}
+
+func federatedAnswered(t *testing.T) {
+	b := newBot(t, "--tool", "github", "--federated-tool", "deploy=sts.example.com")
+	acquired := b.acquire(t, "main")
+	require.Equal(t, http.StatusOK, acquired.status, acquired.raw)
+	tools := map[string]v1alpha1.Tool{}
+	for _, tool := range workspaceOf(t, acquired).Tools {
+		tools[tool.Name] = tool
+	}
+	require.Contains(t, tools, "deploy")
+	require.NotNil(t, tools["deploy"].Federated, "the federated tool names no audience")
+	assert.Equal(t, "sts.example.com", tools["deploy"].Federated.Audience)
+	assert.Nil(t, tools["github"].Federated, "control: a tool not obtained by exchange names none")
+}
+
+// subjectFor answers a session tokens request carrying subject for tool.
+func subjectFor(tool, subject string) v1alpha1.TokensRequest {
+	return v1alpha1.TokensRequest{Subjects: map[string]string{tool: subject}}
+}
+
+func tokensForSubject(t *testing.T) {
+	b := newBot(t, "--tool", "github", "--federated-tool", "deploy=sts.example.com")
+	b.running(t)
+	waiting := b.call(t, http.MethodPost, ws("main")+v1alpha1.TokensSuffix, nil)
+	assert.Equal(t, http.StatusServiceUnavailable, waiting.status, waiting.raw)
+	assert.Equal(t, v1alpha1.CodeWaitingForGateway, waiting.code, "a federated tool with no subject")
+	a := b.call(t, http.MethodPost, ws("main")+v1alpha1.TokensSuffix, subjectFor("deploy", "conformance-subject-"+rand.Text()))
+	require.Equal(t, http.StatusOK, a.status, a.raw)
+	var tokens v1alpha1.SessionTokens
+	require.NoError(t, json.Unmarshal([]byte(a.raw), &tokens))
+	for _, name := range []string{"github", "deploy"} {
+		assert.NotEmpty(t, tokens.Tools[name].Token, name)
+		assert.LessOrEqual(t, tokens.Tools[name].ExpiresIn, int64(3600), name)
+	}
+}
+
+func subjectRefused(t *testing.T) {
+	b := newBot(t, "--tool", "github", "--federated-tool", "deploy=sts.example.com")
+	b.running(t)
+	tokens := ws("main") + v1alpha1.TokensSuffix
+	for name, body := range map[string]v1alpha1.TokensRequest{
+		"another tool's subject": {Subjects: map[string]string{"deploy": "s", "github": "conformance-subject"}},
+		"an unknown tool's":      {Subjects: map[string]string{"deploy": "s", "absent": "conformance-subject"}},
+		"an empty subject":       subjectFor("deploy", ""),
+		"a subject too long":     subjectFor("deploy", strings.Repeat("s", v1alpha1.MaxSubjectBytes+1)),
+	} {
+		refused := b.call(t, http.MethodPost, tokens, body)
+		assert.Equal(t, http.StatusBadRequest, refused.status, name)
+		assert.Equal(t, v1alpha1.CodeInvalid, refused.code, name)
+		assert.NotContains(t, refused.raw, "conformance-subject", "%s: the refusal carries the subject", name)
+	}
+	control := b.call(t, http.MethodPost, tokens, subjectFor("deploy", strings.Repeat("s", v1alpha1.MaxSubjectBytes)))
+	assert.Equal(t, http.StatusOK, control.status, "control: a subject of MaxSubjectBytes: %s", control.raw)
 }
 
 func acquireRecovers(t *testing.T) {

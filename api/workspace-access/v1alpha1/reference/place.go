@@ -29,6 +29,8 @@ type bot struct {
 	// attachments maps each declared attachment to why the place cannot serve it, empty where it can.
 	attachments map[string]string
 	tools       []string
+	// federated maps each tool the place obtains by an exchange of the bot's own token to its audience.
+	federated map[string]string
 }
 
 func (b *bot) key() string { return b.namespace + "/" + b.name }
