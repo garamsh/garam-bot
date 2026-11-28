@@ -34,6 +34,10 @@ import (
 // ModelTokenPath is the workspace's model token file (interface 2's MODEL-1).
 const ModelTokenPath = access.TokenDir + "model/token"
 
+// ModelTrustPath is the workspace's file of the roots the model gateway's certificate is verified
+// against (interface 7's TRUST-2, interface 2's MODEL-2).
+const ModelTrustPath = access.TokenDir + "model/trust.pem"
+
 // ToolTokenPath is the workspace's token file of the tool named tool (interface 2's TOOL-1).
 func ToolTokenPath(tool string) string { return access.TokenDir + "tools/" + tool + "/token" }
 
@@ -219,7 +223,7 @@ func (w *Workspace) pass(ctx context.Context, acquired *bool) (time.Duration, er
 				return 0, err
 			}
 		}
-		adapter, files, _, err := tokenFiles(nil)
+		adapter, files, _, err := tokenFiles(nil, "")
 		if err != nil {
 			return 0, err
 		}
@@ -356,10 +360,25 @@ func knownPhase(phase workspace.Phase) workspace.Phase {
 	}
 }
 
-// writeTokens obtains the session's tokens and writes them with a fresh adapter token in one write
-// (TOK-2). It answers how long they stand before they are written again: 40 minutes, or two thirds of
-// the shortest token's life where that is sooner.
+// writeTokens reads the workspace, obtains the session's tokens, and writes them with a fresh adapter
+// token and the model's trust as that read answered it, in one write (TOK-2, TRUST-2). So a root the
+// gateway takes on reaches the workspace within one renewal. It answers how long they stand before
+// they are written again: 40 minutes, or two thirds of the shortest token's life where that is sooner.
 func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
+	read, _, err := w.call(ctx, http.MethodGet, "", nil)
+	if err != nil {
+		return 0, err
+	}
+	var space access.Workspace
+	if err := json.Unmarshal(read, &space); err != nil {
+		return 0, errors.New("the connector answered no workspace")
+	}
+	if err := access.CheckTrust(space.Model.Trust); err != nil {
+		return 0, fmt.Errorf("the connector answered a model trust TRUST-1 does not take: %w", err)
+	}
+	w.mu.Lock()
+	w.answer = space
+	w.mu.Unlock()
 	answer, _, err := w.call(ctx, http.MethodPost, access.TokensSuffix, nil)
 	var refused *refusal7
 	waiting := errors.As(err, &refused) && refused.Code == access.CodeWaitingForGateway
@@ -373,7 +392,7 @@ func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
 	if err := json.Unmarshal(answer, &tokens); err != nil {
 		return 0, errors.New("the connector answered no session tokens")
 	}
-	adapter, files, stand, err := tokenFiles(&tokens)
+	adapter, files, stand, err := tokenFiles(&tokens, space.Model.Trust)
 	if err != nil {
 		return 0, err
 	}
@@ -384,9 +403,10 @@ func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
 }
 
 // tokenFiles are one write of the workspace's tokens: a fresh adapter token, at least 128 random bits
-// (AUTH-1), first, then the session's tokens where given, and how long they stand before they are
-// written again (TOK-2). A tool whose name gives no token file under TokenDir is refused.
-func tokenFiles(tokens *access.SessionTokens) (string, []access.File, time.Duration, error) {
+// (AUTH-1), first, then the session's tokens where given, with the model's trust where there is one,
+// and how long they stand before they are written again (TOK-2, TRUST-2). A tool whose name gives no
+// token file under TokenDir is refused.
+func tokenFiles(tokens *access.SessionTokens, trust string) (string, []access.File, time.Duration, error) {
 	adapter := rand.Text() + rand.Text()
 	files := []access.File{{Path: agent.TokenPath, Content: []byte(adapter)}}
 	if tokens == nil {
@@ -396,6 +416,9 @@ func tokenFiles(tokens *access.SessionTokens) (string, []access.File, time.Durat
 		return "", nil, 0, errors.New("the connector answered no model token")
 	}
 	files = append(files, access.File{Path: ModelTokenPath, Content: []byte(tokens.Model.Token)})
+	if trust != "" {
+		files = append(files, access.File{Path: ModelTrustPath, Content: []byte(trust)})
+	}
 	shortest := tokens.Model.ExpiresIn
 	tools := make([]string, 0, len(tokens.Tools))
 	for name := range tokens.Tools {

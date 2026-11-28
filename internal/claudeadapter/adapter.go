@@ -211,12 +211,12 @@ func (a *Adapter) newSession(id string, spec v1alpha1.SessionSpec) (s *session, 
 			return nil, err
 		}
 	}
-	if s.model, err = startProxy(spec.Model.BaseURL, spec.Model.TokenFile, false, a.cfg.Log); err != nil {
+	if s.model, err = startProxy(spec.Model.BaseURL, spec.Model.TokenFile, spec.Model.TrustFile, false, a.cfg.Log); err != nil {
 		return nil, err
 	}
 	servers := map[string]any{}
 	for _, t := range spec.Tools {
-		p, err := startProxy(t.URL, t.TokenFile, true, a.cfg.Log)
+		p, err := startProxy(t.URL, t.TokenFile, "", true, a.cfg.Log)
 		if err != nil {
 			return nil, err
 		}

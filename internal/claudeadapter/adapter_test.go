@@ -2,7 +2,14 @@ package claudeadapter_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -439,4 +446,43 @@ func TestAdapter_DeleteEndsTheSessionsHarnessProxiesAndFiles(t *testing.T) {
 	entries, err = os.ReadDir(r.state)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "the session's files are removed")
+}
+
+func TestAdapter_VerifiesTheGatewayAgainstTheTrustFilesRootsAloneReadAgainWhenTheyChange(t *testing.T) {
+	r := newRig(t)
+	gateway := httptest.NewTLSServer(r.gateway)
+	t.Cleanup(gateway.Close)
+	root := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: gateway.Certificate().Raw})
+	// Every httptest TLS server serves one built-in certificate, so the other root is made here.
+	otherRoot := selfSignedRoot(t)
+	trust := filepath.Join(r.files, "trust")
+	r.spec.Model = v1alpha1.Model{BaseURL: gateway.URL, TokenFile: r.spec.Model.TokenFile, TrustFile: trust}
+	r.start("s")
+
+	require.NoError(t, os.WriteFile(trust, otherRoot, 0o600))
+	assert.NotEqual(t, "200 ", said(t, r.run("s", "untrusted", askGateway)))
+	assert.Empty(t, r.gateway.Seen(), "a call reached a gateway whose root the trust file does not hold")
+
+	require.NoError(t, os.WriteFile(trust, root, 0o600))
+	assert.Equal(t, "200 ", said(t, r.run("s", "trusted", askGateway)), "the trust file was not read again")
+	require.Len(t, r.gateway.Seen(), 1)
+
+	require.NoError(t, os.Remove(trust))
+	assert.NotEqual(t, "200 ", said(t, r.run("s", "gone", askGateway)))
+	assert.Len(t, r.gateway.Seen(), 1, "a call was forwarded with no trust file to verify the gateway with")
+}
+
+// selfSignedRoot is a root no server's certificate chains to.
+func selfSignedRoot(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "a root of no gateway"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }

@@ -50,6 +50,8 @@ type adapterPlace struct {
 	noHTTP atomic.Bool
 	// refuseInfo makes the adapter refuse info with a message carrying refusalMarker.
 	refuseInfo atomic.Bool
+	// release, where set, is the specRelease the adapter's info answers in place of agentfake's.
+	release atomic.Pointer[string]
 	// holding is the number of events reads the adapter holds open, held how many it has held, and
 	// broken how many it had held at the test's last break.
 	holding, held atomic.Int32
@@ -88,6 +90,11 @@ func startAdapter(t *testing.T) *adapterPlace {
 			p.held.Add(1)
 			p.holding.Add(1)
 			defer p.holding.Add(-1)
+		}
+		if release := p.release.Load(); release != nil && strings.HasSuffix(r.URL.Path, "/info") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(agent.Info{Harness: agentfake.Harness, SpecRelease: *release})
+			return
 		}
 		if p.refuseInfo.Load() && strings.HasSuffix(r.URL.Path, "/info") {
 			w.Header().Set("Content-Type", "application/json")
@@ -779,4 +786,28 @@ func TestDriver_PollsItsSourceOneMessageAtATimeAndNoSoonerThanItsRetryAfter(t *t
 		}
 	}
 	assert.Equal(t, []string{"m-1", "m-2"}, tasks, "each task's identifier is its message's")
+}
+
+func TestDriver_NamesTheModelsTrustFileToAnAdapterThatKnowsTheMemberAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		release, trust, want string
+	}{
+		"an adapter of 0.2.0, given a trust":   {"0.2.0", "a root", bot.ModelTrustPath},
+		"an adapter of 0.10.0, given a trust":  {"0.10.0", "a root", bot.ModelTrustPath},
+		"an adapter of 1.0.0, given a trust":   {"1.0.0", "a root", bot.ModelTrustPath},
+		"an adapter of 0.1.1, given a trust":   {"0.1.1", "a root", ""},
+		"an adapter of no release form":        {"0.2", "a root", ""},
+		"an adapter of 0.2.0, given no trust":  {"0.2.0", "", ""},
+		"an adapter of a release not a number": {"0.x.0", "a root", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := startAdapter(t)
+			p.release.Store(&c.release)
+			p.space.Model.Trust = c.trust
+			runDriver(t, p, driverBot(agentfake.Harness), t.TempDir(), &sleeps{}, &logs{})
+			require.Eventually(t, func() bool { _, opened := p.session(); return opened }, 5*time.Second, time.Millisecond)
+			session, _ := p.session()
+			assert.Equal(t, c.want, session.Spec.Model.TrustFile)
+		})
+	}
 }

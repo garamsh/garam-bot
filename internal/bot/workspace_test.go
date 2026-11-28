@@ -3,9 +3,18 @@ package bot_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -445,4 +454,146 @@ func TestWorkspace_AnswersTheTokenOfAWriteThatFailedBesideTheOneWritten(t *testi
 	// Control: once a write is answered, no token is being written.
 	require.Eventually(t, func() bool { _, writing := w.AdapterTokens(); return writing == "" && written(w) != held },
 		10*time.Second, 5*time.Millisecond)
+}
+
+// trustingConnector stands in for a place's connector for TRUST-2 alone: it answers the workspace with the
+// model's trust it holds now, issues session tokens, and records each write, checking no credential.
+type trustingConnector struct {
+	mu     sync.Mutex
+	trust  string
+	writes [][]access.File
+}
+
+func (c *trustingConnector) setTrust(trust string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.trust = trust
+}
+
+func (c *trustingConnector) recorded() [][]access.File {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.writes)
+}
+
+func (c *trustingConnector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	path := strings.TrimPrefix(r.URL.Path, access.WorkspacesPath+attachment)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case path == "" && (r.Method == http.MethodPut || r.Method == http.MethodGet):
+		_ = json.NewEncoder(w).Encode(access.Workspace{
+			Attachment: attachment, Phase: workspace.PhaseRunning, Tools: []access.Tool{},
+			Model: access.Model{BaseURL: "https://gateway.example", Trust: c.trust},
+		})
+	case path == access.TokensSuffix:
+		_ = json.NewEncoder(w).Encode(access.SessionTokens{
+			Model: access.Token{Token: "model-token", ExpiresIn: 3600}, Tools: map[string]access.Token{},
+		})
+	case path == access.FilesSuffix:
+		var files access.Files
+		_ = json.NewDecoder(r.Body).Decode(&files)
+		c.writes = append(c.writes, files.Files)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// trustOf answers the trust a write holds, and whether it holds the session's tokens.
+func trustOf(files []access.File) (string, bool) {
+	trust, tokens := "", false
+	for _, f := range files {
+		switch f.Path {
+		case bot.ModelTrustPath:
+			trust = string(f.Content)
+		case bot.ModelTokenPath:
+			tokens = true
+		}
+	}
+	return trust, tokens
+}
+
+func TestWorkspace_WritesTheModelsTrustWithEachWriteOfTokensFromAReadMadeForIt(t *testing.T) {
+	c := &trustingConnector{}
+	server := httptest.NewTLSServer(c)
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	trustFile, credentialFile := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "credential")
+	require.NoError(t, os.WriteFile(trustFile,
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600))
+	require.NoError(t, os.WriteFile(credentialFile, []byte("a credential the stand-in does not check"), 0o600))
+	key, err := bot.NewKey()
+	require.NoError(t, err)
+	w, err := bot.NewWorkspace(bot.WorkspaceConfig{
+		URL: server.URL, TrustFile: trustFile, CredentialFile: credentialFile, Attachment: attachment, Key: key,
+		Sleep: (&sleeps{}).sleep,
+	})
+	require.NoError(t, err)
+	r := &reported{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, r.add)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	first, next := selfSignedRoot(t), selfSignedRoot(t)
+	// lastWrite waits until the last write of the tokens holds want as the trust.
+	lastWrite := func(want string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			found := false
+			for _, files := range c.recorded() {
+				if trust, tokens := trustOf(files); tokens {
+					found = trust == want
+				}
+			}
+			return found
+		}, 5*time.Second, 5*time.Millisecond, "no write of the tokens held the trust %q", want)
+	}
+	c.setTrust(first)
+	lastWrite(first)
+	space, ready := w.Session()
+	require.True(t, ready)
+	assert.Equal(t, first, space.Model.Trust, "the session's trust is not the one written")
+
+	c.setTrust(next)
+	w.Rewrite()
+	lastWrite(next)
+
+	c.setTrust("")
+	w.Rewrite()
+	lastWrite("")
+	before := len(c.recorded())
+
+	c.setTrust("not a root")
+	w.Rewrite()
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(r.all(), func(e string) bool { return strings.Contains(e, "TRUST-1") })
+	}, 5*time.Second, 5*time.Millisecond, "a trust TRUST-1 does not take is not refused")
+	for _, files := range c.recorded()[before:] {
+		trust, tokens := trustOf(files)
+		assert.False(t, tokens, "the tokens are written beside a trust TRUST-1 does not take")
+		assert.NotEqual(t, "not a root", trust)
+	}
+}
+
+// selfSignedRoot is a root no server's certificate chains to.
+func selfSignedRoot(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "gateway root"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

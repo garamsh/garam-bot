@@ -2,6 +2,9 @@ package claudeadapter
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -10,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"sync"
 	"time"
 )
 
@@ -24,6 +28,9 @@ import (
 type proxy struct {
 	upstream  *url.URL
 	tokenFile string
+	// trustFile, where set, holds the roots the upstream's certificate is verified against, alone,
+	// read for each request (MODEL-2). Empty, the system's roots verify it.
+	trustFile string
 	// exact makes every request go to the upstream URL itself, as an MCP server is one URL. Else
 	// the request's path is appended to the upstream's, as a model gateway's base URL is.
 	exact bool
@@ -31,10 +38,15 @@ type proxy struct {
 
 	listener net.Listener
 	server   *http.Server
+
+	// trusted is the trust file's content the transport trusting it was made for.
+	mu       sync.Mutex
+	trusted  []byte
+	verifier *http.Transport
 }
 
 // startProxy listens on a port the kernel picks, on 127.0.0.1 only, and serves until close.
-func startProxy(upstream, tokenFile string, exact bool, log *slog.Logger) (*proxy, error) {
+func startProxy(upstream, tokenFile, trustFile string, exact bool, log *slog.Logger) (*proxy, error) {
 	u, err := url.Parse(upstream)
 	if err != nil {
 		return nil, fmt.Errorf("upstream: %w", err)
@@ -43,7 +55,7 @@ func startProxy(upstream, tokenFile string, exact bool, log *slog.Logger) (*prox
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
-	p := &proxy{upstream: u, tokenFile: tokenFile, exact: exact, log: log, listener: l}
+	p := &proxy{upstream: u, tokenFile: tokenFile, trustFile: trustFile, exact: exact, log: log, listener: l}
 	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = p.server.Serve(l) }()
 
@@ -69,6 +81,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no token to forward", http.StatusBadGateway)
 		return
 	}
+	carrier, err := p.transport()
+	if err != nil {
+		p.log.Warn("the trust file cannot be read, or holds no certificate", "upstream", p.upstream.Host)
+		http.Error(w, "no trust to verify the upstream with", http.StatusBadGateway)
+		return
+	}
 	// What the harness sent as its credential, whatever it is, is replaced.
 	r.Header.Del("Authorization")
 	r.Header.Del("X-Api-Key")
@@ -80,7 +98,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				out.Out.URL.Path, out.Out.URL.RawPath = p.upstream.Path, p.upstream.RawPath
 			}
 		},
-		Transport:     transport,
+		Transport:     carrier,
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			// The error names the upstream's address and nothing of the request.
@@ -113,6 +131,35 @@ func clean(p string) bool {
 	c := path.Clean(p)
 
 	return p != "" && (p == c || p == c+"/")
+}
+
+// transport answers the transport a request is sent with: one that trusts the trust file's roots
+// alone, as the file holds them now, where the proxy has one, and transport otherwise (MODEL-2). A
+// file that changed gets a new one, and the one before it closes its idle connections.
+func (p *proxy) transport() (http.RoundTripper, error) {
+	if p.trustFile == "" {
+		return transport, nil
+	}
+	read, err := os.ReadFile(p.trustFile)
+	if err != nil {
+		return nil, errors.New("the trust file cannot be read")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.verifier != nil && bytes.Equal(read, p.trusted) {
+		return p.verifier, nil
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(read) {
+		return nil, errors.New("the trust file holds no certificate")
+	}
+	if p.verifier != nil {
+		p.verifier.CloseIdleConnections()
+	}
+	verifier := transport.Clone()
+	verifier.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	p.trusted, p.verifier = read, verifier
+	return verifier, nil
 }
 
 // transport sends to the upstream directly: the environment's HTTP_PROXY is not read, and a
