@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"net/netip"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -154,6 +155,9 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 		{"an agent image not by digest", func(o *workspaceOptions) { o.agentImages = stringList{"claude-code=agent"} }},
 		{"egress that does not parse", func(o *workspaceOptions) { o.podEgress = "anywhere" }},
 		{"a naru option without naru", func(o *workspaceOptions) { o.naruModelURL = gatewayURL }},
+		{"the gateway's roots without the issuers' credential", func(o *workspaceOptions) {
+			o.podGatewayTrust = "garam-model-gateway-trust"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,6 +168,18 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestWorkspaceOptions_GivesAPlaceAModelIssuerOnlyWithTheIssuersCredential(t *testing.T) {
+	without := workspaceaccess.Place{ModelURL: gatewayURL}
+	require.NoError(t, workspaceOptions{}.issue(&without, nil))
+	assert.Nil(t, without.Model, "with no credential, a place has no issuer and its Bots wait for one")
+
+	with := workspaceaccess.Place{ModelURL: gatewayURL}
+	o := workspaceOptions{gatewayCredentialFile: filepath.Join(t.TempDir(), "token")}
+	require.NoError(t, o.issue(&with, nil))
+	assert.NotNil(t, with.Model, "control: with the credential, the place's issuer is its gateway's")
+	assert.Nil(t, with.Tools, "no place has a tool issuer before the tool proxy (G6)")
 }
 
 // placeStub is the place's keys, Pods and Bots, which building the service reads none of.

@@ -1,4 +1,5 @@
-// Package kube is the workspace access domain's Pods and Bots over a Kubernetes API server.
+// Package kube is the workspace access domain's Pods and Bots, and its model gateway's roots, over a
+// Kubernetes API server.
 package kube
 
 import (
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
 )
 
 // RuntimeContainer is the container of a Bot's Pod its process runs in, whose ID names the workload
@@ -179,4 +181,23 @@ func (l LiveBots) UID(ctx context.Context, bot workspaceaccess.Bot) (string, boo
 		return "", false, fmt.Errorf("read the Bot %s: %w", bot, err)
 	}
 	return string(read.UID), true, nil
+}
+
+// GatewayRoots is the ConfigMap Name in Namespace, under Key, the place's model gateway publishes its
+// roots to (garam-bot-operator ADR 0100). The connector only gets it.
+type GatewayRoots struct {
+	Kube      kubernetes.Interface
+	Namespace string
+	Name      string
+	Key       string
+}
+
+var _ gatewayissuer.Roots = GatewayRoots{}
+
+func (g GatewayRoots) Roots(ctx context.Context) (string, error) {
+	held, err := g.Kube.CoreV1().ConfigMaps(g.Namespace).Get(ctx, g.Name, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("read the ConfigMap %s/%s: %w", g.Namespace, g.Name, err)
+	}
+	return held.Data[g.Key], nil
 }

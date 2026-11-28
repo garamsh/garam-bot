@@ -33,6 +33,11 @@ type Place struct {
 	ToolProxyURL string
 	// Egress are the rules every workspace of the provider is given.
 	Egress []workspace.EgressRule
+	// Model issues its workspaces' model tokens and answers their model's trust, and Tools their tool
+	// tokens. A place without Model answers every session tokens call waiting_for_gateway, and one
+	// without Tools answers a Bot that declares tools so (TOK-1).
+	Model ModelIssuer
+	Tools ToolIssuer
 }
 
 // Config is what a Service is built from.
@@ -53,8 +58,6 @@ type Config struct {
 	Places map[string]Place
 	// Images are the workspace image of each harness, repository@sha256:<digest> (ADR 0099 decision 8).
 	Images map[string]string
-	// Issuer obtains session tokens. Nil, the call answers waiting_for_gateway (TOK-1).
-	Issuer SessionIssuer
 	// MaxDials caps the dials open in all, DefaultMaxDials when 0 or less.
 	MaxDials int
 	Log      *slog.Logger

@@ -86,8 +86,7 @@ func (s *service) acquire(w http.ResponseWriter, r *http.Request, c caller) erro
 	if err != nil {
 		return providerError(err)
 	}
-	s.writeWorkspace(w, c, t, ws)
-	return nil
+	return s.writeWorkspace(w, r, c, t, ws)
 }
 
 // read answers the workspace's state and takes nothing from the Bot's limit (WS-2).
@@ -101,12 +100,23 @@ func (s *service) read(w http.ResponseWriter, r *http.Request, c caller) error {
 	if err != nil {
 		return providerError(err)
 	}
-	s.writeWorkspace(w, c, t, ws)
-	return nil
+	return s.writeWorkspace(w, r, c, t, ws)
 }
 
-// writeWorkspace answers ws as interface 7's Workspace, with Retry-After while it is pending (WS-3).
-func (s *service) writeWorkspace(w http.ResponseWriter, c caller, t target, ws workspace.Workspace) {
+// writeWorkspace answers ws as interface 7's Workspace, with Retry-After while it is pending (WS-3), and
+// the model's trust as its place's issuer answers it now, where CheckTrust takes it (TRUST-1).
+func (s *service) writeWorkspace(w http.ResponseWriter, r *http.Request, c caller, t target, ws workspace.Workspace) error {
+	model := access.Model{BaseURL: t.place.ModelURL}
+	if t.place.Model != nil {
+		trust, err := t.place.Model.Trust(r.Context())
+		if err != nil {
+			return fmt.Errorf("read the model gateway's trust: %w", err)
+		}
+		if err := access.CheckTrust(trust); err != nil {
+			return fmt.Errorf("the model gateway's trust is not one TRUST-1 takes: %w", err)
+		}
+		model.Trust = trust
+	}
 	tools := make([]access.Tool, 0, len(c.declared.Tools))
 	for _, name := range slices.Sorted(slices.Values(c.declared.Tools)) {
 		tools = append(tools, access.Tool{Name: name, URL: strings.TrimRight(t.place.ToolProxyURL, "/") + "/" + name})
@@ -115,9 +125,9 @@ func (s *service) writeWorkspace(w http.ResponseWriter, c caller, t target, ws w
 		retry(w, 0)
 	}
 	writeJSON(w, http.StatusOK, access.Workspace{
-		Attachment: c.attachment, Phase: ws.Status.Phase, Reason: ws.Status.Reason,
-		Model: access.Model{BaseURL: t.place.ModelURL}, Tools: tools,
+		Attachment: c.attachment, Phase: ws.Status.Phase, Reason: ws.Status.Reason, Model: model, Tools: tools,
 	})
+	return nil
 }
 
 // providerError is interface 3's error as interface 7 answers it (README §Answers and refusals).
