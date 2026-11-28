@@ -195,25 +195,31 @@ conformance-workspace-access: ## Run interface 7's server suite against the conn
 # gateway, internal/modelgateway, served by test/modelgateway over stand-ins for the API server's keys
 # and Secrets, with gatewayfake's provider as its upstream. It runs once per profile (PRO-1, PRO-2):
 # the place profile with the base URL below a path of its own, and the model profile at the root
-# (T-2). The harness is built under the e2e tag, and no release carries it.
+# (T-2). A third run is the place profile with the issue surface apart, on a listener of its own, as
+# the chart serves it (T-2). The harness is built under the e2e tag, and no release carries it.
 MODEL_GATEWAY_HARNESS ?= $(LOCALBIN)/modelgateway-harness
 model_gateway_base_place = /gateway
 model_gateway_base_model =
-.PHONY: conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model
-conformance-model-gateway: conformance-model-gateway-place conformance-model-gateway-model ## Run interface 5's server suite against the cluster's model gateway, in each profile.
-conformance-model-gateway-place conformance-model-gateway-model: conformance-model-gateway-%:
+model_gateway_base_apart = /gateway
+model_gateway_profile_place = place
+model_gateway_profile_model = model
+model_gateway_profile_apart = place
+model_gateway_serve_apart = --issue-apart
+.PHONY: conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart
+conformance-model-gateway: conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart ## Run interface 5's server suite against the cluster's model gateway, in each profile, and with the issue surface apart.
+conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart: conformance-model-gateway-%:
 	go build -tags e2e -o "$(MODEL_GATEWAY_HARNESS)" ./test/modelgateway
 	@dir=$$(mktemp -d); status=0; \
-	"$(MODEL_GATEWAY_HARNESS)" --dir "$$dir" serve --base-path "$(model_gateway_base_$*)" >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
+	"$(MODEL_GATEWAY_HARNESS)" --dir "$$dir" serve --base-path "$(model_gateway_base_$*)" $(model_gateway_serve_$*) >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null; rm -r -- "$${dir:?}"' EXIT; \
 	for _ in $$(seq 100); do [ -s "$$dir/ready" ] && break; sleep 0.1; done; \
 	[ -s "$$dir/ready" ] || { cat "$$dir/server.log" >&2; exit 1; }; \
 	cd $(CONFORMANCE_MODULE) || exit 1; \
-	CONFORMANCE_PROFILE=$* CONFORMANCE_BASE_URL="$$(cat "$$dir/url")" CONFORMANCE_TRUST_FILE="$$dir/ca.pem" \
-	CONFORMANCE_FIXTURE="$(MODEL_GATEWAY_HARNESS) --dir $$dir" \
+	CONFORMANCE_PROFILE=$(model_gateway_profile_$*) CONFORMANCE_BASE_URL="$$(cat "$$dir/url")" CONFORMANCE_TRUST_FILE="$$dir/ca.pem" \
+	CONFORMANCE_ISSUE_BASE_URL="$$(cat "$$dir/issue-url" 2>/dev/null)" CONFORMANCE_FIXTURE="$(MODEL_GATEWAY_HARNESS) --dir $$dir" \
 		go test -tags=conformance ./model-gateway/v1alpha1/conformance/server/ -v -count=1 2>&1 | tee "$$dir/log" || status=$$?; \
 	passed=$$(grep -c '^    --- PASS' "$$dir/log"); \
-	echo "conformance-model-gateway: interface 5's server suite, against internal/modelgateway, profile $*, base path '$(model_gateway_base_$*)':" \
+	echo "conformance-model-gateway: interface 5's server suite, against internal/modelgateway, run $*, profile $(model_gateway_profile_$*), base path '$(model_gateway_base_$*)':" \
 		"$$passed passed, $$(grep -c '^    --- FAIL' "$$dir/log") failed, $$(grep -c '^    --- SKIP' "$$dir/log") skipped"; \
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
