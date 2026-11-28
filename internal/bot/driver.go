@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -191,7 +193,7 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 		d.setReason(ReasonWaitingForWorkspace)
 		return errNotReady
 	}
-	if err := d.open(ctx, d.spec(space)); err != nil {
+	if err := d.open(ctx, d.spec(space, info.SpecRelease)); err != nil {
 		d.setReason(ReasonAdapterUnavailable)
 		return err
 	}
@@ -207,13 +209,18 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 }
 
 // spec is the session's spec: the Bot, its instructions, and the model and tools the workspace reaches,
-// each with the token file the workspace's tokens are written to.
-func (d *Driver) spec(space access.Workspace) agent.SessionSpec {
+// each with the token file the workspace's tokens are written to. Where the place gives the model's
+// trust, the trust file is named to an adapter of release 0.2.0 or later, which knows the member
+// (MODEL-2, WIRE-1); an earlier one verifies the gateway against its system's roots.
+func (d *Driver) spec(space access.Workspace, release string) agent.SessionSpec {
 	bot := d.cfg.Bot
 	spec := agent.SessionSpec{
 		Bot:          agent.Bot{Name: bot.Name},
 		Instructions: bot.Spec.Persona.Instructions,
 		Model:        agent.Model{BaseURL: space.Model.BaseURL, TokenFile: ModelTokenPath},
+	}
+	if space.Model.Trust != "" && releaseAtLeast(release, 0, 2) {
+		spec.Model.TrustFile = ModelTrustPath
 	}
 	for _, tool := range space.Tools {
 		spec.Tools = append(spec.Tools, agent.Tool{Name: tool.Name, URL: tool.URL, TokenFile: ToolTokenPath(tool.Name)})
@@ -383,4 +390,22 @@ func (d *Driver) finish(ctx context.Context, outcome agent.Outcome) {
 		d.cfg.Logger.Error("message not acknowledged", "task", m.ID, "error", err)
 	}
 	d.current, d.given, d.refused = nil, false, 0
+}
+
+// releaseAtLeast answers whether release, a SpecRelease of the form major.minor.patch, is
+// major.minor or later. A release that is not of that form is not.
+func releaseAtLeast(release string, major, minor int) bool {
+	parts := strings.Split(release, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	numbers := make([]int, 0, 3)
+	for _, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return false
+		}
+		numbers = append(numbers, n)
+	}
+	return numbers[0] > major || numbers[0] == major && numbers[1] >= minor
 }

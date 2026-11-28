@@ -110,7 +110,7 @@ func (k *keeper) write(ctx context.Context) error {
 	for _, tool := range k.spec.Tools {
 		tokens.Tools[tool.Name] = access.Token{Token: rand.Text(), ExpiresIn: 3600}
 	}
-	_, files, stand, err := tokenFiles(tokens)
+	_, files, stand, err := tokenFiles(tokens, "")
 	if err != nil {
 		return err
 	}
