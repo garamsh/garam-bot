@@ -199,7 +199,7 @@ func claimedNamespaces(objects []unstructured.Unstructured) []string {
 }
 
 func TestChart_BindsEachRoleToItsProgramAlone(t *testing.T) {
-	objects := render(t, workspaceValues...)
+	objects := render(t, gatewayValues...)
 	known := roles(t, objects)
 	for _, binding := range typed[rbacv1.RoleBinding](t, objects, "RoleBinding") {
 		key := binding.Namespace + "/" + binding.Name

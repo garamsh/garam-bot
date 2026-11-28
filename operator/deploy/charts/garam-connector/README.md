@@ -30,6 +30,10 @@ helm install garam operator/deploy/charts/garam-connector --namespace garam-syst
 - **`workspaces.namespace=<name>`** serves the bots' workspaces from the connector (ADR 0099). The chart renders that namespace, labelled for this release and enforcing PodSecurity `restricted`, and gives the connector the Pod provider's rights there alone. It refuses the release namespace or a watched one, and Helm refuses a second release naming the same one. Set `images.workspaceHelper`, one `images.agents.<harness>` per harness, `workspaces.pod.modelGatewayURL`, `toolProxyURL` and `egress`, the last with a rule to port 53; where `connector.naru` is on, the same three under `workspaces.naru`. The chart refuses a render without them.
   - **The Pod provider needs a network plugin that enforces NetworkPolicy egress.** Where yours does not, set `workspaces.pod.enforcesNetworkPolicy=false`, and every Pod workspace is refused.
   - **`helm uninstall` deletes the workspace namespace**, and every workspace in it.
+- **`modelGateway.enabled=true`** runs interface 5's model gateway for the Pod workspaces (operator ADR 0100), so their model calls go out with your organization's own provider key, which no workspace holds. Create the provider key's Secret first (`modelGateway.providerKey`), and set `images.modelGateway`, with the bots' workspaces on. Leave `workspaces.pod.modelGatewayURL` unset: the chart gives the Pod workspaces this gateway. The chart refuses a render otherwise.
+  - **A naru Machine cannot reach it.** Set `workspaces.naru.modelGatewayURL` to a gateway of yours outside the cluster, and `connector.issuers.egress` to where the connector reaches it.
+  - **`helm uninstall` keeps the gateway's signing key, serving certificate and roots** (`garam-model-gateway-signing-key`, `garam-model-gateway-serving`, `garam-model-gateway-trust`). A reinstall reuses them; delete them by hand to start clean.
+  - **Each replica holds its own limits**, so the gateway admits each limit once per replica.
 - **Do not install with `--take-ownership`.** It adopts another release's claim of a watched namespace (`connector.md` §Declarations and ownership).
 
 ## Checks

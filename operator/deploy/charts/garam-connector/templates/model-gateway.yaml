@@ -1,0 +1,238 @@
+{{- if include "garam-connector.modelGatewayOn" . }}
+{{- $g := .Values.modelGateway -}}
+{{- $selector := dict "root" . "program" "model-gateway" -}}
+{{- $connector := dict "root" . "program" "connector" -}}
+# Interface 5's model gateway, which the Pod workspaces call with their model tokens and the connector
+# obtains those tokens from (operator ADR 0100). It runs apart from the connector, so the provider's key
+# stays out of the program that holds the cluster's identity.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+---
+# The gateway's signing key, its shared serving pair, and the roots it publishes, which the gateway
+# writes and nothing else does. The chart creates each empty and never writes its data, and keeps it on
+# uninstall, so an upgrade or a reinstall keeps every workspace's model token and trust (ADR 0100).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "garam-connector.modelGatewaySigningSecret" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "garam-connector.modelGatewayServingSecret" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "garam-connector.modelGatewayTrustConfigMap" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+# The gateway's rights, in the release namespace alone, each by name where RBAC can narrow it: its
+# three objects above, and the Pods its issuer's credentials are bound to, read live (ISS-1).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - {{ include "garam-connector.modelGatewaySigningSecret" . }}
+      - {{ include "garam-connector.modelGatewayServingSecret" . }}
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "garam-connector.modelGatewayTrustConfigMap" . }}]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-model-gateway
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-model-gateway
+    namespace: {{ .Release.Namespace }}
+---
+# Its replicas share one signing key and one serving pair, so they may run side by side and roll over.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+    {{- include "garam-connector.selector" $selector | nindent 4 }}
+spec:
+  replicas: {{ $g.replicas | int }}
+  selector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "garam-connector.selector" $selector | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-model-gateway
+      securityContext:
+        {{- include "garam-connector.podSecurity" . | nindent 8 }}
+      containers:
+        - name: model-gateway
+          image: {{ include "garam-connector.image" (dict "name" "modelGateway" "ref" .Values.images.modelGateway) }}
+          imagePullPolicy: Always
+          args:
+            - --listen-address=:{{ include "garam-connector.modelGatewayPort" . }}
+            - --metrics-address=:{{ .Values.metrics.port }}
+            - --namespace={{ .Release.Namespace }}
+            - --service={{ include "garam-connector.modelGatewayService" . }}
+            - --serving-secret={{ include "garam-connector.modelGatewayServingSecret" . }}
+            - --trust-configmap={{ include "garam-connector.modelGatewayTrustConfigMap" . }}
+            - --signing-key-secret={{ include "garam-connector.modelGatewaySigningSecret" . }}
+            - --issuer={{ .Release.Namespace }}/{{ .Release.Name }}-connector
+            - --upstream-url={{ $g.upstream.url }}
+            - --provider-key-file=/etc/garam-model-gateway/provider-key/{{ $g.providerKey.key }}
+          ports:
+            - name: https
+              containerPort: {{ include "garam-connector.modelGatewayPort" . }}
+          resources:
+            {{- toYaml $g.resources | nindent 12 }}
+          securityContext:
+            {{- include "garam-connector.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: provider-key
+              mountPath: /etc/garam-model-gateway/provider-key
+              readOnly: true
+      volumes:
+        # The organization's own provider key, which you create. Not optional: a gateway with no key
+        # serves no model call (KEY-2), so its Pod does not start without it.
+        - name: provider-key
+          secret:
+            secretName: {{ required "modelGateway.providerKey.secret is required where modelGateway is enabled" $g.providerKey.secret }}
+---
+# The Service the serving certificate is issued for, which the Pod workspaces and the connector reach.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "garam-connector.modelGatewayService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "garam-connector.selector" $selector | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+# The gateway admits the connector, for its issue surface, and the Pod workspaces, for its model surface,
+# on its HTTPS port alone, and reaches the provider, cluster DNS and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-model-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" $connector | nindent 14 }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.workspaces.namespace }}
+          podSelector:
+            matchExpressions:
+              - key: {{ include "garam-connector.workspaceLabel" . }}
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.modelGatewayPort" . }}
+    {{- include "garam-connector.metricsIngress" . | nindent 4 }}
+  egress:
+    {{- if not $g.upstream.egress }}
+    {{- fail "modelGateway.upstream.egress is required where modelGateway is enabled: the address ranges the provider is reached at" }}
+    {{- end }}
+    {{- range $g.upstream.egress }}
+    - to:
+        - ipBlock:
+            cidr: {{ required "each modelGateway.upstream.egress entry needs a cidr" .cidr }}
+      ports:
+        - protocol: TCP
+          port: {{ required "each modelGateway.upstream.egress entry needs a port" .port }}
+    {{- end }}
+    {{- include "garam-connector.dnsEgress" . | nindent 4 }}
+    {{- include "garam-connector.apiServerEgress" . | nindent 4 }}
+---
+# The Pod workspaces' way to the gateway (ADR 0100). A workspace's own NetworkPolicy names addresses
+# alone (ADR 0099 decision 7), and the gateway's Pods have none that stays. Policies add up, so this one
+# admits that egress beside every workspace's own, and narrows nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-workspaces-model-gateway
+  namespace: {{ .Values.workspaces.namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: {{ include "garam-connector.workspaceLabel" . }}
+        operator: Exists
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" $selector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.modelGatewayPort" . }}
+{{- end }}

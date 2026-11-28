@@ -53,8 +53,8 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- if .Values.connector.enabled }}
 ---
-# The connector, in the release namespace: its identity Secret where garam is on, and its trust
-# ConfigMap, each by name.
+# The connector, in the release namespace: its identity Secret where garam is on, its trust
+# ConfigMap, and, where the chart runs the model gateway, a read of the gateway's roots, each by name.
 # It creates neither, because RBAC cannot narrow create by name. Where the naru Machine provider is on,
 # also its caller Secret by name, and the Warning Events it raises on the connector's Deployment.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -75,6 +75,12 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ include "garam-connector.trustConfigMap" . }}]
     verbs: [get, update]
+  {{- if include "garam-connector.modelGatewayOn" . }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "garam-connector.modelGatewayTrustConfigMap" . }}]
+    verbs: [get]
+  {{- end }}
   {{- if .Values.connector.naru.enabled }}
   - apiGroups: [""]
     resources: [secrets]

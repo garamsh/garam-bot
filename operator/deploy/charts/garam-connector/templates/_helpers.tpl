@@ -10,6 +10,14 @@ ConfigMap names are its flags' defaults, which the manager's flags name too.
 {{- define "garam-connector.audience" -}}garam-connector{{- end -}}
 {{- define "garam-connector.botTokenPort" -}}8443{{- end -}}
 {{- define "garam-connector.workspaceAudience" -}}garam-workspace{{- end -}}
+{{- define "garam-connector.modelGatewayService" -}}garam-model-gateway{{- end -}}
+{{- define "garam-connector.modelGatewaySigningSecret" -}}garam-model-gateway-signing-key{{- end -}}
+{{- define "garam-connector.modelGatewayServingSecret" -}}garam-model-gateway-serving{{- end -}}
+{{- define "garam-connector.modelGatewayTrustConfigMap" -}}garam-model-gateway-trust{{- end -}}
+{{- define "garam-connector.modelGatewayPort" -}}8443{{- end -}}
+{{- define "garam-connector.modelGatewayAudience" -}}garam-model-gateway{{- end -}}
+{{/* The label the Pod provider gives every workspace Pod (pkg/podworkspace). */}}
+{{- define "garam-connector.workspaceLabel" -}}garam-bot.garam.sh/workspace{{- end -}}
 
 {{/* The release a claim names, <release-namespace>/<release-name> (CLAIM-1). */}}
 {{- define "garam-connector.release" -}}{{ .Release.Namespace }}/{{ .Release.Name }}{{- end -}}
@@ -187,4 +195,20 @@ the connector's Service and the cluster's own names.
 */}}
 {{- define "garam-connector.botNoProxy" -}}
 {{ include "garam-connector.serviceName" . }}.{{ .Release.Namespace }}.svc,.svc,.cluster.local,localhost,127.0.0.1
+{{- end -}}
+
+{{/*
+modelGatewayOn answers "true" where the chart runs the model gateway for the Pod workspaces
+(operator ADR 0100): modelGateway.enabled, with the bots' workspaces on. The gateway then is the Pod
+workspaces' model gateway, so workspaces.pod.modelGatewayURL, which names another, is refused.
+*/}}
+{{- define "garam-connector.modelGatewayOn" -}}
+{{- if .Values.modelGateway.enabled -}}
+{{- if not (include "garam-connector.workspacesOn" .) -}}
+{{- fail "modelGateway.enabled needs the bots' workspaces: set workspaces.namespace, with the connector on" -}}
+{{- else if .Values.workspaces.pod.modelGatewayURL -}}
+{{- fail "workspaces.pod.modelGatewayURL is set where modelGateway is enabled: the Pod workspaces use the chart's gateway" -}}
+{{- end -}}
+true
+{{- end -}}
 {{- end -}}

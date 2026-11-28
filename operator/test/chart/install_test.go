@@ -66,6 +66,10 @@ func TestChart_Install(t *testing.T) {
 // restricted: once with --skip-crds, then a second release watching a namespace the first claimed,
 // then a release claiming a namespace of its own, then one with a workspace namespace and another
 // naming the same one.
+// fourthNamespace is the release namespace of the release with a workspace namespace and the model
+// gateway.
+const fourthNamespace = "fourth-system"
+
 var _ = Describe("The connector chart installed into an API server", Ordered, func() {
 	var (
 		ctx        = context.Background()
@@ -111,7 +115,7 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 		Expect(os.WriteFile(kubeconfig, data, 0o600)).To(Succeed())
 
 		namespaces := []string{
-			releaseNamespace, "second-system", "third-system", "third-team", "fourth-system", "fourth-team",
+			releaseNamespace, "second-system", "third-system", "third-team", fourthNamespace, "fourth-team",
 			"fifth-system", "fifth-team", watched[0], watched[1],
 		}
 		for _, name := range namespaces {
@@ -144,8 +148,8 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 	})
 
 	It("installs a release's workspace namespace, and refuses a second release naming it", func() {
-		out, err := install("fourth", "fourth-system",
-			append([]string{"--set-json", `watchNamespaces=["fourth-team"]`}, workspaceValues...)...)
+		out, err := install("fourth", fourthNamespace,
+			append([]string{"--set-json", `watchNamespaces=["fourth-team"]`}, gatewayValues...)...)
 		Expect(err).NotTo(HaveOccurred(), out)
 		var namespace corev1.Namespace
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: workspaceNamespace}, &namespace)).To(Succeed())
@@ -160,12 +164,14 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 	})
 
 	It("runs each program's Pod as a namespace enforcing PodSecurity restricted admits it", func() {
-		var deployments appsv1.DeploymentList
+		var deployments, fourth appsv1.DeploymentList
 		Expect(k8sClient.List(ctx, &deployments, client.InNamespace(releaseNamespace))).To(Succeed())
 		Expect(deployments.Items).To(HaveLen(2))
-		for _, deployment := range deployments.Items {
+		Expect(k8sClient.List(ctx, &fourth, client.InNamespace(fourthNamespace))).To(Succeed())
+		Expect(fourth.Items).To(HaveLen(3), "the manager, the connector and the model gateway")
+		for _, deployment := range append(deployments.Items, fourth.Items...) {
 			pod := &corev1.Pod{
-				Name: deployment.Name, Namespace: releaseNamespace,
+				Name: deployment.Name, Namespace: deployment.Namespace,
 				Spec: deployment.Spec.Template.Spec,
 			}
 			Expect(k8sClient.Create(ctx, pod, client.DryRunAll)).To(Succeed(), deployment.Name)
@@ -179,5 +185,23 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 			Expect(k8sClient.Create(ctx, control, client.DryRunAll)).To(
 				MatchError(ContainSubstring(`violates PodSecurity "restricted`)), deployment.Name)
 		}
+	})
+
+	It("keeps the model gateway's key, serving pair and roots when the release is uninstalled", func() {
+		cmd := exec.Command(helm, "uninstall", "fourth", "--namespace", fourthNamespace, "--kubeconfig", kubeconfig)
+		cmd.Env = append(os.Environ(), "HELM_CACHE_HOME="+GinkgoT().TempDir(),
+			"HELM_CONFIG_HOME="+GinkgoT().TempDir(), "HELM_DATA_HOME="+GinkgoT().TempDir())
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		for _, name := range []string{gatewaySigningSecret, gatewayServingSecret} {
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: fourthNamespace, Name: name}, &corev1.Secret{})).
+				To(Succeed(), name)
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: fourthNamespace, Name: gatewayTrust}, &corev1.ConfigMap{})).
+			To(Succeed())
+		// The control: the release's other objects are gone.
+		gateway := client.ObjectKey{Namespace: fourthNamespace, Name: "fourth-model-gateway"}
+		err = k8sClient.Get(ctx, gateway, &appsv1.Deployment{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the gateway's Deployment: %v", err)
 	})
 })
