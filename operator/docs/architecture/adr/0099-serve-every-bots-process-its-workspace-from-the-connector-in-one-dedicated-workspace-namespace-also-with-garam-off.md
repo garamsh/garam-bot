@@ -156,3 +156,10 @@ Decision 4 says the naru Machine provider "stays as it runs" and serves naru wor
 - **Why.** The connector writes a workspace's token files through interface 3's `WriteFile`. Interface 3's FILE-3 now requires `WriteFile` to follow no link, and the Pod provider's file helper holds it with `openat2` and `RESOLVE_NO_SYMLINKS`. naru's Machine API file write, which the naru Machine provider's `WriteFile` is, promises nothing about links (`garamsh/naru` `lib/machineapi` `fd356f26c62aa97bec8eab3252d46966a24cca87`). naru#455 asks for it.
 - **What it reaches.** Code in a Machine that plants a link under `/run/garam-bot/` redirects a token file within that same Machine, and nowhere else: the Machine holds nothing of another Bot's, and the token was the Machine's own to read.
 - **What follows here.** The connector serves naru workspaces through interface 7 as decided, and does not refuse their writes. Once naru#455 lands, the naru Machine provider holds FILE-3 and the gap closes.
+
+### 2026-11-29 — decisions 7 and 9 are amended by ADR 0100
+
+ADR 0100 runs interface 5's model gateway in the chart for the Pod workspaces.
+
+- **Decision 7.** A Pod workspace's own egress still names addresses alone. Beside it, the chart renders a NetworkPolicy in the workspace namespace that admits every workspace Pod's egress to the gateway's Pods (ADR 0100 decision 6).
+- **Decision 9.** The released connector has an issuer per place where the chart runs the gateway, for the model token alone. A Bot that declares tools is still answered `waiting_for_gateway`, and so is every Bot where the chart runs no gateway (ADR 0100 decision 7).
