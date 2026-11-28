@@ -34,9 +34,11 @@ import (
 
 // The files serve writes in its directory for the suite and the fixture.
 const (
-	trustFile   = "ca.pem"
-	urlFile     = "url"
-	controlFile = "control"
+	trustFile = "ca.pem"
+	urlFile   = "url"
+	// issueURLFile is the issue surface's base URL, written where serve serves it apart (T-2).
+	issueURLFile = "issue-url"
+	controlFile  = "control"
 )
 
 // The reference's choices, which `limits` and `credential` print (conformance.md §The fixture).
@@ -53,7 +55,7 @@ const (
 
 const usage = `usage: model-gateway-reference --dir DIR <subcommand> [arguments]
 
-  serve [--base-path PATH]
+  serve [--base-path PATH] [--issue-apart]
   credential [--issuer NAME] [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--foreign]
   token --namespace NS --name NAME --uid UID [--foreign]
   provider-key
@@ -82,10 +84,12 @@ func run(args []string, out io.Writer) error {
 	if command == "serve" {
 		serveFlags := flag.NewFlagSet("serve", flag.ContinueOnError)
 		basePath := serveFlags.String("base-path", "", "the path of the gateway's base URL (T-2)")
+		apart := serveFlags.Bool("issue-apart", false,
+			"serve the issue surface on a listener of its own, its base URL in "+issueURLFile+" (T-2)")
 		if err := serveFlags.Parse(rest); err != nil {
 			return err
 		}
-		return serve(*dir, *basePath)
+		return serve(*dir, *basePath, *apart)
 	}
 	body := map[string]string{}
 	sub := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -194,7 +198,7 @@ func (p *place) current() *gatewayfake.Gateway {
 	return p.gateway
 }
 
-func serve(dir, basePath string) error {
+func serve(dir, basePath string, apart bool) error {
 	p := &place{basePath: basePath, provider: &gatewayfake.Provider{}, elsewhere: &gatewayfake.Recorder{}}
 	elsewhere := httptest.NewServer(p.elsewhere)
 	defer elsewhere.Close()
@@ -221,23 +225,40 @@ func serve(dir, basePath string) error {
 	if err != nil {
 		return err
 	}
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	files := map[string][]byte{}
+	listen := func(handler func(*gatewayfake.Gateway) http.Handler) (string, error) {
+		listener, err := tls.Listen("tcp", "127.0.0.1:0",
+			&tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+		if err != nil {
+			return "", err
+		}
+		server := &http.Server{
+			Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler(p.current()).ServeHTTP(w, r) }),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() { _ = server.Serve(listener) }()
+		return "https://" + listener.Addr().String() + basePath, nil
+	}
+	modelSurface := func(g *gatewayfake.Gateway) http.Handler { return g }
+	if apart {
+		modelSurface = (*gatewayfake.Gateway).ModelSurface
+		issueURL, err := listen((*gatewayfake.Gateway).IssueSurface)
+		if err != nil {
+			return err
+		}
+		files[issueURLFile] = []byte(issueURL)
+	}
+	modelURL, err := listen(modelSurface)
 	if err != nil {
 		return err
 	}
-	server := &http.Server{
-		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.current().ServeHTTP(w, r) }),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() { _ = server.Serve(listener) }()
 	control, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	go func() { _ = (&http.Server{Handler: p.control(), ReadHeaderTimeout: 10 * time.Second}).Serve(control) }()
-	for name, content := range map[string][]byte{
-		trustFile: trust, urlFile: []byte("https://" + listener.Addr().String() + basePath), controlFile: []byte("http://" + control.Addr().String()),
-	} {
+	files[trustFile], files[urlFile], files[controlFile] = trust, []byte(modelURL), []byte("http://"+control.Addr().String())
+	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
 			return err
 		}

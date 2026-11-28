@@ -24,7 +24,7 @@ A record states one current decision and is kept current: update the body when t
 
 1. **Interface 5 is `api/model-gateway/v1alpha1/`, with two surfaces.**
    - **The model surface** is the provider's own API, passed through at `model.baseUrl`, with a model token as a bearer. `v1alpha1` names Anthropic Messages alone.
-   - **The issue surface**, `POST <base>/model-gateway/v1alpha1/model-tokens`, is called by the place's issuer with a credential of the place naming it, and answers a model token for a bot.
+   - **The issue surface**, `POST <issue base>/model-gateway/v1alpha1/model-tokens`, is called by the place's issuer with a credential of the place naming it, and answers a model token for a bot. Its base URL is the one the place gives its issuer. It is the model surface's base URL, or differs from it in port alone, so a place can keep the workspaces from the issue surface at the network (T-2, release 0.2.0; the PM's choice on garam-bot#1311, 2026-11-29).
    - **Two profiles** (PRO-1, PRO-2). Every gateway serves the model surface. A gateway whose tokens its place's issuer obtains from it serves the issue surface too. `ai.garam.sh`, whose tokens are garam's exchange, serves the model surface alone.
 2. **The model token is stated abstractly** (TOKEN-1): it lives at most an hour, is of the gateway's own audience, is checked by that gateway alone, and is opaque to every other party.
    - **At the place**, the gateway issues it, through the issue surface.

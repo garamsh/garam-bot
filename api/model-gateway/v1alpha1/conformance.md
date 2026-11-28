@@ -8,13 +8,14 @@ The suite reaches a gateway only through its two surfaces and the fixture below,
 
 - **The environment.**
   - `CONFORMANCE_BASE_URL` is the gateway's base URL, the one interface 2's `model.baseUrl` names, with its path where it has one (T-2).
+  - `CONFORMANCE_ISSUE_BASE_URL`, of the place profile alone, is the issue surface's base URL where the gateway serves it apart (T-2). Empty is `CONFORMANCE_BASE_URL`. The suite calls each path below its own surface's base URL.
   - `CONFORMANCE_TRUST_FILE` is a PEM file of the certificates the gateway is trusted by (T-1).
   - `CONFORMANCE_FIXTURE` is the fixture command, split on white space.
   - `CONFORMANCE_PROFILE` is `place` or `model` (PRO-1, PRO-2). Empty is `place`.
 - **The profiles.** A run of the model profile skips the place profile's cases, each naming PRO-2. It takes its tokens from the fixture's `token`, where a run of the place profile takes them from the issue surface.
 - **Running it.** `go test -tags=conformance ./model-gateway/v1alpha1/conformance/server/` runs it from `api/`.
-  - `make conformance-model-gateway`, a stage of `make ci`, runs it twice against `gatewayfake`, served by `gatewayfake/cmd/model-gateway-reference`.
-  - The first run is the place profile, with the base URL below `/gateway`. The second is the model profile, at the root.
+  - `make conformance-model-gateway`, a stage of `make ci`, runs it three times against `gatewayfake`, served by `gatewayfake/cmd/model-gateway-reference`.
+  - The first run is the place profile, with the base URL below `/gateway`. The second is the model profile, at the root. The third is the place profile with the issue surface served apart, `serve --issue-apart`, which writes its base URL to `issue-url` in the fixture's directory.
 - **The upstream is the fixture's.** The gateway under test forwards to a stand-in for the provider the fixture runs, `gatewayfake.Provider`, so the suite reads what reached the upstream, scripts its answers and knows the counts it reports. A scripted redirect points at a second stand-in, a `gatewayfake.Recorder`, so the suite reads whether a call reached it.
 - **The cases run one after another**, each with bots of its own. The gateway's own limits are read from the fixture, never assumed.
 
@@ -46,15 +47,15 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 
 ## Requirements and their tests
 
-Each test is a subtest of `TestServer`, named `<requirement>/<case>`. The place profile's cases are those of ISS-1, ISS-2, ISS-3, TOKEN-2 and LIMIT-2, and T-4's issue-surface half.
+Each test is a subtest of `TestServer`, named `<requirement>/<case>`. The place profile's cases are those of ISS-1, ISS-2, ISS-3, TOKEN-2 and LIMIT-2, T-4's issue-surface half, and T-2's surfaces apart.
 
 | Requirement | Tests |
 |---|---|
 | T-1 | Every case: the suite reaches the gateway over TLS, trusting `CONFORMANCE_TRUST_FILE` alone |
-| T-2 | Every case: the place profile's run has a base URL with a path, and MOD-3 sends its paths uncleaned and undecoded |
+| T-2 | Every case: the place profile's run has a base URL with a path, and MOD-3 sends its paths uncleaned and undecoded. `T-2/a gateway serving the issue surface apart answers each surface's paths on the other's base URL as no path of its own`, in a run with `CONFORMANCE_ISSUE_BASE_URL`, and skipped in the others |
 | T-3 | `ISS-2/a request missing a member, naming one it does not know, naming one twice, not one object, or above the bound is refused` |
 | T-4 | `T-4/the Bearer scheme is taken in any case` |
-| PRO-1, PRO-2 | `make conformance-model-gateway`'s two runs |
+| PRO-1, PRO-2 | `make conformance-model-gateway`'s runs of each profile |
 | ISS-1 | `ISS-1/an issuer's credential that is missing, not signed by a key the place trusts, altered, expired, of another audience or past an hour is refused`, `ISS-1/a credential naming no issuer the gateway serves is forbidden` |
 | ISS-2 | `ISS-2/a request missing a member, …` |
 | ISS-3 | `ISS-3/the issue surface refuses its path and method, then the credential, then the issuer, then the body` |
