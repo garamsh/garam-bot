@@ -2,6 +2,7 @@ package workspaceaccess
 
 import (
 	"context"
+	"time"
 
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 )
@@ -25,3 +26,14 @@ type ToolIssuer interface {
 	// ToolTokens answers a token for each of tools, each living an hour at most.
 	ToolTokens(ctx context.Context, bot Bot, uid string, tools []string) (map[string]access.Token, error)
 }
+
+// RetryError is an issuer's call its gateway refused for now, naming how long to wait. It is answered
+// 503 with that wait as Retry-After.
+type RetryError struct {
+	Err  error
+	Wait time.Duration
+}
+
+func (e RetryError) Error() string { return e.Err.Error() }
+
+func (e RetryError) Unwrap() error { return e.Err }

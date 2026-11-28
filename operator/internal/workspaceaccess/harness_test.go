@@ -240,7 +240,8 @@ func (p *provider) WriteFile(ctx context.Context, name workspace.Name, path stri
 
 // issuer answers model and tool tokens it records, so a test can look for them where they must not
 // be, and the trust it is given. unavailable, while set, has it answer no gateway; empty, while set,
-// has it answer an empty model token; asked are the UIDs each model token was asked for.
+// has it answer an empty model token; refusal, while set, is the model token's error; asked are the
+// UIDs each model token was asked for.
 type issuer struct {
 	mu          sync.Mutex
 	issued      []string
@@ -248,6 +249,7 @@ type issuer struct {
 	trust       string
 	unavailable bool
 	empty       bool
+	refusal     error
 }
 
 func (i *issuer) Available(context.Context) bool {
@@ -259,6 +261,9 @@ func (i *issuer) Available(context.Context) bool {
 func (i *issuer) ModelToken(_ context.Context, _ workspaceaccess.Bot, uid string) (access.Token, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.refusal != nil {
+		return access.Token{}, i.refusal
+	}
 	token := access.Token{Token: "model_" + rand.Text(), ExpiresIn: 3600}
 	if i.empty {
 		token.Token = ""

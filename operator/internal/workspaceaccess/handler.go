@@ -176,6 +176,9 @@ func (s *service) refuse(w http.ResponseWriter, err error) int {
 		status, code = http.StatusTooManyRequests, access.CodeTemporarilyUnavailable
 		retry(w, limited.wait)
 	}
+	if later, ok := errors.AsType[RetryError](err); ok {
+		retry(w, later.Wait)
+	}
 	switch {
 	case errors.Is(err, errDeleting), errors.Is(err, errServerDials):
 		retry(w, 0)

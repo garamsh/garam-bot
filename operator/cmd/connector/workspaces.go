@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
 	workspacekube "github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
@@ -42,9 +43,11 @@ type workspaceOptions struct {
 	naruToolProxyURL  string
 	naruEgress        string
 	maxDials          int
-	// gatewayCredentialFile and podGatewayTrust are the issuers' credential and the Pod place's
-	// gateway's roots (garam-bot-operator ADR 0100).
+	// gatewayCredentialFile is the Pod place's issuer's credential, podIssueURL the base URL of its
+	// gateway's issue surface, and podGatewayTrust the trust ConfigMap that gateway publishes its roots
+	// to, as <namespace>/<name> (garam-bot-operator ADR 0100).
 	gatewayCredentialFile string
+	podIssueURL           string
 	podGatewayTrust       string
 	// given are the workspace flags the command line sets, --workspace-namespace aside, read by visit.
 	given []string
@@ -78,17 +81,19 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 		"Comma-separated egress rules of every naru Machine, each <cidr>/<protocol>/<port>[-<port>].")
 	fs.IntVar(&o.maxDials, "max-dials", workspaceaccess.DefaultMaxDials, "The most dials open in all (DIAL-3).")
 	fs.StringVar(&o.gatewayCredentialFile, "model-gateway-credential-file", "",
-		"File of the connector's projected ServiceAccount token of the audience garam-model-gateway, with which each "+
-			"place's issuer obtains its Bots' model tokens below the place's model gateway URL. Empty, no place has an "+
-			"issuer, and every session tokens call is answered waiting_for_gateway.")
+		"File of the connector's projected ServiceAccount token of the audience garam-model-gateway, with which the "+
+			"Pod place's issuer obtains its Bots' model tokens from the chart's gateway. Set with "+
+			"--pod-model-gateway-issue-url and --pod-model-gateway-trust-configmap. Empty, no place has an issuer, "+
+			"and every session tokens call is answered waiting_for_gateway. A naru place has none either way, as its "+
+			"gateway is not the chart's.")
 	fs.StringVar(&o.podGatewayTrust, "pod-model-gateway-trust-configmap", "",
-		"The ConfigMap in the release namespace the Pod workspaces' model gateway publishes its roots to, under "+
-			gatewayTrustKey+": the gateway is verified against them alone, and they are answered as the model's trust. "+
-			"Empty, the system's roots verify it.")
+		"The ConfigMap, as <namespace>/<name>, the Pod workspaces' model gateway publishes its roots to, under "+
+			gatewaykube.TrustKey+": the gateway is verified against them alone, and they are answered as the model's "+
+			"trust. Set with --model-gateway-credential-file.")
+	fs.StringVar(&o.podIssueURL, "pod-model-gateway-issue-url", "",
+		"The base URL of the Pod workspaces' model gateway's issue surface, apart from "+
+			"--pod-model-gateway-url so the workspaces cannot reach it. Set with --model-gateway-credential-file.")
 }
-
-// gatewayTrustKey is the key of the model gateway's trust ConfigMap its roots are published under.
-const gatewayTrustKey = "ca.crt"
 
 // visit records the workspace flags fs's command line set, after fs is parsed, so a flag given its
 // default value is seen as given too.
@@ -150,42 +155,9 @@ func workspaceAccess(ctx context.Context, o workspaceOptions, env workspaceEnv) 
 	if err != nil {
 		return nil, fmt.Errorf("build the Pod provider: %w", err)
 	}
-	if o.podGatewayTrust != "" && o.gatewayCredentialFile == "" {
-		return nil, errors.New("--pod-model-gateway-trust-configmap is set without --model-gateway-credential-file")
-	}
-	var podRoots gatewayissuer.Roots
-	if o.podGatewayTrust != "" {
-		podRoots = workspacekube.GatewayRoots{
-			Kube: env.kube, Namespace: env.release.Namespace, Name: o.podGatewayTrust, Key: gatewayTrustKey,
-		}
-	}
-	podPlace := workspaceaccess.Place{
-		Provider: pod, ModelURL: o.podModelURL, ToolProxyURL: o.podToolProxyURL, Egress: podEgress,
-	}
-	if err := o.issue(&podPlace, podRoots); err != nil {
-		return nil, fmt.Errorf("the Pod place's issuer: %w", err)
-	}
-	places := map[string]workspaceaccess.Place{"pod": podPlace}
-	if env.naru != nil {
-		if o.naruModelURL == "" || o.naruToolProxyURL == "" {
-			return nil, errors.New("with the naru Machine provider, --naru-model-gateway-url and " +
-				"--naru-tool-proxy-url are required")
-		}
-		naruEgress, err := egressRules(o.naruEgress)
-		if err != nil {
-			return nil, fmt.Errorf("--naru-workspace-egress: %w", err)
-		}
-		naruPlace := workspaceaccess.Place{
-			Provider: env.naru, ModelURL: o.naruModelURL, ToolProxyURL: o.naruToolProxyURL, Egress: naruEgress,
-		}
-		// A naru Machine reaches a gateway the installer names outside the cluster, whose certificate
-		// the system's roots verify.
-		if err := o.issue(&naruPlace, nil); err != nil {
-			return nil, fmt.Errorf("the naru place's issuer: %w", err)
-		}
-		places["naru"] = naruPlace
-	} else if o.naruModelURL != "" || o.naruToolProxyURL != "" || o.naruEgress != "" {
-		return nil, errors.New("a --naru-*-url or --naru-workspace-egress option is set without --naru-url")
+	places, err := placesOf(o, env, pod, podEgress)
+	if err != nil {
+		return nil, err
 	}
 	origins, err := originsOf(env.service, env.release.Namespace, env.address)
 	if err != nil {
@@ -201,21 +173,55 @@ func workspaceAccess(ctx context.Context, o workspaceOptions, env workspaceEnv) 
 	})
 }
 
-// issue gives place its model issuer, below its model gateway URL, verified against roots where they are
-// given. It gives none without the issuers' credential, and no place has a tool issuer before the tool
-// proxy (G6), so a Bot that declares tools waits for it.
-func (o workspaceOptions) issue(place *workspaceaccess.Place, roots gatewayissuer.Roots) error {
-	if o.gatewayCredentialFile == "" {
-		return nil
+// placesOf are the places the connector serves workspaces at: the Pod place, and the naru place where
+// the naru Machine provider runs. The Pod place's issuer is the chart's model gateway's, verified
+// against the roots it publishes. The naru place has none in v1, since a credential of the chart's
+// gateway's audience is not sent to a gateway outside it (ADR 0100 decision 7), and no place has a tool
+// issuer before the tool proxy (G6), so their Bots wait for one.
+func placesOf(
+	o workspaceOptions, env workspaceEnv, pod workspace.Provider, podEgress []workspace.EgressRule,
+) (map[string]workspaceaccess.Place, error) {
+	podPlace := workspaceaccess.Place{
+		Provider: pod, ModelURL: o.podModelURL, ToolProxyURL: o.podToolProxyURL, Egress: podEgress,
 	}
-	issuer, err := gatewayissuer.New(gatewayissuer.Config{
-		BaseURL: place.ModelURL, CredentialFile: o.gatewayCredentialFile, Roots: roots,
-	})
+	switch {
+	case (o.podGatewayTrust == "") != (o.gatewayCredentialFile == "") ||
+		(o.podIssueURL == "") != (o.gatewayCredentialFile == ""):
+		return nil, errors.New("--model-gateway-credential-file, --pod-model-gateway-issue-url and " +
+			"--pod-model-gateway-trust-configmap are set together")
+	case o.podGatewayTrust != "":
+		namespace, name, ok := strings.Cut(o.podGatewayTrust, "/")
+		if !ok || namespace == "" || name == "" || strings.Contains(name, "/") {
+			return nil, errors.New("--pod-model-gateway-trust-configmap is <namespace>/<name>")
+		}
+		issuer, err := gatewayissuer.New(gatewayissuer.Config{
+			BaseURL: o.podIssueURL, CredentialFile: o.gatewayCredentialFile, Log: env.log,
+			Roots: workspacekube.GatewayRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: gatewaykube.TrustKey},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("the Pod place's issuer: %w", err)
+		}
+		podPlace.Model = issuer
+	}
+	places := map[string]workspaceaccess.Place{"pod": podPlace}
+	if env.naru == nil {
+		if o.naruModelURL != "" || o.naruToolProxyURL != "" || o.naruEgress != "" {
+			return nil, errors.New("a --naru-*-url or --naru-workspace-egress option is set without --naru-url")
+		}
+		return places, nil
+	}
+	if o.naruModelURL == "" || o.naruToolProxyURL == "" {
+		return nil, errors.New("with the naru Machine provider, --naru-model-gateway-url and " +
+			"--naru-tool-proxy-url are required")
+	}
+	naruEgress, err := egressRules(o.naruEgress)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("--naru-workspace-egress: %w", err)
 	}
-	place.Model = issuer
-	return nil
+	places["naru"] = workspaceaccess.Place{
+		Provider: env.naru, ModelURL: o.naruModelURL, ToolProxyURL: o.naruToolProxyURL, Egress: naruEgress,
+	}
+	return places, nil
 }
 
 // The API server budget of interface 7's clients. Its rechecks read every open dial's Pod and

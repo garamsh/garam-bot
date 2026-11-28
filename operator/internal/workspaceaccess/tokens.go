@@ -44,7 +44,7 @@ func (s *service) tokens(w http.ResponseWriter, r *http.Request, c caller) error
 	}
 	life := int64(maxTokenLife / time.Second)
 	if answer.Model.Token == "" || answer.Model.ExpiresIn > life || len(answer.Tools) != len(c.declared.Tools) {
-		return fmt.Errorf("the issuer answered a token past an hour, or not one per tool")
+		return fmt.Errorf("the issuer answered an empty model token, one past an hour, or not one per tool")
 	}
 	for _, tool := range c.declared.Tools {
 		if token, ok := answer.Tools[tool]; !ok || token.ExpiresIn > life {

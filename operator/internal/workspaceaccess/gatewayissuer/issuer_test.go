@@ -5,12 +5,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,10 +32,14 @@ import (
 
 const (
 	connector = "garam-system/garam-connector"
+	// gatewayURL is a gateway no test reaches.
+	gatewayURL = "https://gateway.invalid"
 	// pemCertificate is a PEM certificate block's type.
 	pemCertificate = "CERTIFICATE"
 	// credentialFile is a credential file no test reads.
 	credentialFile = "/run/token"
+	// secretCredential is a credential a test looks for where it must not be.
+	secretCredential = "credential-of-the-connector"
 )
 
 var mira = workspaceaccess.Bot{Namespace: "game-team", Name: "mira"}
@@ -218,7 +224,7 @@ func TestIssuer_AnswersTheGatewaysPublishedRootsAsTheModelsTrustReadAgainAfterAW
 	clock := func() time.Time { return now }
 	trust := &roots{}
 	issuer := newIssuer(t, gatewayissuer.Config{
-		BaseURL: "https://gateway.invalid", CredentialFile: credentialFile, Roots: trust, Now: clock,
+		BaseURL: gatewayURL, CredentialFile: credentialFile, Roots: trust, Now: clock,
 	})
 
 	assert.False(t, issuer.Available(context.Background()), "a gateway that has published no root has none to issue from")
@@ -236,15 +242,130 @@ func TestIssuer_AnswersTheGatewaysPublishedRootsAsTheModelsTrustReadAgainAfterAW
 
 	trust.set("", true)
 	now = now.Add(30 * time.Second)
+	answered, err = issuer.Trust(context.Background())
+	require.NoError(t, err, "roots read less than five minutes ago are answered while they cannot be read again")
+	assert.Equal(t, string(certificate.Bundle(root)), answered)
+	reads = trust.readCount()
 	_, err = issuer.Trust(context.Background())
-	assert.Error(t, err, "roots that cannot be read are no trust")
+	require.NoError(t, err)
+	assert.True(t, issuer.Available(context.Background()))
+	assert.Equal(t, reads, trust.readCount(), "a failed read is not tried again within 30 seconds")
+	now = now.Add(5*time.Minute - 30*time.Second)
+	_, err = issuer.Trust(context.Background())
+	assert.Error(t, err, "roots five minutes old that cannot be read again are no trust")
 	assert.True(t, issuer.Available(context.Background()), "a failed read is no absent gateway")
+	trust.set(string(certificate.Bundle(root)), false)
+	now = now.Add(30 * time.Second)
+	_, err = issuer.Trust(context.Background())
+	assert.NoError(t, err, "control: the roots read again")
 
-	system := newIssuer(t, gatewayissuer.Config{BaseURL: "https://gateway.invalid", CredentialFile: credentialFile})
+	system := newIssuer(t, gatewayissuer.Config{BaseURL: gatewayURL, CredentialFile: credentialFile})
 	answered, err = system.Trust(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, answered, "a gateway the system roots verify answers no trust")
 	assert.True(t, system.Available(context.Background()))
+}
+
+// answering is an issue surface over TLS that answers each call with answer, and the issuer that
+// calls it, with timeout.
+func answering(t *testing.T, timeout time.Duration, answer http.HandlerFunc) *gatewayissuer.Issuer {
+	t.Helper()
+	server := httptest.NewTLSServer(answer)
+	t.Cleanup(server.Close)
+	root := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: server.Certificate().Raw}))
+	file := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(file, []byte(secretCredential), 0o600))
+	return newIssuer(t, gatewayissuer.Config{
+		BaseURL: server.URL, CredentialFile: file, Roots: &roots{pem: root}, Timeout: timeout,
+	})
+}
+
+func TestIssuer_CarriesNeitherItsCredentialNorTheGatewaysDescriptionInItsError(t *testing.T) {
+	issuer := answering(t, 0, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(gateway.ErrorBody{Error: "invalid_credential", Description: "marker-of-the-gateway"})
+	})
+	_, err := issuer.ModelToken(context.Background(), mira, "mira-uid")
+	require.ErrorContains(t, err, `401 "invalid_credential"`)
+	assert.NotContains(t, err.Error(), "marker-of-the-gateway")
+	assert.NotContains(t, err.Error(), secretCredential)
+}
+
+func TestIssuer_GivesUpOnAGatewayThatStallsPastItsTimeout(t *testing.T) {
+	stalled := make(chan struct{})
+	issuer := answering(t, 50*time.Millisecond, func(http.ResponseWriter, *http.Request) { <-stalled })
+	// Registered after the server's Close, so it runs first and lets the handler end.
+	t.Cleanup(func() { close(stalled) })
+	// The caller's own deadline ends the call should the issuer's not, so the test fails rather than hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	began := time.Now()
+	_, err := issuer.ModelToken(ctx, mira, "mira-uid")
+	assert.Error(t, err)
+	assert.Less(t, time.Since(began), time.Second, "the call outlived its 50 ms timeout")
+}
+
+func TestIssuer_RefusesAnAnswerAbove16KiB(t *testing.T) {
+	for name, padding := range map[string]int{"16 KiB": 16<<10 - 40, "17 KiB": 17 << 10} {
+		t.Run(name, func(t *testing.T) {
+			issuer := answering(t, 0, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"token":"t","expiresIn":60,"x":"` + strings.Repeat("a", padding) + `"}`))
+			})
+			_, err := issuer.ModelToken(context.Background(), mira, "mira-uid")
+			if padding > 16<<10 {
+				assert.ErrorContains(t, err, "could not be read")
+			} else {
+				assert.NoError(t, err, "control: an answer within the bound")
+			}
+		})
+	}
+}
+
+func TestIssuer_CarriesTheGatewaysRetryAfter(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			issuer := answering(t, 0, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set(gateway.HeaderRetryAfter, "7")
+				w.WriteHeader(status)
+			})
+			_, err := issuer.ModelToken(context.Background(), mira, "mira-uid")
+			later, ok := errors.AsType[workspaceaccess.RetryError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, 7*time.Second, later.Wait)
+		})
+	}
+	issuer := answering(t, 0, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	_, err := issuer.ModelToken(context.Background(), mira, "mira-uid")
+	_, ok := errors.AsType[workspaceaccess.RetryError](err)
+	assert.False(t, ok, "control: a refusal naming no wait")
+}
+
+// proxyChild marks the test binary run by TestIssuer_ReachesItsGatewayPastTheEnvironmentsProxy.
+const proxyChild = "GATEWAYISSUER_PROXY_CHILD"
+
+func TestIssuer_ReachesItsGatewayPastTheEnvironmentsProxy(t *testing.T) {
+	if os.Getenv(proxyChild) != "" {
+		// The environment's proxy is read once a process, so the child alone carries it.
+		file := filepath.Join(t.TempDir(), "token")
+		require.NoError(t, os.WriteFile(file, []byte(secretCredential), 0o600))
+		issuer := newIssuer(t, gatewayissuer.Config{BaseURL: gatewayURL, CredentialFile: file})
+		_, _ = issuer.ModelToken(context.Background(), mira, "mira-uid")
+		return
+	}
+	var seen sync.Map
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.Store(r.Host, true)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(proxy.Close)
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), proxyChild+"=1", "HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL,
+		"NO_PROXY=", "no_proxy=")
+	out, err := child.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	_, proxied := seen.Load("gateway.invalid:443")
+	assert.False(t, proxied, "the issuer reached its gateway through the environment's proxy")
 }
 
 func TestNew_RefusesAGatewayNotServedOverHTTPS(t *testing.T) {

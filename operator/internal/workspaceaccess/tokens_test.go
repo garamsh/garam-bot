@@ -2,8 +2,10 @@ package workspaceaccess_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,4 +86,55 @@ func TestTokens_AnswersNoModelTokenItsIssuerAnsweredEmpty(t *testing.T) {
 	h.issuer.mu.Unlock()
 	refused := p.tokens()
 	assert.NotEqual(t, http.StatusOK, refused.status, "an empty model token is answered: %s", refused.raw)
+}
+
+func TestTokens_TakesNothingOfTheBotsLimitWhileThePlaceHasNoGateway(t *testing.T) {
+	for name, o := range map[string]options{"no model gateway now": {}, "no tool issuer": {noToolIssuer: true}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, o)
+			declared := h.bot()
+			p := h.instance(declared)
+			p.running()
+			h.issuer.mu.Lock()
+			h.issuer.unavailable = !o.noToolIssuer
+			h.issuer.mu.Unlock()
+
+			// The Bot's burst is 20 calls; the instance's, 30, refused ones counted.
+			for range 25 {
+				refused := p.tokens()
+				require.Equal(t, http.StatusServiceUnavailable, refused.status, refused.raw)
+				require.Equal(t, access.CodeWaitingForGateway, refused.code, "a call refused before an issuer is asked")
+			}
+			h.issuer.mu.Lock()
+			h.issuer.unavailable = false
+			h.issuer.mu.Unlock()
+			if o.noToolIssuer {
+				h.toolless(declared)
+			}
+			answered := p.tokens()
+			assert.Equal(t, http.StatusOK, answered.status, "the Bot's limit is whole once a gateway is: %s", answered.raw)
+		})
+	}
+}
+
+func TestTokens_AnswersAGatewaysRefusalForNowWithItsRetryAfter(t *testing.T) {
+	h := newHarness(t, options{})
+	declared := h.bot()
+	h.toolless(declared)
+	p := h.instance(declared)
+	p.running()
+	h.issuer.mu.Lock()
+	h.issuer.refusal = workspaceaccess.RetryError{Err: errors.New("the model gateway answered 429"), Wait: 7 * time.Second}
+	h.issuer.mu.Unlock()
+
+	refused := p.tokens()
+	assert.Equal(t, http.StatusServiceUnavailable, refused.status, refused.raw)
+	assert.Equal(t, "7", refused.header.Get(access.HeaderRetryAfter))
+
+	h.issuer.mu.Lock()
+	h.issuer.refusal = errors.New("the model gateway answered 403")
+	h.issuer.mu.Unlock()
+	refused = p.tokens()
+	assert.Equal(t, http.StatusServiceUnavailable, refused.status, refused.raw)
+	assert.Empty(t, refused.header.Get(access.HeaderRetryAfter), "control: a refusal naming no wait")
 }
