@@ -4,7 +4,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 
 ## Current decisions
 
-- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are ten: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access, the tool proxy, hosting and A2A, the last two decided and not built.
+- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are twelve: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access, the tool proxy, hosting, A2A, the message source and the daemon's local API. The last four are decided and not built, and the local API's specification is written.
 - **The interfaces are the Go module `github.com/garamsh/garam-bot/api`,** apart from the root module the binary ships from, so a consumer imports an interface and not garam-bot (ADR 0032). It imports nothing from the root module, and the root module requires a published version of it, as any consumer does.
 - **No interface names garam as a requirement** (ADR 0051 decision 1). A Bot's controller, garam or another, reaches it through interface 1, the place's controller binding, interface 6 and interface 11, and garam's rules are one controller's case in a non-normative note. Decided, not built: the releases that rename what names garam today are garam-bot#1366, compatible within each `v1alpha1`, the garam-named elements kept as deprecated until each interface's next version.
 - **Each interface version is a directory, `api/<interface>/<version>/`,** holding:
@@ -103,6 +103,19 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **The credential** is the Bot's interface 6 token with a DPoP proof.
   - **Its implementations** are a reference server, the second, and garam's server over each bot's mailbox (garam#2132). The inbox stays the local source, behind the same `MessageSource`, and is not an implementation of interface 11.
 
+- **Interface 12, the daemon's local API, is `api/daemon/v1alpha1/`:** how a program on the same computer reads and drives `garam-bot daemon`'s place (ADR 0053). Its clients are the PC app (garam#2128), a controller's connector such as garam's (garam#2134), the CLI and a third party's own tool. The specification is written. Its Go types, reference server and suites are garam-bot#1234's second change, and the daemon that serves it is goal 5.4.
+  - **The transport** is HTTP/1.1 with JSON bodies on a Unix stream socket, by default `/run/garam-bot-daemon/api.sock`. The socket's mode and directory, and a peer-credential check of each connection's uid, are the authorization. Every admitted peer has the same rights.
+  - **Discovery** is `GET /daemon/versions`, a path that never changes. It answers each served version's `SpecRelease` and interface 1's release, and a client reports a release it does not support as unsupported.
+  - **The resources** are these:
+    - the place;
+    - interface 1's four kinds, each owned by `cluster` or a controller binding, with a file's object read-only;
+    - a Bot's stop flag, kept by the daemon and not in interface 1;
+    - the place's workspaces;
+    - the controller bindings;
+    - registrations, which hand a controller's one-time token to its connector once and never write it to disk;
+    - the JWKS of the place's credentials, ES256 JWTs whose `sub` is the host child's instance.
+  - **Watching** is one long poll of the whole place: a snapshot with a cursor, then coalesced changes held up to 50 seconds as DECL-3 holds. A cursor from another start of the daemon is answered 410.
+
 - **The `api/` module is tagged `api/vX.Y.Z`, and both modules that require it pin a tag.** The tag is the module's own semver (declaration spec VER-1): a release of any version package in it moves it, and it equals no one version's release. Its first tag is `api/v0.4.0`, on `db41d959`, the highest `SpecRelease` in the module at the time (workspace and workspace access, 0.4.0); `api/` had no tag before it. A release of an interface is these steps, in order: the pull request that changes `api/` merges to `dev`; the maintainer pushes the tag on the `dev` commit that carries the release, so `dev` never requires a tag that does not exist; then a pull request moves the `github.com/garamsh/garam-bot/api` require in the root `go.mod` and in `operator/go.mod` to that tag and brings each `go.sum` with it by `go mod tidy`. The tag is pushed by hand, as the release workflow's `v*` tag is, and a tag names one commit and never moves.
 
 - **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
@@ -126,9 +139,9 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - ADR 0049: why A2A is served where a bot's messages already arrive, garam for its bots and `garam-bot a2a` without garam, and why both serve one profile of A2A.
 - ADR 0050: why a Workspace is served on its own rather than only through a Bot, and why agent-sandbox is a provider of interface 3 rather than interface 1's kind.
 - ADR 0051: why no interface names garam, why a controller binding and interface 11 are the seams, why the fixed names stay, and why interface 4 moves to garam.
+- ADR 0053: why the daemon's local API is HTTP and JSON on a Unix socket guarded by its mode and the peer's uid, why stopping a Bot is the daemon's flag rather than a field of interface 1, why the whole place is watched by one long poll, and why the place's credential key lives in memory.
 
 ## Open questions
 
-- **The daemon's local API is a boundary not yet specified.** `garam-bot daemon` serves it on a local socket, and the PC app, which is garam's (garam#2128), and any other client reach the daemon through it alone (ADR 0039 decision 4). It becomes an interface of `api/` with its conformance suite when garam-bot#1234 specifies it, before the app depends on it.
 - **A reader suite for interface 1's readers.** `api/declaration/v1alpha1/conformance/reader/` holds the reader obligations (SEC-2, TOOL-2, WS-1, VER-2, STA-1) as one interface for each group, and passes `ReferenceReader` in `make test`. The cluster's manager is bound to it for `SecretResolver` and `StatusWriter` (`operator/internal/controller/conformance_test.go`) and plugs no other group: it attaches no workspace and adds no credential to a call. garam-bot's runtime that runs one Bot meets none of them (ADR 0033), and the tool proxy at a place, interface 8, which adds a credential to a call, is not bound.
 - **Callers' suites run against a reference caller until the bot's driver exists.** Interfaces 2 and 3 each place obligations on the caller (CRED-1, and VER-2 of each). Their cases are built, `RunCaller` in each `conformance/` package, and `make test` runs them against `ReferenceCaller`, the smallest caller that keeps them; nothing in the repository calls a provider or an adapter yet. The bot's driver (garam-bot#1281) binds its own code to them. That driver is `garam-bot run` for interface 2 and the connector for interface 3 (ADR 0043).

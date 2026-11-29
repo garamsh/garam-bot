@@ -1,0 +1,295 @@
+# daemon v1alpha1
+
+The local API of `garam-bot daemon`, interface 12: how a program on the same computer reads and drives the daemon's place. Clients include the PC app, a controller's connector, the CLI and a third party's own tool. Decided in ADR 0053. Its context is set by ADR 0039 (the daemon), ADR 0046 and ADR 0047 (availability and the host child), ADR 0050 (a Workspace on its own) and ADR 0051 (controllers and their bindings).
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. Each requirement carries an identifier for the server suite and the client suite to cite. Those suites, their `conformance.md` and the Go types of the schemas below come in a second change (garam-bot#1234). Until then, this document's tables are the schema.
+
+## Status and tier
+
+- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.1.0 (VER-1).
+- **Implementations it must admit from the start:**
+
+  | Side | Production | Reference |
+  |---|---|---|
+  | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
+  | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | The server suite's own client |
+
+  None of them is built.
+
+- **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
+
+## Terms
+
+- **Daemon:** the server.
+- **Client:** any program connected to the daemon's socket.
+- **Place:** the execution place the daemon serves: a PC, or a naru host (ADR 0039). A place holds one namespace (ADR 0047).
+- **Object:** an object of interface 1's four kinds: Bot, Workspace, WorkspaceClass and BotPool.
+- **Origin:** where an object came from. `api` means it was applied through this API. `file` means it was read from the daemon's declarations directory.
+- **Owner:** an object's `bot.garam.sh/managed-by` value. It is `cluster` for the place's own object (interface 1 OWN-1) and otherwise the name of a controller binding.
+- **Controller binding:** the place configuration of one controller (ADR 0051 decision 2). It has a name, which is a DNS label and never `cluster`.
+- **Host child:** the one `garam-bot run` process that hosts the place's Bots, served interface 9 by the daemon (ADR 0047). An **instance** is one start of it.
+- **Workspace:** one workspace the daemon made through interface 3, for a Workspace object or for a Bot's template. A **Workspace object** is the interface 1 kind.
+
+## Transport
+
+- **T-1.** The daemon MUST serve this API only on a Unix stream socket. It MUST NOT serve it on a TCP port or on an abstract-namespace socket.
+- **T-2.** The socket's path defaults to `/run/garam-bot-daemon/api.sock`. The daemon's `--api-socket` flag sets another.
+  - A client MUST take the path from the environment variable `GARAM_BOT_DAEMON_SOCKET` when it is set, and use the default path otherwise.
+  - A packaging that runs the daemon as a user service sets both to the same path under the user's `$XDG_RUNTIME_DIR`.
+- **T-3.** The daemon MUST create the socket and give it one of two modes:
+  - mode 0600, owned by the daemon's account;
+  - mode 0660, owned by the daemon's account and a group its configuration names.
+
+  The directory that holds the socket MUST NOT be writable by any other account, and MUST NOT be enterable by any account outside the daemon's account and that group. The daemon MUST refuse to start when it cannot set these.
+- **T-4. The peer check.**
+  - On every accepted connection, the daemon MUST read the peer's uid from the kernel: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS.
+  - It MUST admit only its own effective uid and the uids its configuration lists.
+  - For any other peer, it MUST answer the first request with 403 `forbidden_peer` and close the connection. It MUST NOT act on that request.
+- **T-5.** Every admitted peer has the same rights. This version has no authentication beyond T-3 and T-4, and no `Authorization` header.
+- **T-6.** Requests are HTTP/1.1. The `Host` header is ignored, and a client sends `localhost`.
+  - Every path in this document begins `/daemon/v1alpha1/`, except discovery's (VER-2).
+  - Bodies are JSON (`application/json`).
+  - Both sides MUST ignore a member they do not know.
+- **T-7.** A request body larger than 1 MiB MAY be answered 413 `request_too_large`.
+- **T-8. Errors.**
+  - An error answer carries `{"error": <code>, "message": <text>}`.
+  - A client MUST act on the HTTP status when it does not know the code.
+  - `message` is display text. A client MUST NOT parse it.
+- **T-9. Retries and back-off.**
+  - On 429 or 503, a client MUST wait at least the `Retry-After` the daemon sent.
+  - On another 5xx, a refused connection, a missing socket or no answer, it MUST wait at least 1 second before repeating the same request. It doubles the wait each time up to at least 30 seconds.
+  - It reports the daemon as unreachable rather than as unsupported (VER-3).
+
+### Error codes
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_request` | The request is malformed: bad JSON, a missing member, a value outside its range |
+| 400 | `invalid_object` | The object breaks interface 1's admission (OBJ-3). `message` names the rule |
+| 403 | `forbidden_peer` | The peer's uid is not admitted (T-4) |
+| 403 | `read_only` | The resource's origin is a file of the daemon's configuration or declarations directory (OBJ-6, BIND-3) |
+| 404 | `not_found` | No such resource, or no such path in this version |
+| 409 | `owner_conflict` | The write would change an object's owner (OBJ-5) |
+| 409 | `already_claimed` | The registration was claimed before (REG-4) |
+| 409 | `unknown_binding` | The object's owner is neither `cluster` nor a binding the place holds (OBJ-4) |
+| 409 | `namespace_mismatch` | The object names a namespace other than the place's (OBJ-3) |
+| 410 | `cursor_expired` | The cursor is from another start of the daemon or was purged (WATCH-5) |
+| 412 | `precondition_failed` | `If-Match` names a revision the resource no longer has (OBJ-7) |
+| 413 | `request_too_large` | T-7 |
+| 429 | `too_many_requests` | The daemon bounds concurrent requests or watches and is past its bound (WATCH-7) |
+| 503 | `temporarily_unavailable` | The daemon is starting or stopping |
+
+## Versioning and discovery
+
+- **VER-1.** Each release of this version has a number, `SpecRelease`, from `0.1.0`. The `api/` module's tag moves with every release (`interfaces.md`).
+- **VER-2.** `GET /daemon/versions` MUST answer 200 in every version of this API, now and later, with the shape below. It is the one path outside a version's prefix.
+
+  | Member | Type | What |
+  |---|---|---|
+  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.1.0"}` |
+  | `daemon.version` | string | The daemon's own build version, display text |
+  | `declaration.versions` | list | Interface 1's versions the daemon reads, each with the `specRelease` it reads |
+
+- **VER-3.** A client MUST read `GET /daemon/versions` before any other call of a connection's first use. It compares each `specRelease` on major and minor alone. When the daemon serves no version the client speaks, at a release that has every feature the client relies on, the client MUST report the daemon as unsupported, naming both releases. It MUST NOT report that as the daemon being down.
+- **VER-4.** A client that writes an object MUST NOT write a field newer than the interface 1 `specRelease` that VER-2 answers.
+- **VER-5.** Within `v1alpha1`, a release MAY add an optional member, an error code, a resource type in the watch feed, or a value to an enumeration that this document marks as open. It MUST NOT remove or rename a member, or change what one means. A client reads an open enumeration's unknown value as `unknown`. A change that breaks this rule is a new version at a new path. A daemon serving the new version SHOULD serve the earlier one for at least two of its own releases.
+
+## The place
+
+`GET /daemon/v1alpha1/place`
+
+- **PLACE-1.** The daemon MUST answer 200 with the members below.
+
+  | Member | Type | What |
+  |---|---|---|
+  | `id` | string | The place's identifier, a UUID the daemon makes at its first start and keeps for good |
+  | `kind` | string, open | `pc` or `naruHost` |
+  | `namespace` | string | The one namespace the place holds |
+  | `providers` | list | Each interface 3 provider configured: `name`, `ready` (bool), `message` |
+  | `host.state` | string, open | The host child's state: `starting`, `running`, `stopped` or `failed` |
+  | `host.instance` | string | The running instance's identifier, a UUID new at each start of the host child, absent while none runs |
+  | `host.since` | RFC 3339 time | When `host.state` last changed |
+  | `host.message` | string | Display text |
+
+## Objects
+
+`GET /daemon/v1alpha1/objects`, `GET /daemon/v1alpha1/objects/{kind}`, and `GET`, `PUT` and `DELETE` on `/daemon/v1alpha1/objects/{kind}/{name}`. `{kind}` is `Bot`, `Workspace`, `WorkspaceClass` or `BotPool`.
+
+- **OBJ-1.** A read answers each object in an entry with these members:
+
+  | Member | Type | What |
+  |---|---|---|
+  | `object` | object | The object in interface 1's file form, with `metadata.namespace` set to the place's namespace, `metadata.generation`, and its `status` as the daemon writes it |
+  | `origin` | string | `api` or `file` |
+  | `owner` | string | OWN-1's value: `cluster` or a binding's name |
+  | `revision` | string | Opaque. It changes on every change to the entry |
+  | `stopped` | bool | A Bot only: its stop flag (STOP-1) |
+
+  A list answers `{"items": [...]}`, sorted by kind and then name.
+- **OBJ-2.** `PUT` takes one object in interface 1's JSON file form as its body. `{kind}` and `{name}` MUST equal its `kind` and `metadata.name`, or the daemon answers 400 `invalid_request`. It answers 201 with the entry when it creates the object, and 200 when it replaces one. The new object takes the place of the old one whole: `PUT` is not a merge.
+- **OBJ-3.** The daemon MUST apply interface 1's admission to the object, as a file-form reader does (FILE-1 and SCH-1 to SCH-6), and answer 400 `invalid_object` to one that fails. If the object carries `metadata.namespace`, the value MUST be the place's namespace, or the daemon answers 409 `namespace_mismatch`. The daemon MUST ignore `status` in a `PUT` (SCH-6).
+- **OBJ-4.** The object's owner is its managed-by marker. The daemon MUST answer 409 `unknown_binding` to an owner that is neither `cluster` nor a binding the place holds. While interface 1's release names `garam` as a managed-by value (garam-bot#1366), `garam` is accepted as a binding's name and nothing more.
+- **OBJ-5.** The daemon MUST answer 409 `owner_conflict` to a `PUT` whose owner differs from the existing object's. It MUST also answer it to a `DELETE` of an object of another owner when the request carries `?owner=<name>` naming a different one. A controller sends `?owner=` with every write it makes (CLI-5).
+- **OBJ-6.** An object of origin `file` MUST be answered 403 `read_only` to `PUT` and `DELETE`. When a file and an API write name the same kind and name, the file wins: the daemon answers 403 `read_only` to the write. When it finds such a conflict on start, it keeps the file's object and drops the API's.
+- **OBJ-7.** A write MAY carry `If-Match: "<revision>"`. The daemon MUST answer 412 `precondition_failed` when the entry's revision differs, or when the entry does not exist. `If-None-Match: *` makes a `PUT` create-only, answered 412 when the object exists.
+- **OBJ-8.** `DELETE` answers 204. Deleting an object that does not exist answers 404 `not_found`. Deleting a Bot also clears its stop flag.
+
+## Start and stop
+
+`POST /daemon/v1alpha1/objects/Bot/{name}/stop` and `POST /daemon/v1alpha1/objects/Bot/{name}/start`, with no body.
+
+- **STOP-1.** `stop` sets the Bot's stop flag and `start` clears it. Each answers 200 with the entry, and each is idempotent. Either answers 404 `not_found` for a Bot that does not exist. The flag applies to a Bot of either origin and any owner.
+- **STOP-2.** The flag is the daemon's, not the object's. A `PUT` of the Bot MUST NOT change it, and a `PUT` that replaces the Bot keeps it.
+- **STOP-3.** For a stopped Bot, the daemon MUST remove the Bot from the host child's interface 9 assignment within 5 seconds of setting the flag. It MUST also write the Bot's `Available` condition `False` with reason `Stopped`, and a `message` saying the Bot was stopped through the local API. It MAY stop the Bot's workspace (interface 3 `Stop`). It MUST NOT delete the workspace.
+- **STOP-4.** For a started Bot, the daemon MUST assign the Bot to the host child again, and from then on writes `Available` as DMN-2 says.
+
+## Workspaces
+
+`GET /daemon/v1alpha1/workspaces` and `GET /daemon/v1alpha1/workspaces/{name}`.
+
+- **WS-1.** A read answers each workspace the daemon made through interface 3, with:
+
+  | Member | Type | What |
+  |---|---|---|
+  | `name` | string | interface 3's name of the workspace |
+  | `provider` | string | the provider's name, as PLACE-1 lists it |
+  | `class` | string | the WorkspaceClass it was made from, when one was named |
+  | `phase` | string, open | interface 3's phase: `pending`, `running`, `stopping`, `stopped`, `failed` or `unknown` |
+  | `reason` | string | interface 3's reason, display text |
+  | `for.kind`, `for.name` | strings | The Workspace object or the Bot it was made for |
+  | `holder` | string | The Bot that holds it, absent when none does (ADR 0050) |
+
+  A list answers `{"items": [...]}`, sorted by name.
+- **WS-2.** Workspaces are read-only through this API. A client changes one by changing the object it was made for.
+
+## Controller bindings
+
+`GET /daemon/v1alpha1/bindings`, and `GET`, `PUT` and `DELETE` on `/daemon/v1alpha1/bindings/{name}`.
+
+- **BIND-1.** A binding carries these members. Its schema follows the controller binding file of garam-bot#1367, and the two MUST stay one schema.
+
+  | Member | Type | What |
+  |---|---|---|
+  | `name` | string | A DNS label, never `cluster` |
+  | `botTokenUrl` | URL | The controller's interface 6 server |
+  | `messageSourceUrl` | URL | The controller's interface 11 server. When absent, the controller's Bots take messages from their inbox |
+  | `trust` | PEM | The roots the controller's endpoints chain to |
+  | `messageJwks` | object | The RFC 7517 JWKS that the controller's messages are signed with |
+  | `toolBrokerUrl` | URL | The controller's tool broker, absent if it has none |
+  | `origin` | string | Answered only: `api` or `file` |
+  | `revision` | string | Answered only, as OBJ-1 |
+
+- **BIND-2.** `PUT` answers 201 or 200 as OBJ-2 does, and takes `If-Match` as OBJ-7 does. `{name}` MUST equal the body's `name`.
+- **BIND-3.** A binding of origin `file`, from the daemon's configuration, MUST be answered 403 `read_only` to `PUT` and `DELETE`.
+- **BIND-4.** `DELETE` of a binding that some object still names as its owner MUST be answered 409 `owner_conflict`.
+
+## Registrations
+
+`POST /daemon/v1alpha1/registrations`, `GET /daemon/v1alpha1/registrations`, `GET /daemon/v1alpha1/registrations/{id}`, `POST /daemon/v1alpha1/registrations/{id}/claim` and `POST /daemon/v1alpha1/registrations/{id}/report`.
+
+A registration hands a controller's one-time token from the client that has it, such as the PC app, to the controller's connector at the place. The daemon only holds the token and never reads it.
+
+- **REG-1.** A create carries `controller`, a DNS label naming the controller, and `token`, an opaque string of at most 4096 bytes. It need not name a binding the place holds. The daemon answers 201 with the registration, without the token:
+
+  | Member | Type | What |
+  |---|---|---|
+  | `id` | string | A UUID the daemon makes |
+  | `controller` | string | As sent |
+  | `state` | string, open | `Pending`, `Claimed`, `Registered`, `Failed` or `Expired` |
+  | `message` | string | Display text, set by the report |
+  | `createdAt`, `updatedAt` | RFC 3339 times | |
+
+- **REG-2.** The daemon MUST keep the token in memory alone. It MUST NOT write the token to a disk, a log, a crash report or any answer but REG-4's. Every answer that carries a registration MUST leave the token out, apart from REG-4's, and so MUST the watch feed.
+- **REG-3.** A registration still `Pending` one hour after its creation becomes `Expired`, and the daemon drops its token.
+- **REG-4.** `claim` answers 200 with `{"token": <token>}` to the first claim of a `Pending` registration. It sets the registration to `Claimed` and drops the token. Every later claim, whatever the state, MUST be answered 409 `already_claimed`. Of claims that arrive at once, at most one is answered 200.
+- **REG-5.** `report` carries `state`, `Registered` or `Failed`, and a `message`. It is accepted only for a `Claimed` registration and answers 200. In any other state it is answered 409 `already_claimed`.
+- **REG-6.** The daemon keeps a registration in a final state (`Registered`, `Failed` or `Expired`) for at least 24 hours, then removes it. Registrations live in memory alone: a restart of the daemon drops them all, and with them any token.
+
+## Place credentials
+
+`GET /daemon/v1alpha1/credentials/jwks`
+
+The daemon issues the place's credentials to the host child (ADR 0047), which presents them to interfaces 6, 7 and 9. A server of one of those interfaces that is not the daemon, such as a controller's interface 6 server, verifies them here.
+
+- **CRED-1.** The answer is an RFC 7517 JWKS of EC P-256 public keys, each with `kid`, `alg` `ES256` and `use` `sig`. It MUST hold every key that signed a credential still within its lifetime.
+- **CRED-2.** A place credential is a compact JWS signed ES256 with a key of CRED-1. Its header carries the key's `kid`. Its claims are:
+  - `iss`: `urn:garam-bot:place:<place id>`;
+  - `sub`: the host child's instance (PLACE-1 `host.instance`);
+  - `aud`: exactly one audience, that of the interface the credential is for;
+  - `iat` and `exp`, with `exp` at most 3600 seconds after `iat`;
+  - `jti`: unique.
+- **CRED-3.** The daemon MUST make its signing keys in memory at each start and MUST NOT write them to a disk. A credential issued before a restart therefore stops verifying, as interfaces 6 and 7 require of their servers (their CRED-2). It SHOULD replace its signing key at least every 24 hours.
+- **CRED-4.** A server that verifies a credential through this API MUST check the signature against CRED-1's JWKS, as well as `iss`, `aud` and `exp`. It MUST check that `sub` is the place's current `host.instance`. A Bot that a request names under interface 9's header MUST be one the place assigns to that instance: a Bot that exists, is not stopped, and whose owner is the verifying controller's binding.
+
+## Watching
+
+`GET /daemon/v1alpha1/state` and `GET /daemon/v1alpha1/changes?after=<cursor>&wait=<seconds>`.
+
+- **WATCH-1.** `state` answers the whole place in one snapshot, with these members:
+  - `place`, as PLACE-1;
+  - `objects`, as OBJ-1;
+  - `workspaces`, as WS-1;
+  - `bindings`, as BIND-1;
+  - `registrations`, as REG-1;
+  - `cursor`, an opaque string.
+
+  The snapshot is consistent: it holds every change up to `cursor` and none after it.
+- **WATCH-2.** `changes` answers `{"cursor": <cursor>, "changes": [...]}`. Each change carries these members:
+  - `type`: `place`, `object`, `workspace`, `binding` or `registration`. This is an open enumeration, and a client MUST skip a change whose `type` it does not know.
+  - `key`: `place`; `<kind>/<name>` for an object; or the resource's name or `id`.
+  - Either `value`, the resource as `state` answers it, or `deleted: true`.
+- **WATCH-3.** The changes are coalesced. An answer names each key at most once, with its value at the time of the answer. It names every key that changed after `after`.
+- **WATCH-4.** When a change exists after `after`, the daemon MUST answer at once. Otherwise it MUST hold the request for up to `wait` seconds and answer as soon as a change is made. An answer with no change carries the same cursor and an empty `changes`. `wait` is from 0 to 50 and defaults to 50.
+- **WATCH-5.** A cursor carries the start of the daemon that made it. A cursor from another start, or one the daemon no longer holds, MUST be answered 410 `cursor_expired`. The daemon MUST hold a cursor for at least 10 minutes after making it.
+- **WATCH-6.** A change becomes visible to `changes` within 1 second of the daemon making it, including the daemon's own writes of `status`.
+- **WATCH-7.** The daemon MUST hold at least 16 concurrent `changes` requests. Past its bound, it answers 429 `too_many_requests` with a `Retry-After`.
+
+## The client's obligations
+
+These are what the client suite tests.
+
+- **CLI-1.** The client reaches the socket as T-2 says. It reads discovery and reports an unsupported release as VER-3 says.
+- **CLI-2.** The client ignores unknown members (T-6). It reads an open enumeration's unknown value as `unknown` (VER-5), and skips a change whose `type` it does not know (WATCH-2).
+- **CLI-3.** On 410 `cursor_expired`, the client reads `state` again and continues from its cursor. It MUST NOT repeat `changes` with the expired cursor.
+- **CLI-4.** The client backs off as T-9 says. It repeats `changes` at once after an answer, with or without changes.
+- **CLI-5.** A controller MUST write only objects whose owner is its own binding, and MUST send `?owner=<its binding>` with each `DELETE`. It MUST NOT write an object of another owner or of origin `file`. It MUST NOT clear a stop flag it did not set.
+- **CLI-6.** A client MUST NOT repeat a `claim` after any answer, or after no answer. It reports the failure and waits for a new registration. A connector reports every registration it claims, as `Registered` or `Failed` (REG-5).
+- **CLI-7.** A client MUST NOT write a registration's token to a disk or a log. The client that created the registration drops its copy once the daemon answers 201.
+- **CLI-8.** A writer writes no field newer than VER-4 allows.
+
+## Daemon obligations
+
+What `garam-bot daemon` (goal 5.4) must do beyond serving the routes above. The server suite tests what a fixture can drive. The daemon's own tests cover the rest.
+
+- **DMN-1.** The daemon sets `metadata.generation` on an object, from 1, and increments it on each change of `spec`. Every condition it writes carries the `observedGeneration` of the spec it acted on.
+- **DMN-2.** The daemon writes each Bot's `Available` condition as interface 1 STA-2 sets it, from the host child's interface 9 reports, as ADR 0047 derives it:
+  - `Stopped` for a stopped Bot (STOP-3), or the host child's termination reason;
+  - `Starting` until the host child first reports the Bot;
+  - `Unresponsive` when the last report is more than 60 seconds old;
+  - otherwise the reported condition.
+- **DMN-3.** The daemon writes each Workspace object's `Ready` condition as ADR 0050 derives it, with its reasons (`Running`, `Pending`, `Asleep`, `ClassNotFound`, `ProviderUnavailable`, `Failed`).
+- **DMN-4.** The daemon keeps objects of origin `api`, stop flags and bindings of origin `api` across its restarts. It stores them in a directory that only its account may read, and keeps no secret value in them: interface 1 names a secret only by reference (SEC-1).
+- **DMN-5.** The daemon re-reads its declarations directory on a change to it, and at least every 60 seconds. It applies the same admission to the directory's objects as OBJ-3 does. A file that fails admission is left out, and the daemon logs it by name.
+- **DMN-6.** The daemon logs no request body and no `Authorization`-like value. It logs no registration token (REG-2).
+
+## How a third party drives it
+
+The API needs no garam and no garam-bot library:
+
+- **From a shell.** For example, `curl --unix-socket /run/garam-bot-daemon/api.sock http://localhost/daemon/versions`, and `curl --unix-socket … -X PUT --data-binary @bot.json http://localhost/daemon/v1alpha1/objects/Bot/helper`.
+- **By the CLI.** The `garam-bot` CLI is a client of this API, and every command it offers on a daemon maps onto one of the routes above.
+- **As a controller** (ADR 0051 decision 6). A controller's connector:
+  1. watches registrations for its own `controller` name, and claims its token;
+  2. registers its binding;
+  3. writes objects that name its binding as owner;
+  4. follows `changes` and reads their status;
+  5. verifies its Bots' place credentials as CRED-4 says.
+
+  garam's host connector (garam#2134) is one such connector, and the PC app (garam#2128) is a client that creates registrations, reads the state, and starts and stops Bots.
+
+## Open questions
+
+- Different rights for different peers, for example a read-only client.
+- A stop flag on a BotPool, and a flag that applies to all of a controller's Bots at once.
+- An OpenAPI document beside this file, should a client generator need one.
+- A TCP listener for a client that cannot reach a Unix socket, such as a sandboxed desktop app. It would need authentication of its own.
