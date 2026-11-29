@@ -83,17 +83,31 @@ func TestCheckToolURL_RefusesWhatDECL2HoldsUnavailable(t *testing.T) {
 }
 
 func TestCheckDialAddress_RefusesThePlacesOwnNetwork(t *testing.T) {
-	own := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	own := []netip.Prefix{netip.MustParsePrefix("34.118.224.0/20")}
 	allowed := []netip.Prefix{netip.MustParsePrefix("127.0.0.2/32")}
 	for _, address := range []string{
-		"127.0.0.1", "127.255.0.9", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1",
-		"169.254.169.254", "224.0.0.1", "255.255.255.255", "198.51.100.7",
+		// Not global unicast, or private.
+		"127.0.0.1", "127.255.0.9", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1",
+		"169.254.169.254", "224.0.0.1", "255.255.255.255",
 		"::", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "fc00::1", "ff02::1",
+		// Special-purpose, and the place's own.
+		"0.1.2.3", "100.64.0.1", "192.0.0.9", "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.19.255.1", "198.51.100.7",
+		"203.0.113.5", "240.0.0.1", "100::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:db8::1", "fec0::1",
+		"34.118.230.1",
+		// 6to4 and Teredo, refused outright.
+		"2002:5db8:d70e::1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+		// Mapped and embedded IPv4.
 		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", "::7f00:1", "::a9fe:a9fe",
+		"64:ff9b:1:abcd::7f00:1", "64:ff9b:1::a9fe:a9fe",
 	} {
 		assert.Error(t, v1alpha1.CheckDialAddress(netip.MustParseAddr(address), own, allowed), address)
 	}
-	for _, address := range []string{"93.184.215.14", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "127.0.0.2", "::ffff:127.0.0.2"} {
+	for _, address := range []string{
+		"93.184.215.14", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "127.0.0.2", "::ffff:127.0.0.2",
+		// A NAT64 route to a public IPv4 server, in each form.
+		"64:ff9b::5db8:d70e", "64:ff9b:1:abcd::5db8:d70e",
+	} {
 		assert.NoError(t, v1alpha1.CheckDialAddress(netip.MustParseAddr(address), own, allowed), address)
 	}
 	assert.Error(t, v1alpha1.CheckDialAddress(netip.Addr{}, nil, nil), "the zero address")

@@ -188,15 +188,16 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
   - it connects to no address of the place's own network by name either (SEC-4);
   - a `secretRef`'s credential reaches it only from a Secret that opts in for that tool's server and that bot (interface 1's TOOL-2), so a Bot cannot have another Secret of its namespace sent to a server of its choosing, nor use one meant for another Bot;
   - its egress is limited by its place to the tools' servers and issuers, with no loopback, no link-local address and not the API server. At a cluster that is a NetworkPolicy, which g4's operator ADR (garam-bot#1213) decides.
-- **SEC-4, the address it dials.** The proxy MUST NOT connect to a tool's `server` or `tokenURL` at an address that is:
-  - loopback, `127.0.0.0/8` and `::1`;
-  - unspecified, `0.0.0.0/8` and `::`;
+- **SEC-4, the address it dials.** The proxy MUST NOT connect to a tool's `server` or `tokenURL` at an address that is not global unicast, that is private, or that is of a special-purpose range no public server is at. Among them:
+  - loopback, `127.0.0.0/8` and `::1`, and unspecified, `0.0.0.0/8` and `::`;
   - link-local, `169.254.0.0/16` and `fe80::/10`, the cloud metadata services among them;
-  - private, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`;
-  - multicast or broadcast;
+  - private, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`;
+  - multicast and broadcast;
+  - special-purpose: shared address space `100.64.0.0/10`, `192.0.0.0/24`, benchmarking `198.18.0.0/15` and `2001:2::/48`, the documentation ranges, reserved `240.0.0.0/4`, discard-only `100::/64`, ORCHID, and the deprecated site-local `fec0::/10`;
+  - the 6to4 and Teredo ranges, `2002::/16` and `2001::/32`, refused outright, since the IPv4 end they relay to is not the proxy's to check;
   - one of the ranges the place gives it as its own, at a cluster its Service range and its Pod range.
 
-  An IPv4 address mapped into IPv6 is read as the IPv4 address it maps. `RefusedPrefixes` lists the fixed ranges and `CheckDialAddress` is the check.
+  An IPv4 address mapped into IPv6 is read as the IPv4 address it maps. One embedded in NAT64's well-known prefix `64:ff9b::/96`, in a `/96` of its local-use range `64:ff9b:1::/48`, or in an IPv4-compatible address of `::/96`, is checked as that IPv4 address too, so a NAT64 route to a public server is taken and one to the place's own network is not. `RefusedPrefixes` lists the special-purpose ranges and `CheckDialAddress` is the check.
   - **It checks the address it dials.** The check is made on each connection, on the address the proxy is about to connect to after the name has been resolved, never on the name or on an earlier lookup. So a name that resolves to such an address, at the first lookup or after a DNS rebinding, reaches nothing.
   - **No HTTP proxy.** The proxy connects to the tools' servers and issuers directly, through no HTTP proxy, so the address it checks is the one it reaches.
   - **The answer.** A call refused this way is answered as CALL-4 answers a server that cannot be reached, 502 `bad_gateway`, and an exchange as FED-1 answers an issuer that cannot be reached, 502 `exchange_failed`. Nothing is sent.

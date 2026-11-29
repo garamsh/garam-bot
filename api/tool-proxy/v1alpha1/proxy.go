@@ -176,46 +176,77 @@ func CheckToolURL(raw string) error {
 // isLetter reports whether c is an ASCII letter.
 func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
 
-// RefusedPrefixes are the fixed ranges SEC-4 refuses a connection to: loopback, unspecified,
-// link-local, private, multicast and broadcast addresses.
+// RefusedPrefixes are the special-purpose ranges SEC-4 refuses a connection to beside what is not
+// global unicast or is private: IANA's special-purpose registries' ranges that are no public server's,
+// IPv6's deprecated site-local, and the 6to4 and Teredo relays, whose IPv4 end the proxy cannot check.
 var RefusedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("255.255.255.255/32"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("ff00::/8"),
+	netip.MustParsePrefix("0.0.0.0/8"),       // this network
+	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("192.88.99.0/24"),  // the deprecated 6to4 relay anycast
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	netip.MustParsePrefix("100::/64"),        // discard-only
+	netip.MustParsePrefix("2001::/32"),       // Teredo
+	netip.MustParsePrefix("2001:2::/48"),     // benchmarking
+	netip.MustParsePrefix("2001:10::/28"),    // ORCHID
+	netip.MustParsePrefix("2001:20::/28"),    // ORCHIDv2
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("fec0::/10"),       // site-local
 }
 
-// CheckDialAddress refuses an address SEC-4 refuses a connection to: one of RefusedPrefixes or of own,
-// the place's own ranges, unless allowed holds it. An IPv4 address mapped into IPv6 is read as the
-// IPv4 address it maps, and a zone is ignored.
+// The IPv6 ranges an IPv4 address is embedded in, which SEC-4 checks as that IPv4 address: NAT64's
+// well-known prefix, its local-use range, and the deprecated IPv4-compatible addresses.
+var (
+	nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
+	nat64LocalUse  = netip.MustParsePrefix("64:ff9b:1::/48")
+	ipv4Compatible = netip.MustParsePrefix("::/96")
+)
+
+// CheckDialAddress refuses an address SEC-4 refuses a connection to, unless allowed holds it: one
+// that is not global unicast, is private, or is in RefusedPrefixes or own, the place's own ranges. An
+// IPv4 address mapped into IPv6 is read as the IPv4 address it maps, one embedded in NAT64's ranges or
+// an IPv4-compatible address is checked as the IPv4 address it embeds as well, and a zone is ignored.
 func CheckDialAddress(address netip.Addr, own, allowed []netip.Prefix) error {
 	address = address.WithZone("").Unmap()
 	if !address.IsValid() {
 		return errors.New("the address is not an IP address")
 	}
-	for _, prefix := range allowed {
-		if prefix.Contains(address) {
-			return nil
-		}
+	if inAny(address, allowed) {
+		return nil
 	}
-	for _, refused := range [][]netip.Prefix{RefusedPrefixes, own} {
-		for _, prefix := range refused {
-			if prefix.Contains(address) {
-				return errors.New("the address is one of the place's own network")
-			}
+	for _, checked := range append([]netip.Addr{address}, embeddedIPv4(address)...) {
+		if !checked.IsGlobalUnicast() || checked.IsPrivate() || inAny(checked, RefusedPrefixes) || inAny(checked, own) {
+			return errors.New("the address is one of the place's own network, or not a public unicast address")
 		}
 	}
 	return nil
+}
+
+// embeddedIPv4 answers the IPv4 address address embeds in its last 32 bits, where it is of NAT64's
+// ranges or IPv4-compatible. A local-use NAT64 prefix is read as a /96 within its range, the form RFC
+// 6052 gives the well-known prefix: a shorter one puts the address elsewhere, and is not read.
+func embeddedIPv4(address netip.Addr) []netip.Addr {
+	if !address.Is6() ||
+		!nat64WellKnown.Contains(address) && !nat64LocalUse.Contains(address) && !ipv4Compatible.Contains(address) {
+		return nil
+	}
+	b := address.As16()
+	return []netip.Addr{netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})}
+}
+
+// inAny reports whether one of prefixes holds address.
+func inAny(address netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+	return false
 }
 
 // DialControl is a net.Dialer's Control that refuses each connection CheckDialAddress refuses. It
