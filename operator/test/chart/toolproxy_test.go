@@ -159,9 +159,9 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 		t.Errorf("the proxy's liveness probe = %+v, want a TCP probe of its https port, failing after a minute", probe)
 	}
 	budget := named[policyv1.PodDisruptionBudget](t, on, "PodDisruptionBudget", proxyNamespace, proxyName)
-	if budget.Spec.MinAvailable == nil || budget.Spec.MinAvailable.String() != "1" || budget.Spec.Selector == nil ||
-		fmt.Sprint(budget.Spec.Selector.MatchLabels) != fmt.Sprint(proxy.Spec.Selector.MatchLabels) {
-		t.Errorf("the proxy's PodDisruptionBudget = %+v, want one of its Pods available at least", budget.Spec)
+	if budget.Spec.MaxUnavailable == nil || budget.Spec.MaxUnavailable.String() != "1" || budget.Spec.MinAvailable != nil ||
+		budget.Spec.Selector == nil || fmt.Sprint(budget.Spec.Selector.MatchLabels) != fmt.Sprint(proxy.Spec.Selector.MatchLabels) {
+		t.Errorf("the proxy's PodDisruptionBudget = %+v, want one of its Pods unavailable at most", budget.Spec)
 	}
 
 	service := named[corev1.Service](t, on, "Service", proxyNamespace, proxyService)
