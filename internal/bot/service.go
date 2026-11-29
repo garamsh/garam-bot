@@ -186,7 +186,7 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 	}
 	var token *TokenSource
 	if o.CredentialFile != "" {
-		if token, err = NewTokenSource(o.ConnectorURL, o.ConnectorTrustFile, o.CredentialFile, key, o.Now); err != nil {
+		if token, err = NewTokenSource(o.ConnectorURL, o.ConnectorTrustFile, o.CredentialFile, key, o.Now, o.Sleep); err != nil {
 			return nil, nil, err
 		}
 	}

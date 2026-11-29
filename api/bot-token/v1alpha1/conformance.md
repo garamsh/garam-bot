@@ -48,4 +48,4 @@ The suite for a client (KEY-1, REN-1 to REN-3) is built under `conformance/clien
 | `client/REN-2/...` | REN-2: 1 second doubling to 60, reset by a 200, 503 and 401 `invalid_credential` alike |
 | `client/REN-3/...` | REN-3: a Retry-After at least, and at most 60 seconds |
 
-KEY-1's rule that the key is held in memory alone, never written to a file, is not held: the suite sees what a client sends, not what it writes. No production client is bound to the suite yet (`README.md` §Open questions).
+KEY-1's rule that the key is held in memory alone, never written to a file, is not held: the suite sees what a client sends, not what it writes. The runtime's client, `internal/bot`'s `TokenSource`, passes the suite in `internal/bot/conformance_test.go`.
