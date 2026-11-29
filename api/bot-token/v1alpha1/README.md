@@ -99,5 +99,5 @@ The package's constants are the schema's names: the path, the headers and the er
 
 ## Open questions
 
-- **A client suite.** The server suite holds the server's rules. The client's (KEY-1, REN-1 to REN-3) are held by the runtime's own tests, until a suite that runs a client against the reference server is built.
+- **A client suite for the runtime.** `conformance/client/` holds the client's rules (KEY-1, REN-1 to REN-3) and passes the reference client. The runtime's client, `internal/bot`'s `TokenSource`, takes no injectable wait yet, so its own tests still hold those rules until it is bound to the suite, which needs a tagged `api` release.
 - **A credential at a PC or a naru host.** Where the daemon is the bot process's parent, what it issues as the place's credential is decided with the daemon (ADR 0039).

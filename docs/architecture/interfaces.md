@@ -59,7 +59,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - **Interface 6, the bot token, is `api/bot-token/v1alpha1/`:** the one call by which a bot's process obtains its garam token from its place's connector, with the place's credential naming the bot and a DPoP proof the process signed, answered with garam's token bound to the proof's key (ADR 0042).
   - Its implementations are the reference server in `reference/`, which stands in for the connector and for garam at once, and the cluster's connector, `operator/cmd/connector` (garam-bot-operator ADR 0097). The PC daemon's is not built yet.
   - Its server suite sits behind the build tag `conformance`. `make conformance-bot-token`, a stage of `make ci`, runs it against the reference server. Running it against the connector needs a place that issues real credentials, and arrives with the end-to-end suite on kind (garam-bot#1252).
-  - Its client's rules have no suite yet. `internal/bot`'s tests hold them for `garam-bot run`.
+  - Its client suite, `conformance/client/`, runs a client against a connector it scripts and a clock it moves, and passes `ReferenceClient` in `make test`. `internal/bot`'s tests still hold the rules for `garam-bot run` until it is bound to the suite.
 - **Interface 7, workspace access, is `api/workspace-access/v1alpha1/`:** how a bot's process, through its place's connector, does four things (ADR 0043):
   - acquires its workspace for one of its attachments;
   - writes the workspace's token files under `/run/garam-bot/`;
