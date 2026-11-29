@@ -68,8 +68,8 @@ github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sa
 github.com/fxamacker/cbor/v2 v2.9.0/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/garamsh/garam-bot v0.11.2-0.20261129024958-a379e4100ebb h1:yQY9Z0ESru8zd1YHlOP5dvjmq3drPo00pl3tZhKO1E4=
 github.com/garamsh/garam-bot v0.11.2-0.20261129024958-a379e4100ebb/go.mod h1:1aDsdSstQU0po3fuh8ZQGzKCBzO/mu2/NDxoIoRG6Kk=
-github.com/garamsh/garam-bot/api v0.0.0-20261129015512-25684984f1e6 h1:S8FYoJpI8jE7So2jF4lPjKg7IYS+9kUb6IwVPBZxDRU=
-github.com/garamsh/garam-bot/api v0.0.0-20261129015512-25684984f1e6/go.mod h1:Qxkz05MhRDNUYaZ7mYiVb0UxQ7/s1XDvXTYVa82IR+0=
+github.com/garamsh/garam-bot/api v0.4.0 h1:7TGtaUWR4p6nEcgyCKifMWML37IbWTdDT4ko2aHr2Bg=
+github.com/garamsh/garam-bot/api v0.4.0/go.mod h1:Qxkz05MhRDNUYaZ7mYiVb0UxQ7/s1XDvXTYVa82IR+0=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a h1:6xlR0aek8OYE6mEWO8CtbRWfssbOjZuDQxVnTVd34WE=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a/go.mod h1:weQo9k6m2qn5apvT7JKHyWnZmTzvjJh3DJmQur7C4sM=
 github.com/gkampitakis/ciinfo v0.3.2 h1:JcuOPk8ZU7nZQjdUhctuhQofk7BGHuIy0c9Ez8BNhXs=
