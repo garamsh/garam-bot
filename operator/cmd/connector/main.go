@@ -166,7 +166,8 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		bots: workspacekube.Bots{
 			Reader: objects.Reader(), Claims: objects, Release: o.releaseNamespace + "/" + o.releaseName,
 		},
-		liveBots: liveBots, service: o.botTokenService, address: o.botTokenAddress, log: log,
+		liveBots: liveBots, service: o.botTokenService, address: o.botTokenAddress, botTokenAudience: o.botTokenAudience,
+		log: log,
 	}
 	if naru != nil {
 		env.naru = naru
