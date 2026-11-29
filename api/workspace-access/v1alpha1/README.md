@@ -261,6 +261,6 @@ Interface 3's errors reach the client so:
 
 - **The rest of an attachment.** This release serves an attachment by `template` with the `Bot` lifetime and `Exclusive` access. A `ref` to a Workspace object, `SharedRead` access and the `Session` lifetime are refused (WS-1).
 - **A bot's own egress.** Its `permissions.egress` names hosts, which the server does not resolve into interface 3's prefixes in this release.
-- **The issuers' wire.** How the server obtains a token from the model gateway and the tool proxy is interface 5's and G6's to decide.
+- **The issuers' wire.** The server obtains a model token by interface 5's issue surface and a tool token by interface 8's (ADR 0045). How a server at a PC and a naru host reaches them is decided with the daemon.
 - **A credential at a PC and a naru host** is decided with the daemon, as interface 6's is (ADR 0039).
 - **Several workspaces for one bot.** A client drives its first attachment. Whether interface 2 reaches more than one is not decided.
