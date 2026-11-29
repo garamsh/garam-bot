@@ -220,3 +220,54 @@ func refusesContactIntervalOutOfRange(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, withContactInterval(60)).Status,
 		"control: a whole number of seconds in range")
 }
+
+// orphanOf is a garam-owned object reported as an orphan of declaration id.
+func orphanOf(cluster, name, id string) map[string]any {
+	object := garamObject(cluster, name, id)
+	object["orphaned"] = true
+	return object
+}
+
+func resendsTombstoneForOrphan(t *testing.T) {
+	record, bearer := target.Connect(t)
+	id := target.MustDeclare(t, record.Cluster, "", bot("a"))
+	target.Fix(t, "tombstone", id)
+	cursor := lastCursor(target.FullSet(t, bearer))
+
+	require.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, report(time.Now(), nil,
+		[]map[string]any{orphanOf(record.Cluster, "a", id)})).Status)
+	got := target.Poll(t, bearer, cursor, 0).Page(t)
+
+	assert.Equal(t, []string{"delete:" + id}, got.Ops(), "DECL-16: the tombstone again, for the orphan of a deleted declaration")
+	if assert.Len(t, got.Changes, 1) {
+		assert.Empty(t, got.Changes[0].Object, "DECL-2: a delete carries no object")
+	}
+	require.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, report(time.Now().Add(time.Second), nil,
+		[]map[string]any{orphanOf(record.Cluster, "a", id)})).Status)
+	assert.Equal(t, []string{"delete:" + id}, target.Poll(t, bearer, got.Cursor, 0).Page(t).Ops(),
+		"DECL-16: each accepted report asks again")
+}
+
+func resendsNoTombstoneForOrphanNeverDeleted(t *testing.T) {
+	record, bearer := target.Connect(t)
+	other, _ := target.Connect(t)
+	live := target.MustDeclare(t, record.Cluster, "", bot("live"))
+	deleted := target.MustDeclare(t, record.Cluster, "", bot("deleted"))
+	target.Fix(t, "tombstone", deleted)
+	theirs := target.MustDeclare(t, other.Cluster, "", bot("theirs"))
+	target.Fix(t, "tombstone", theirs)
+	cursor := lastCursor(target.FullSet(t, bearer))
+	now := time.Now()
+
+	require.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, report(now, nil, []map[string]any{
+		orphanOf(record.Cluster, "live", live), orphanOf(record.Cluster, "never-placed", "decl-never-placed"),
+		orphanOf(record.Cluster, "theirs", theirs), garamObject(record.Cluster, "deleted", deleted),
+	})).Status)
+	got := target.Poll(t, bearer, cursor, 0).Page(t)
+
+	assert.Empty(t, got.Changes, "DECL-16: no tombstone for a live declaration, one never placed, another record's, or an object not orphaned")
+	require.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, report(now.Add(time.Second), nil,
+		[]map[string]any{orphanOf(record.Cluster, "deleted", deleted)})).Status)
+	assert.Equal(t, []string{"delete:" + deleted}, target.Poll(t, bearer, cursor, 0).Page(t).Ops(),
+		"control: the orphan of a deleted declaration")
+}

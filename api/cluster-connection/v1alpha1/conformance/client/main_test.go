@@ -158,6 +158,7 @@ var tests = []suite.Test{
 	{Name: "client/declarations/reports-unwatched-namespace", Run: reportsUnwatchedNamespace},
 	{Name: "client/declarations/deletes-only-on-tombstone", Run: deletesOnlyOnTombstone},
 	{Name: "client/declarations/reports-orphan", Run: reportsOrphan},
+	{Name: "client/declarations/deletes-orphan-on-tombstone-again", Run: deletesOrphanOnTombstoneAgain},
 	{Name: "client/declarations/leaves-cluster-owned-alone", Run: leavesClusterOwnedAlone},
 	{Name: "client/declarations/report-only-applies-nothing", Run: reportOnlyAppliesNothing},
 	{Name: "client/claims/acts-only-under-own-claim", Run: actsOnlyUnderOwnClaim},

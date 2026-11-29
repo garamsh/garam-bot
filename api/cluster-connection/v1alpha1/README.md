@@ -89,6 +89,11 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **DECL-13.** The client deletes a garam-owned object only on a `delete` change for its identifier. It MUST NOT delete an object because a full set does not name it. It reports such an object as `orphaned` instead.
 - **DECL-14.** The client MUST NOT change or delete a cluster-owned object, or a garam-owned object of another record, on any change.
 - **DECL-15.** A client configured to report only applies nothing and deletes nothing, and still reports.
+- **DECL-16.** A client loses a tombstone it has not carried out when it reads a full set, at a restart or after a 410 (DECL-6), and the object it names is then reported `orphaned`. The server tells that orphan from one it never asked to delete:
+  - when it accepts a report (REP-5) naming a garam-owned object with `orphaned: true` and the `declarationId` of a declaration it has deleted on this record, it writes a `delete` change for that identifier again, with a generation past the last it wrote for it. It writes one such change per identifier per accepted report, and none for a report it ignores as older;
+  - it writes none for an orphan whose declaration it never deleted, whether the declaration is live or was never placed on the record (REP-8), and none for an identifier whose deletion it no longer holds. Such an orphan stays reported and in place (DECL-13).
+
+  The client needs no rule of its own: the re-sent tombstone is a `delete` change for the identifier, which DECL-13 has it carry out in the claimed namespaces, and the object's marker names the identifier.
 
 ## Namespace claims
 

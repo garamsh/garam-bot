@@ -178,3 +178,58 @@ func TestReport_RefusesBodyOver4MiB(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, got.status)
 	assert.Equal(t, "report_too_large", got.errorCode(t))
 }
+
+// orphan is a garam-owned object reported as an orphan of declaration id.
+func orphan(name, id string) map[string]any {
+	object := garamObject(name, id)
+	object["orphaned"] = true
+	return object
+}
+
+func TestReport_WritesATombstoneAgainForAnOrphanOfADeletedDeclaration(t *testing.T) {
+	h := newHarness(t)
+	grn, bearer := h.connected()
+	a := h.declare(grn, "", bot("a"))
+	h.fix("tombstone", reference.FixtureRequest{ID: a})
+	cursor := h.poll(bearer, "", 0).page(t).Cursor
+
+	got := h.post(repPath, bearer, report(h.clock.Now(), nil, []map[string]any{orphan("a", a), orphan("a-too", a)}))
+	require.Equal(t, http.StatusNoContent, got.status, string(got.body))
+	first := h.poll(bearer, cursor, 0).page(t)
+
+	require.Len(t, first.Changes, 1, "DECL-16: once per identifier, not once per object")
+	assert.Equal(t, "delete", first.Changes[0].Op)
+	assert.Equal(t, a, first.Changes[0].ID)
+	assert.EqualValues(t, 3, first.Changes[0].Generation, "past the generation of the tombstone it sends again")
+	h.clock.advance(time.Second)
+	require.Equal(t, http.StatusNoContent,
+		h.post(repPath, bearer, report(h.clock.Now(), nil, []map[string]any{orphan("a", a)})).status)
+	assert.Equal(t, []string{"delete:" + a}, h.poll(bearer, first.Cursor, 0).page(t).ids(),
+		"DECL-16: each accepted report asks again")
+}
+
+func TestReport_WritesNoTombstoneForAnOrphanNobodyAskedToDelete(t *testing.T) {
+	h := newHarness(t)
+	grn, bearer := h.connected()
+	live := h.declare(grn, "", bot("live"))
+	deleted := h.declare(grn, "", bot("deleted"))
+	h.fix("tombstone", reference.FixtureRequest{ID: deleted})
+	_, otherRecord := h.mint()
+	foreign := h.declare(otherRecord, "", bot("theirs"))
+	h.fix("tombstone", reference.FixtureRequest{ID: foreign})
+	cursor := h.poll(bearer, "", 0).page(t).Cursor
+	now := h.clock.Now()
+	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now, nil,
+		[]map[string]any{orphan("live", live), orphan("never-placed", "decl-never"), orphan("theirs", foreign),
+			garamObject("deleted", deleted)})).status)
+	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now.Add(-time.Second), nil,
+		[]map[string]any{orphan("deleted", deleted)})).status, "an older report is ignored")
+
+	got := h.poll(bearer, cursor, 0).page(t)
+
+	assert.Empty(t, got.Changes, "DECL-16: a live declaration, one never placed, another record's, one not orphaned, an ignored report")
+	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now.Add(time.Second), nil,
+		[]map[string]any{orphan("deleted", deleted)})).status)
+	assert.Equal(t, []string{"delete:" + deleted}, h.poll(bearer, cursor, 0).page(t).ids(),
+		"control: the deleted one's orphan, reported by a later report")
+}

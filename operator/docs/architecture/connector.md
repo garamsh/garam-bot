@@ -102,7 +102,7 @@ How the connector applies them (#441):
     - A 429 waits its `Retry-After`, at most 60 s.
     - A 5xx or no answer is backed off from 1 s, doubling to 60 s (T-6). Any other refusal is backed off the same way and logged at error, since sending it again cannot help.
     - Nothing is sent before the wait ends, neither for a pass nor for the 5-minute timer. A pass that ends during the wait is held, and the latest view is sent when the wait ends.
-- **A tombstone** deletes the record's objects for its identifier, in the claimed namespaces. A full set read after it drops it, so what it named and did not delete is reported `orphaned`. garam cannot yet tell that orphan from one it never asked to delete (#453).
+- **A tombstone** deletes the record's objects for its identifier, in the claimed namespaces. A full set read after it drops it, so what it named and did not delete is reported `orphaned`. garam tells that orphan from one it never asked to delete: it writes the tombstone again for the orphan of a declaration it deleted (DECL-16), and the connector carries it out as any tombstone. An orphan with no tombstone behind it stays reported and in place.
 
 ### Bots' tokens
 
@@ -251,6 +251,7 @@ These are obligations on `garamsh/garam`, for that repository to decide and buil
 | `iam:cluster.register`, `.read`, `.update`, `.reissue` and `.delete` | ADR 0088 |
 | Write a bot or workspace declaration placed on a cluster and namespace, with an identifier, a generation and a tombstone on delete | ADR 0089 |
 | Refuse a declaration that names an image, carries a secret value, or takes a name a cluster-owned object holds in the latest report | ADR 0089, ADR 0091 |
+| Write the tombstone again, once per identifier per accepted report, for an orphaned garam-owned object whose declaration it deleted, and none for any other orphan (DECL-16) | ADR 0089 |
 | Show a cluster's reported objects, read-only where cluster-owned, with each declaration's outcome and `lastContactAt` | ADR 0089 |
 | Let a cluster's token mint the garam tokens of a garam-owned bot placed on that cluster by a live declaration, and no other bot's, and reach no other operation (AUTH-4, AUTH-5), each bound to the key of the proof the bot's process signed (garam ADR-0191) | ADR 0090, ADR 0088, ADR 0097 |
 | Treat a report as untrusted input: refuse undeclared kinds, ignore what names another record's declarations, and render cluster-owned specs as text only (REP-7 to REP-9) | ADR 0089 |

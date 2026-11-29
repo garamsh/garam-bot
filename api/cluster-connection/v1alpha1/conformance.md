@@ -91,6 +91,8 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `server/reports/accepts-report` | REP-1, REP-5 |
 | `server/reports/keeps-latest-observed` | REP-5 |
 | `server/reports/records-last-contact` | REP-5 |
+| `server/reports/resends-tombstone-for-orphan` | DECL-16 |
+| `server/reports/resends-no-tombstone-for-orphan-never-deleted` | DECL-16 |
 | `server/reports/keeps-contact-interval` | REP-11 (the member's range) |
 | `server/reports/refuses-contact-interval-out-of-range` | REP-11 (the member's range) |
 | `server/reports/refuses-secret-kind` | REP-7 |
@@ -130,6 +132,7 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `client/declarations/reports-unwatched-namespace` | DECL-12 |
 | `client/declarations/deletes-only-on-tombstone` | DECL-13 |
 | `client/declarations/reports-orphan` | DECL-13 |
+| `client/declarations/deletes-orphan-on-tombstone-again` | DECL-13, DECL-16 |
 | `client/declarations/leaves-cluster-owned-alone` | DECL-14 |
 | `client/declarations/report-only-applies-nothing` | DECL-15 |
 | `client/claims/acts-only-under-own-claim` | CLAIM-1, CLAIM-2 |
