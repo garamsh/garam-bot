@@ -51,7 +51,7 @@ func running(t *testing.T, c *connector) (*bot.TokenSource, *reports) {
 	t.Helper()
 	key, err := bot.NewKey()
 	require.NoError(t, err)
-	source, err := bot.NewTokenSource(c.server.URL, c.trust, c.credential, key, time.Now)
+	source, err := bot.NewTokenSource(c.server.URL, c.trust, c.credential, key, time.Now, nil)
 	require.NoError(t, err)
 	r := &reports{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -195,11 +195,11 @@ func anotherCertificate(t *testing.T) []byte {
 func TestNewTokenSource_RefusesAConnectorWithoutItsFiles(t *testing.T) {
 	key, err := bot.NewKey()
 	require.NoError(t, err)
-	_, err = bot.NewTokenSource("https://connector.test", "", "/token", key, time.Now)
+	_, err = bot.NewTokenSource("https://connector.test", "", "/token", key, time.Now, nil)
 	assert.Error(t, err)
-	_, err = bot.NewTokenSource("https://connector.test", "/ca.crt", "", key, time.Now)
+	_, err = bot.NewTokenSource("https://connector.test", "/ca.crt", "", key, time.Now, nil)
 	assert.Error(t, err)
 	// Control: both files named.
-	_, err = bot.NewTokenSource("https://connector.test", "/ca.crt", "/token", key, time.Now)
+	_, err = bot.NewTokenSource("https://connector.test", "/ca.crt", "/token", key, time.Now, nil)
 	assert.NoError(t, err)
 }

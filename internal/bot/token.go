@@ -53,7 +53,9 @@ type TokenSource struct {
 	url            string
 	credentialFile string
 	now            func() time.Time
-	key            *ecdsa.PrivateKey
+	// sleep waits between attempts, and answers ctx's error where ctx ends first.
+	sleep func(ctx context.Context, d time.Duration) error
+	key   *ecdsa.PrivateKey
 
 	// trust is the connector's trust as last read, and client the client verifying against it.
 	trust  placeTrust
@@ -72,16 +74,21 @@ type TokenSource struct {
 }
 
 // NewTokenSource returns a source obtaining the token from the connector at url, bound to the process's
-// key (KEY-1), trusting trustFile's certificates and presenting credentialFile's credential.
-func NewTokenSource(url, trustFile, credentialFile string, key *ecdsa.PrivateKey, now func() time.Time) (
-	*TokenSource, error,
-) {
+// key (KEY-1), trusting trustFile's certificates and presenting credentialFile's credential. It waits
+// between attempts with wait, which waits d or until ctx ends and answers ctx's error then, and with
+// time's own where wait is nil.
+func NewTokenSource(url, trustFile, credentialFile string, key *ecdsa.PrivateKey, now func() time.Time,
+	wait func(ctx context.Context, d time.Duration) error,
+) (*TokenSource, error) {
 	if trustFile == "" || credentialFile == "" {
 		return nil, errNoPlace
 	}
+	if wait == nil {
+		wait = sleep
+	}
 	return &TokenSource{
 		url: strings.TrimRight(url, "/"), trust: placeTrust{file: trustFile}, credentialFile: credentialFile,
-		now: now, key: key, renew: make(chan struct{}, 1),
+		now: now, sleep: wait, key: key, renew: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -140,16 +147,25 @@ func (s *TokenSource) Run(ctx context.Context, report func(error)) {
 			}
 			wait = min(wait*2, lastWait)
 		}
-		timer := time.NewTimer(next)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !s.wait(ctx, next) {
 			return
-		case <-timer.C:
-		case <-s.renew:
-			timer.Stop()
 		}
 	}
+}
+
+// wait waits d, or until garam refused the token held, and answers false where ctx ended first.
+func (s *TokenSource) wait(ctx context.Context, d time.Duration) bool {
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-s.renew:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+	_ = s.sleep(waitCtx, d)
+	return ctx.Err() == nil
 }
 
 // obtain makes one attempt, and answers how long to wait before the next.

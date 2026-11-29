@@ -348,7 +348,7 @@ func newIdentity(t *testing.T) *identity {
 	t.Helper()
 	key, err := bot.NewKey()
 	require.NoError(t, err)
-	source, err := bot.NewTokenSource("https://connector.test", "/ca.crt", "/credential", key, time.Now)
+	source, err := bot.NewTokenSource("https://connector.test", "/ca.crt", "/credential", key, time.Now, nil)
 	require.NoError(t, err)
 	thumbprint, err := (&jose.JSONWebKey{Key: key.Public()}).Thumbprint(crypto.SHA256)
 	require.NoError(t, err)

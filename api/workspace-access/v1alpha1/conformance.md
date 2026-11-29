@@ -109,4 +109,4 @@ The suite for a client (KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, REN-1, VER-2
 | `client/TRUST-2/a-client-writes-no-trust-CheckTrust-refuses...` | TRUST-2: no refused trust, and no tokens with it |
 | `client/REN-1/...` | REN-1: a Retry-After at least, and at most 60 seconds |
 
-The suite does not hold WS-1's rewrite after an acquire that started the workspace, which `internal/bot`'s `TestWorkspace_WritesItsTokensAgainAfterAnAcquireThatStartedTheWorkspace` holds, or DIAL-2. No production client is bound to the suite yet (`README.md` §Open questions).
+The suite does not hold WS-1's rewrite after an acquire that started the workspace, which `internal/bot`'s `TestWorkspace_WritesItsTokensAgainAfterAnAcquireThatStartedTheWorkspace` holds, or DIAL-2. The runtime's client, `internal/bot`'s `Workspace`, passes the suite in `internal/bot/conformance_test.go`.

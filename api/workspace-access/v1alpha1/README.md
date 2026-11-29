@@ -268,5 +268,4 @@ Interface 3's errors reach the client so:
 - **A bot's own egress.** Its `permissions.egress` names hosts, which the server does not resolve into interface 3's prefixes in this release.
 - **The issuers' wire.** The server obtains a model token by interface 5's issue surface and a tool token by interface 8's (ADR 0045). How a server at a PC and a naru host reaches them is decided with the daemon.
 - **A credential at a PC and a naru host** is decided with the daemon, as interface 6's is (ADR 0039).
-- **A client suite for the runtime.** `conformance/client/` holds the client's rules (KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, REN-1, VER-2) and passes the reference client. The runtime's client, `internal/bot`'s `Workspace`, is not bound to it yet, which needs a tagged `api` release, so its own tests still hold those rules. DIAL-2 stays with its driver test, which has interface 2's adapter to break.
 - **Several workspaces for one bot.** A client drives its first attachment. Whether interface 2 reaches more than one is not decided.
