@@ -42,9 +42,35 @@ func TestRun_ReadOfAMissingFileExitsFileNotFound(t *testing.T) {
 	assert.Equal(t, exitFileNotFound, run([]string{"read", filepath.Join(t.TempDir(), "absent")}, nil, &out, &errOut))
 }
 
-func TestRun_WriteIntoAMissingDirectoryFails(t *testing.T) {
+func TestRun_WriteCreatesTheMissingDirectoriesOfItsPath(t *testing.T) {
+	root := realDir(t)
+	path := filepath.Join(root, "agent", "deep", "token")
+
 	var out, errOut bytes.Buffer
-	assert.Equal(t, exitFailure, run([]string{"write", filepath.Join(t.TempDir(), "no", "f")}, strings.NewReader("x"), &out, &errOut))
+	require.Equal(t, 0, run([]string{"write", path}, strings.NewReader("x"), &out, &errOut), errOut.String())
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(got))
+	for _, d := range []string{"agent", filepath.Join("agent", "deep")} {
+		info, err := os.Lstat(filepath.Join(root, d))
+		require.NoError(t, err)
+		assert.Equal(t, os.ModeDir|0o700, info.Mode().Type()|info.Mode().Perm(), "directory %s", d)
+	}
+
+	// Control: a second write into the directories now there is taken.
+	assert.Equal(t, 0, run([]string{"write", filepath.Join(root, "agent", "deep", "other")}, strings.NewReader("y"), &out, &errOut), errOut.String())
+}
+
+func TestRun_WriteBelowAFileExitsFailureAndWritesNothing(t *testing.T) {
+	root := realDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent"), []byte("a file"), 0o600))
+
+	var out, errOut bytes.Buffer
+	assert.Equal(t, exitFailure, run([]string{"write", filepath.Join(root, "agent", "deep", "token")}, strings.NewReader("x"), &out, &errOut))
+	got, err := os.ReadFile(filepath.Join(root, "agent"))
+	require.NoError(t, err)
+	assert.Equal(t, "a file", string(got), "the file in the way is left as it was")
 }
 
 func TestRun_UsageErrors(t *testing.T) {

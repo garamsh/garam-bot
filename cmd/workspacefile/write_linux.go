@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,15 +19,14 @@ var openat2 = unix.Openat2
 // FILE-3). The directory is opened with no link resolved at any of its components, and a temporary
 // file written in it is renamed over the path's last component: a link there is replaced, never
 // followed, and a reader sees the old content or the new and never part of either. A file that exists
-// keeps its mode, and a new one is 0644.
+// keeps its mode, and a new one is 0644. A directory of the path that does not exist is made, mode 0700
+// (interface 3, FILE-4).
 func writeFile(path string, in io.Reader) error {
 	dir, base := filepath.Split(path)
 	if !filepath.IsAbs(path) || base == "" {
 		return fmt.Errorf("path %q is not an absolute path of a file", path)
 	}
-	dirfd, err := openat2(unix.AT_FDCWD, dir, &unix.OpenHow{
-		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
-	})
+	dirfd, err := openDir(dir)
 	switch {
 	case errors.Is(err, unix.ELOOP):
 		return fmt.Errorf("%w: %s", errLink, dir)
@@ -71,4 +71,35 @@ func writeFile(path string, in io.Reader) error {
 	}
 
 	return nil
+}
+
+// openDir opens the directory dir, an absolute path, one component at a time with no symbolic link
+// resolved, and makes each component that does not exist (FILE-4). It makes a directory only in the
+// directory it holds open, so what it creates lies on dir and nowhere else. A component that exists as
+// a link is ELOOP, and one that exists as a file is ENOTDIR.
+func openDir(dir string) (int, error) {
+	how := &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS}
+	fd, err := openat2(unix.AT_FDCWD, "/", how)
+	if err != nil {
+		return -1, err
+	}
+	for part := range strings.SplitSeq(strings.Trim(dir, "/"), "/") {
+		if part == "" {
+			continue
+		}
+		next, err := openat2(fd, part, how)
+		if errors.Is(err, unix.ENOENT) {
+			// A concurrent writer may make it first, which the open that follows takes.
+			if err = unix.Mkdirat(fd, part, 0o700); err == nil || errors.Is(err, unix.EEXIST) {
+				next, err = openat2(fd, part, how)
+			}
+		}
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+
+	return fd, nil
 }

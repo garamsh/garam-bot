@@ -34,6 +34,7 @@ func Cases() []Case {
 		{Requirement: "FILE-1", Name: "a written file reads back whole", run: fileRoundTrip},
 		{Requirement: "FILE-1", Name: "a path that is not absolute and clean, or is a system directory, is refused", run: fileRefused},
 		{Requirement: "FILE-2", Name: "a read of a missing file is file not found", run: fileMissing},
+		{Requirement: "FILE-4", Name: "a write creates the missing directories of its path", run: fileParents},
 		{Requirement: "ISO-1", Name: "one workspace does not see another's files", run: isolated},
 		{Requirement: "DIAL-1", Name: "dial reaches a spec port and refuses another", run: dial},
 		{Requirement: "LABEL-1", Name: "labels are answered by every read as written", run: labelsKept},
@@ -253,6 +254,26 @@ func fileRefused(t *testing.T, e *env) {
 		wantErr(t, "ReadFile("+p+")", err, v1alpha1.ErrInvalid)
 	}
 	wantNoErr(t, "WriteFile under the data volume", e.Provider.WriteFile(t.Context(), name, file, []byte("x"))) // control
+}
+
+func fileParents(t *testing.T, e *env) {
+	name := e.running(t, e.spec())
+	deep := v1alpha1.DataPath + "/parents/one/two/deep.txt"
+	want := []byte("under directories no one made\n")
+	wantNoErr(t, "WriteFile under missing directories", e.Provider.WriteFile(t.Context(), name, deep, want))
+	got, err := e.Provider.ReadFile(t.Context(), name, deep)
+	wantNoErr(t, "ReadFile", err)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("ReadFile: %q, want %q", got, want)
+	}
+	// The directories now exist, so a second file beside the first needs none made.
+	beside := v1alpha1.DataPath + "/parents/one/two/beside.txt"
+	wantNoErr(t, "WriteFile beside it", e.Provider.WriteFile(t.Context(), name, beside, want))
+	got, err = e.Provider.ReadFile(t.Context(), name, beside)
+	wantNoErr(t, "ReadFile beside", err)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("ReadFile beside: %q, want %q", got, want)
+	}
 }
 
 func fileMissing(t *testing.T, e *env) {

@@ -27,6 +27,11 @@ RUN npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.329 
 
 COPY --from=build /out/claude-adapter /usr/local/bin/claude-adapter
 
+# The directory the Bot's process writes its token files under (interface 3, FILE-4: the file helper
+# makes the directories below it). It is the image's, and /run is root's, so the user the adapter and
+# the helper run as owns it.
+RUN mkdir -p /run/garam-bot && chown 65532:65532 /run/garam-bot && chmod 0700 /run/garam-bot
+
 # Numeric, so the kubelet can check runAsNonRoot against it. `make build-images` checks the built
 # image's Config.User for this. The Claude Code CLI refuses to bypass permissions as root.
 USER 65532:65532
