@@ -96,9 +96,10 @@ func applyServiceAccount(bot *botv1.Bot, account *corev1.ServiceAccount) {
 // Bot's workspace through the connector, and where garamOwned is set also on interface 6's, which
 // obtains the bot's garam token (ADR 0090 decision 3, ADR 0097, ADR 0099 decision 12). Where mailbox is
 // given, the runtime also long-polls the bot's garam mailbox for its tasks, through the release's
-// proxy where it names one (garam-bot ADR 0043 decision 7).
+// proxy where it names one (garam-bot ADR 0043 decision 7). Where connector is set and subjects are
+// given, the runtime is also given each subject, which it sends the connector (operator ADR 0106).
 func (r *BotReconciler) applyStatefulSet(bot *botv1.Bot, set *appsv1.StatefulSet, connector, garamOwned bool,
-	mailbox *botMailbox,
+	mailbox *botMailbox, subjects []toolSubject,
 ) {
 	labels := botLabels(bot)
 	set.Labels = labels
@@ -139,6 +140,11 @@ func (r *BotReconciler) applyStatefulSet(bot *botv1.Bot, set *appsv1.StatefulSet
 		mounts = append(mounts,
 			corev1.VolumeMount{Name: trustVolume, MountPath: trustDir, ReadOnly: true},
 			corev1.VolumeMount{Name: credentialVolume, MountPath: credentialDir, ReadOnly: true})
+		if len(subjects) > 0 {
+			spec.Volumes = append(spec.Volumes, toolSubjectsVolume(subjects))
+			args = append(args, "--tool-subject-dir", toolSubjectDir)
+			mounts = append(mounts, corev1.VolumeMount{Name: toolSubjectVolume, MountPath: toolSubjectDir, ReadOnly: true})
+		}
 	}
 	if !garamOwned {
 		spec.Volumes = append(spec.Volumes, corev1.Volume{

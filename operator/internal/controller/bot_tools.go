@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -38,6 +39,15 @@ type Tools struct {
 	// Reader reads past the manager's cache: a secretRef tool's Secret, which the manager may get but
 	// not list or watch, and the tool Secrets and catalogs, which its cache does not hold.
 	Reader client.Reader
+	// Audiences are the audiences the place's own services accept but the API server's issuer
+	// (ownaudience.Of), and Issuer reads that issuer: a federated tool of either is given no subject
+	// (TOK-1, operator ADR 0106).
+	Audiences []string
+	Issuer    func(context.Context) (string, error)
+
+	// mu guards issuerURL, the issuer as Issuer last read it.
+	mu        sync.Mutex
+	issuerURL string
 }
 
 // copyTools writes the tool Secret and the tool catalog of bot, so a catalog never names a tool its

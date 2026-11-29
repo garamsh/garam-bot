@@ -68,6 +68,9 @@ type BotReconciler struct {
 	// unclaimed holds each Bot already logged as standing in a namespace not claimed for Release, so
 	// it is logged once while that lasts.
 	unclaimed sync.Map
+	// refused holds each Bot's federated tool already logged as of an audience of the place's own, by
+	// the Bot's UID and the tool's name, so it is logged once while that lasts.
+	refused sync.Map
 }
 
 // Mailbox is what a garam-owned Bot is given to long-poll its garam mailbox (garam's pollBotMailbox).
@@ -147,6 +150,10 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			return ctrl.Result{}, err
 		}
 	}
+	subjects, err := r.toolSubjectsOf(ctx, bot)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 
 	// Every Bot reaches the connector for its workspace, so each waits for its trust; only a garam-owned
 	// one also has a garam identity (garam-bot-operator ADR 0099 decision 12). With no connector, a Bot
@@ -177,7 +184,7 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			return r.refresh(), r.writeBotStatus(ctx, bot)
 		}
 	}
-	set, err := r.reconcileObjects(ctx, bot, bundle, garamOwned, mailbox)
+	set, err := r.reconcileObjects(ctx, bot, bundle, garamOwned, mailbox, subjects)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -244,9 +251,10 @@ func (r *BotReconciler) claimed(ctx context.Context, namespace string) (bool, st
 // reconcileObjects creates or brings back each object the Bot runs on, every one controlled by the Bot,
 // and answers the StatefulSet as the API server now holds it. bundle is the connector's trust bundle,
 // and empty where the manager has no connector, so the Bot gets no trust copy. garamOwned gives the Bot
-// interface 6's credential too, and mailbox its garam mailbox, with garam's root in the trust copy.
+// interface 6's credential too, mailbox its garam mailbox, with garam's root in the trust copy, and
+// subjects its federated tools' subjects.
 func (r *BotReconciler) reconcileObjects(ctx context.Context, bot *botv1.Bot, bundle string, garamOwned bool,
-	mailbox *botMailbox,
+	mailbox *botMailbox, subjects []toolSubject,
 ) (
 	*appsv1.StatefulSet, error,
 ) {
@@ -279,7 +287,7 @@ func (r *BotReconciler) reconcileObjects(ctx context.Context, bot *botv1.Bot, bu
 			}
 		}})
 	}
-	objects = append(objects, owned{set, func() { r.applyStatefulSet(bot, set, bundle != "", garamOwned, mailbox) }})
+	objects = append(objects, owned{set, func() { r.applyStatefulSet(bot, set, bundle != "", garamOwned, mailbox, subjects) }})
 	for _, object := range objects {
 		operation, err := controllerutil.CreateOrUpdate(ctx, r.Client, object.object, func() error {
 			object.apply()
