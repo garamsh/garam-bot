@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto generate ci hooks conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon
+.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto generate ci hooks conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -484,25 +484,37 @@ conformance-model-gateway-place conformance-model-gateway-model conformance-mode
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
 
-# Interface 12's server suite against its reference daemon
-# (api/daemon/v1alpha1/conformance.md), served and counted as interface 6's is
-# above. The daemon serves Unix sockets under its directory, and the suite
-# reaches the fixture subcommands through the same directory.
+# Interface 12's server suite (api/daemon/v1alpha1/conformance.md), served
+# and counted as interface 6's is above, once against its reference daemon and
+# once against garam-bot's own daemon (internal/daemon). The daemon serves Unix
+# sockets under its directory, and the suite reaches the fixture subcommands
+# through the same directory. garam-bot's run is through its test binary, whose
+# daemon-fixture verb serves the daemon's place and hands every other fixture
+# subcommand to the reference's (cmd/garam-bot/daemon_fixture_test.go).
 DAEMON_REFERENCE = $(CURDIR)/.cache/daemon-reference
+DAEMON_FIXTURE = $(CURDIR)/.cache/daemon-fixture
+daemon_build_reference = cd api && go build -o "$(DAEMON_REFERENCE)" ./daemon/v1alpha1/reference/cmd/daemon-reference
+daemon_build_production = go test -c -o "$(DAEMON_FIXTURE)" ./cmd/garam-bot
+daemon_command_reference = $(DAEMON_REFERENCE)
+daemon_command_production = $(DAEMON_FIXTURE) daemon-fixture
+daemon_served_reference = the reference daemon
+daemon_served_production = garam-bot's daemon
 
-conformance-daemon:
-	cd api && go build -o "$(DAEMON_REFERENCE)" ./daemon/v1alpha1/reference/cmd/daemon-reference
+conformance-daemon: conformance-daemon-reference conformance-daemon-production
+
+conformance-daemon-reference conformance-daemon-production: conformance-daemon-%:
+	$(daemon_build_$*)
 	@dir=$$(mktemp -d); status=0; \
-	"$(DAEMON_REFERENCE)" --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
+	$(daemon_command_$*) --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null; rm -r -- "$${dir:?}"' EXIT; \
 	for _ in $$(seq 100); do [ -s "$$dir/ready" ] && break; sleep 0.1; done; \
 	[ -s "$$dir/ready" ] || { cat "$$dir/server.log" >&2; exit 1; }; \
 	cd api || exit 1; \
-	CONFORMANCE_SOCKET="$$dir/run/api.sock" CONFORMANCE_FIXTURE="$(DAEMON_REFERENCE) --dir $$dir" \
+	CONFORMANCE_SOCKET="$$dir/run/api.sock" CONFORMANCE_FIXTURE="$(daemon_command_$*) --dir $$dir" \
 		go test -tags=conformance ./daemon/v1alpha1/conformance/server/ -v -count=1 >"$$dir/log" 2>&1 || status=$$?; \
 	cat "$$dir/log"; \
 	passed=$$(grep -c '^    --- PASS' "$$dir/log"); \
-	echo "conformance-daemon: conformance.md's server suite against the reference daemon:" \
+	echo "conformance-daemon: conformance.md's server suite against $(daemon_served_$*):" \
 		"$$passed passed, $$(grep -c '^    --- FAIL' "$$dir/log") failed"; \
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status

@@ -1,0 +1,47 @@
+package daemon
+
+import (
+	"runtime/debug"
+	"time"
+
+	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
+	declaration "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
+)
+
+func (s *service) Versions() v1alpha1.Versions {
+	version := s.opts.Version
+	if info, ok := debug.ReadBuildInfo(); version == "" && ok {
+		version = info.Main.Version
+	}
+	return v1alpha1.Versions{
+		Versions: []v1alpha1.ServedVersion{{Version: v1alpha1.Version, SpecRelease: v1alpha1.SpecRelease}},
+		Daemon:   v1alpha1.DaemonInfo{Version: version},
+		Declaration: v1alpha1.DeclarationInfo{Versions: []v1alpha1.ServedVersion{
+			{Version: declaration.GroupVersion.Version, SpecRelease: declaration.SpecRelease},
+		}},
+	}
+}
+
+func (s *service) Place() v1alpha1.Place {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.placeLocked()
+}
+
+// placeLocked is the place's answer. It links no provider yet. s.mu is held.
+func (s *service) placeLocked() v1alpha1.Place {
+	return v1alpha1.Place{
+		ID: s.placeID, Kind: s.opts.Kind, Namespace: s.opts.Namespace,
+		Providers: []v1alpha1.Provider{}, Host: s.host,
+	}
+}
+
+func (s *service) SetHost(state, instance, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if state != s.host.State {
+		s.host.Since = s.opts.Now().UTC().Truncate(time.Second)
+	}
+	s.host.State, s.host.Instance, s.host.Message = state, instance, message
+	s.changed(v1alpha1.ChangePlace, v1alpha1.ChangePlace)
+}

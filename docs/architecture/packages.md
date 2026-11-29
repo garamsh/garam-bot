@@ -8,7 +8,7 @@ Governs the package partition: which layout of `stack-go.md` §Directory layout 
 
 The tree is the Service layout's. Implementations sit in sub-packages of the package declaring their interface, as the layout's `internal/<domain>/<pkg>/` lists them. `internal/memory/sqlite/` is the one implementation that imports a driver (`modernc.org/sqlite`), and `stack-go.md` §Directory layout's "An implementation that imports a driver (`pgx`, a vendor SDK) sits outside the domain package's import graph" holds for it: `go list -deps ./internal/memory` lists no `modernc.org/sqlite`, while `go list -deps ./internal/memory/sqlite` lists it.
 
-**`service.go`** is where the layout decides a rule's scope. A domain owes one once it has behaviour of its own to offer; holding types and persisting them is not that, and neither is translating a request or wiring a runtime. `internal/bot/service.go` is the one, holding `Service`. A domain package here that has no `service.go` is not, on that fact alone, incomplete: `internal/workspace/` and `internal/memory/` hold shapes, and `internal/config/` resolves settings.
+**`service.go`** is where the layout decides a rule's scope. A domain owes one once it has behaviour of its own to offer; holding types and persisting them is not that, and neither is translating a request or wiring a runtime. `internal/bot/service.go` and `internal/daemon/service.go` are the two, each holding its `Service`. A domain package here that has no `service.go` is not, on that fact alone, incomplete: `internal/workspace/` and `internal/memory/` hold shapes, and `internal/config/` resolves settings.
 
 ## Current decisions
 

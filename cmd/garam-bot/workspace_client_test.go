@@ -26,12 +26,14 @@ const runAsBinaryEnv = "GARAM_BOT_TEST_RUN_AS_BINARY"
 // TestMain routes the resource-limit verb as main does: the workspace
 // these tests start runs a real executor, which execs whichever binary
 // it runs as — this test binary — to cap each child (ADR 0008). Under
-// runAsBinaryEnv it runs as the binary instead of running tests.
+// runAsBinaryEnv it runs as the binary instead of running tests, and as
+// daemonFixtureVerb it is interface 12's conformance fixture.
 func TestMain(m *testing.M) {
 	if os.Getenv(runAsBinaryEnv) != "" {
 		os.Exit(run())
 	}
 	shell.ShimIfRequested()
+	daemonFixtureIfRequested()
 	os.Exit(m.Run())
 }
 

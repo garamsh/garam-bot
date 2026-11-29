@@ -1,0 +1,57 @@
+package daemon
+
+import (
+	"errors"
+	"log/slog"
+	"time"
+)
+
+// Options configure a Service.
+type Options struct {
+	// Namespace is the one namespace the place holds, a DNS label; "default" where empty.
+	Namespace string
+	// Kind is the place's kind, v1alpha1.PlacePC or v1alpha1.PlaceNaruHost; PlacePC where empty.
+	Kind string
+	// StateDir is the directory the place is kept in across restarts (DMN-4). Only the daemon's
+	// account may read it.
+	StateDir string
+	// DeclarationsDir holds the objects of origin file, one per file (DMN-5). A missing directory
+	// holds none.
+	DeclarationsDir string
+	// BindingsDir holds the bindings of origin file, one JSON binding per .json file (BIND-3). A
+	// missing directory holds none.
+	BindingsDir string
+	// Version is the daemon's build, as discovery answers it (VER-2).
+	Version string
+	// Logger receives what the place reports; slog.Default() where nil.
+	Logger *slog.Logger
+	// Now is the clock; time.Now where nil.
+	Now func() time.Time
+}
+
+// Precondition is a write's OBJ-7 headers.
+type Precondition struct {
+	// IfMatch is the revision the resource must have, without quotes; empty for none.
+	IfMatch string
+	// IfNoneMatch makes a write create-only (If-None-Match: *).
+	IfNoneMatch bool
+}
+
+// The refusals of the place's operations, each wrapped with the reason it names.
+var (
+	ErrNotFound           = errors.New("not found")
+	ErrInvalidRequest     = errors.New("invalid request")
+	ErrInvalidObject      = errors.New("invalid object")
+	ErrReadOnly           = errors.New("read only")
+	ErrOwnerConflict      = errors.New("owner conflict")
+	ErrAlreadyClaimed     = errors.New("already claimed")
+	ErrUnknownBinding     = errors.New("unknown binding")
+	ErrNamespaceMismatch  = errors.New("namespace mismatch")
+	ErrCursorExpired      = errors.New("cursor expired")
+	ErrPreconditionFailed = errors.New("precondition failed")
+	ErrTooManyRequests    = errors.New("too many requests")
+	// ErrNotKept is a write the state directory did not take; the place is as it was before it.
+	ErrNotKept = errors.New("not kept")
+	// ErrNoHost is a credential asked for while no host child runs to name as its subject.
+	ErrNoHost = errors.New("no host child runs")
+)
