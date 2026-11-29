@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,14 +35,14 @@ func (c *clock) advance(d time.Duration) {
 }
 
 // memoryPlace is a place held in memory: its bots' tools and their credentials. It is the proxy's
-// Bots and its Secrets.
+// Place.
 type memoryPlace struct {
 	mu      sync.Mutex
 	bots    map[string]toolproxy.Bot
 	tools   map[string]map[string]toolproxy.Tool
 	secrets map[[2]string]string
-	// reads counts the calls of each port, so a test sees what the proxy read.
-	toolReads, secretReads int
+	// toolReads counts the place's reads, so a test sees what the proxy read.
+	toolReads int
 }
 
 func (m *memoryPlace) set(bot toolproxy.Bot, tools map[string]toolproxy.Tool) {
@@ -51,6 +52,13 @@ func (m *memoryPlace) set(bot toolproxy.Bot, tools map[string]toolproxy.Tool) {
 		m.bots, m.tools = map[string]toolproxy.Bot{}, map[string]map[string]toolproxy.Tool{}
 	}
 	m.bots[bot.UID], m.tools[bot.UID] = bot, maps.Clone(tools)
+}
+
+// add adds tool to the bot of uid, held already, beside its others.
+func (m *memoryPlace) add(uid string, tool toolproxy.Tool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tools[uid][tool.Name] = tool
 }
 
 func (m *memoryPlace) remove(uid string) {
@@ -74,37 +82,41 @@ func (m *memoryPlace) setSecret(uid, tool, value string) {
 	m.secrets[[2]string{uid, tool}] = value
 }
 
-func (m *memoryPlace) Tool(_ context.Context, bot toolproxy.Bot, name string) (toolproxy.Tool, error) {
+func (m *memoryPlace) Tool(_ context.Context, bot toolproxy.Bot, name string) (toolproxy.Tool, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.toolReads++
 	held, ok := m.bots[bot.UID]
 	if !ok || held != bot {
-		return toolproxy.Tool{}, toolproxy.ErrUnknown
+		return toolproxy.Tool{}, "", toolproxy.ErrUnknown
 	}
 	tool, ok := m.tools[bot.UID][name]
 	if !ok {
-		return toolproxy.Tool{}, toolproxy.ErrUnknown
+		return toolproxy.Tool{}, "", toolproxy.ErrUnknown
 	}
-	return tool, nil
+	if tool.Mode != toolproxy.ModeSecretRef {
+		return tool, "", nil
+	}
+	return tool, m.secrets[[2]string{bot.UID, name}], nil
 }
 
-func (m *memoryPlace) Credential(_ context.Context, bot toolproxy.Bot, tool string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.secretReads++
-	value, ok := m.secrets[[2]string{bot.UID, tool}]
-	if !ok {
-		return "", toolproxy.ErrNoCredential
-	}
-	return value, nil
-}
+// The connector's Pod, which the place holds live.
+const (
+	connectorNamespace = "garam-bot-system"
+	connectorPod       = "garam-bot-connector-0"
+	connectorPodUID    = "connector-pod-uid"
+)
 
-// jwtIssuers issues and verifies ES256 credentials naming an issuer, as a cluster's projected
-// ServiceAccount tokens do, under ISS-1's rules.
+// jwtIssuers issues ES256 credentials naming an issuer, as a cluster's projected ServiceAccount tokens
+// do, each bound to the connector's Pod, and is the place's Keys and Pods.
 type jwtIssuers struct {
 	key *ecdsa.PrivateKey
 	now func() time.Time
+
+	mu sync.Mutex
+	// keysUnread and podsUnread fail the reads, and gone answers the connector's Pod as not live.
+	keysUnread, podsUnread, gone bool
+	keyReads, podReads           int
 }
 
 func (j *jwtIssuers) issue(issuer, audience string, issuedAt time.Time, life time.Duration, also ...string) (string, error) {
@@ -114,42 +126,38 @@ func (j *jwtIssuers) issue(issuer, audience string, issuedAt time.Time, life tim
 	if life == 0 {
 		life = 10 * time.Minute
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: j.key}, (&jose.SignerOptions{}).WithType("JWT"))
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: j.key},
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "place"))
 	if err != nil {
 		return "", err
 	}
+	namespace, _, _ := strings.Cut(strings.TrimPrefix(issuer, "system:serviceaccount:"), ":")
 	return jwt.Signed(signer).Claims(jwt.Claims{
 		Subject: issuer, Audience: append(jwt.Audience{audience}, also...),
 		IssuedAt: jwt.NewNumericDate(issuedAt), Expiry: jwt.NewNumericDate(issuedAt.Add(life)),
-	}).Serialize()
+	}).Claims(map[string]any{"kubernetes.io": map[string]any{
+		"namespace": namespace, "pod": map[string]any{"name": connectorPod, "uid": connectorPodUID},
+	}}).Serialize()
 }
 
-func (j *jwtIssuers) Verify(_ context.Context, credential string) (string, error) {
-	parsed, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256})
-	if err != nil {
-		return "", toolproxy.ErrCredential
+func (j *jwtIssuers) Keys(context.Context) (jose.JSONWebKeySet, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.keyReads++
+	if j.keysUnread {
+		return jose.JSONWebKeySet{}, errors.New("the API server's keys could not be read")
 	}
-	var claims jwt.Claims
-	if err := parsed.Claims(&j.key.PublicKey, &claims); err != nil {
-		return "", toolproxy.ErrCredential
-	}
-	now := j.now()
-	if len(claims.Audience) != 1 {
-		return "", toolproxy.ErrCredential
-	}
-	if err := claims.ValidateWithLeeway(jwt.Expected{AnyAudience: jwt.Audience{toolproxyapi.Audience}, Time: now}, toolproxyapi.CredentialLeeway); err != nil {
-		return "", toolproxy.ErrCredential
-	}
-	if claims.IssuedAt == nil || claims.Expiry == nil || !now.Before(claims.Expiry.Time()) ||
-		claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > toolproxyapi.MaxTokenLife {
-		return "", toolproxy.ErrCredential
-	}
-	return claims.Subject, nil
+	return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
+		{Key: &j.key.PublicKey, KeyID: "place", Algorithm: string(jose.ES256), Use: "sig"},
+	}}, nil
 }
 
-// unreadIssuers is an Issuers that cannot tell.
-type unreadIssuers struct{}
-
-func (unreadIssuers) Verify(context.Context, string) (string, error) {
-	return "", errors.New("the API server's keys could not be read")
+func (j *jwtIssuers) PodLive(_ context.Context, namespace, name, uid string) (bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.podReads++
+	if j.podsUnread {
+		return false, errors.New("the API server is unreachable")
+	}
+	return !j.gone && namespace == connectorNamespace && name == connectorPod && uid == connectorPodUID, nil
 }

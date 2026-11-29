@@ -35,7 +35,10 @@ func exchange(ctx context.Context, client *http.Client, f Federated, subject str
 	if f.Scope != "" {
 		form.Set("scope", f.Scope)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, f.TokenURL.String(), strings.NewReader(form.Encode()))
+	tokenURL := *f.TokenURL
+	// A user in the URL would be sent as Basic authentication, which FED-1 sends none of.
+	tokenURL.User = nil
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return exchanged{}, errors.New("the exchange could not be made")
 	}
@@ -56,5 +59,7 @@ func exchange(ctx context.Context, client *http.Client, f Federated, subject str
 	if answer.AccessToken == "" || !strings.EqualFold(answer.TokenType, "Bearer") || answer.ExpiresIn < 0 {
 		return exchanged{}, errors.New("the issuer's answer is no Bearer token")
 	}
-	return exchanged{token: answer.AccessToken, life: time.Duration(answer.ExpiresIn) * time.Second}, nil
+	// The life is capped before it is multiplied, so no expires_in overflows a Duration.
+	seconds := min(answer.ExpiresIn, int64(toolproxy.MaxTokenLife/time.Second))
+	return exchanged{token: answer.AccessToken, life: time.Duration(seconds) * time.Second}, nil
 }

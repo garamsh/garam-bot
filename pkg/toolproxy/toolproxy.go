@@ -40,11 +40,5 @@ type Federated struct {
 	Scope string
 }
 
-var (
-	// ErrUnknown is a bot the place does not hold, or a tool it does not declare.
-	ErrUnknown = errors.New("the place holds no such bot, or the bot declares no such tool")
-	// ErrNoCredential is a secretRef tool whose credential the place does not hold now.
-	ErrNoCredential = errors.New("the place holds no credential for the tool")
-	// ErrCredential is an issuer's credential refused (ISS-1).
-	ErrCredential = errors.New("the issuer's credential is refused")
-)
+// ErrUnknown is a bot the place does not hold, or a tool it does not declare.
+var ErrUnknown = errors.New("the place holds no such bot, or the bot declares no such tool")

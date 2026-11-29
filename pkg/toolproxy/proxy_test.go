@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -72,7 +73,7 @@ func localhost(t *testing.T) (tls.Certificate, *x509.CertPool) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: parsed}, roots
 }
 
-func newRig(t *testing.T, issuers toolproxy.Issuers, change func(*toolproxy.Config)) *rig {
+func newRig(t *testing.T, issuers *jwtIssuers, change func(*toolproxy.Config)) *rig {
 	t.Helper()
 	certificate, roots := localhost(t)
 	serve := func(h http.Handler) string {
@@ -95,11 +96,10 @@ func newRig(t *testing.T, issuers toolproxy.Issuers, change func(*toolproxy.Conf
 	}))
 	r := &rig{t: t, place: &memoryPlace{}, key: newKey(t), logs: &bytes.Buffer{},
 		bot: toolproxy.Bot{Namespace: "ns", Name: "bot", UID: "uid-1"}}
-	jwt := &jwtIssuers{key: newKey(t), now: time.Now}
-	r.issuers = jwt
 	if issuers == nil {
-		issuers = jwt
+		issuers = &jwtIssuers{key: newKey(t), now: time.Now}
 	}
+	r.issuers = issuers
 	at := func(raw string) *url.URL {
 		u, err := url.Parse(raw)
 		require.NoError(t, err)
@@ -115,7 +115,7 @@ func newRig(t *testing.T, issuers toolproxy.Issuers, change func(*toolproxy.Conf
 	r.place.setSecret(r.bot.UID, "github", toolSecret)
 	r.place.setSecret(r.bot.UID, "redirect", toolSecret)
 	config := toolproxy.Config{
-		Bots: r.place, Secrets: r.place, Issuers: issuers, Issuer: connector, SigningKey: r.key,
+		Place: r.place, Keys: issuers, Pods: issuers, Issuer: connector, SigningKey: r.key,
 		Roots: r.roots, Allowed: loopback,
 		Log: slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
@@ -157,30 +157,63 @@ func call(p *toolproxy.Proxy, tool, token string) *httptest.ResponseRecorder {
 	return answer
 }
 
-func TestNew_RefusesAConfigWithoutItsPortsIssuerOrKey(t *testing.T) {
-	place := &memoryPlace{}
-	whole := toolproxy.Config{Bots: place, Secrets: place, Issuers: unreadIssuers{}, Issuer: connector, SigningKey: newKey(t)}
+func TestNew_RefusesAConfigWithoutItsPortsIssuerOrKeyOrOfATokenUnderASecond(t *testing.T) {
+	place, issuers := &memoryPlace{}, &jwtIssuers{key: newKey(t), now: time.Now}
+	whole := toolproxy.Config{Place: place, Keys: issuers, Pods: issuers, Issuer: connector, SigningKey: newKey(t)}
 	_, err := toolproxy.New(whole)
 	require.NoError(t, err, "control: a whole config")
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
 	for name, change := range map[string]func(*toolproxy.Config){
-		"no bots":        func(c *toolproxy.Config) { c.Bots = nil },
-		"no secrets":     func(c *toolproxy.Config) { c.Secrets = nil },
-		"no issuers":     func(c *toolproxy.Config) { c.Issuers = nil },
-		"no issuer":      func(c *toolproxy.Config) { c.Issuer = "" },
-		"no signing key": func(c *toolproxy.Config) { c.SigningKey = nil },
+		"no place":              func(c *toolproxy.Config) { c.Place = nil },
+		"no keys":               func(c *toolproxy.Config) { c.Keys = nil },
+		"no Pods":               func(c *toolproxy.Config) { c.Pods = nil },
+		"no issuer":             func(c *toolproxy.Config) { c.Issuer = "" },
+		"no signing key":        func(c *toolproxy.Config) { c.SigningKey = nil },
+		"a P-384 signing key":   func(c *toolproxy.Config) { c.SigningKey = p384 },
+		"a token of 500 ms":     func(c *toolproxy.Config) { c.TokenLife = 500 * time.Millisecond },
+		"a token of a negative": func(c *toolproxy.Config) { c.TokenLife = -time.Second },
 	} {
 		config := whole
 		change(&config)
 		_, err := toolproxy.New(config)
 		assert.Error(t, err, name)
 	}
+	second := whole
+	second.TokenLife = time.Second
+	_, err = toolproxy.New(second)
+	assert.NoError(t, err, "control: a token of a second")
 }
 
 func TestProxy_AnswersACredentialItCannotCheck503(t *testing.T) {
-	r := newRig(t, unreadIssuers{}, nil)
+	for name, issuers := range map[string]*jwtIssuers{
+		"unread keys":   {key: newKey(t), now: time.Now, keysUnread: true},
+		"an unread Pod": {key: newKey(t), now: time.Now, podsUnread: true},
+	} {
+		r := newRig(t, issuers, nil)
+		answer := r.issue("github", "")
+		assert.Equal(t, http.StatusServiceUnavailable, answer.Code, "%s: %s", name, answer.Body.String())
+		assert.Contains(t, answer.Body.String(), string(toolproxyapi.CodeTemporarilyUnavailable), name)
+		assert.Equal(t, "10", answer.Header().Get("Retry-After"), name)
+	}
+	r := newRig(t, nil, nil)
+	assert.Equal(t, http.StatusOK, r.issue("github", "").Code, "control: keys and a live Pod read")
+}
+
+func TestProxy_RefusesACredentialOfAPodThatIsNotLiveAndReadsItOnlyForTheServedIssuer(t *testing.T) {
+	issuers := &jwtIssuers{key: newKey(t), now: time.Now, gone: true}
+	r := newRig(t, issuers, nil)
 	answer := r.issue("github", "")
-	assert.Equal(t, http.StatusServiceUnavailable, answer.Code, answer.Body.String())
-	assert.Contains(t, answer.Body.String(), string(toolproxyapi.CodeTemporarilyUnavailable))
+	assert.Equal(t, http.StatusUnauthorized, answer.Code, answer.Body.String())
+	assert.Equal(t, 1, issuers.podReads)
+	another, err := issuers.issue("system:serviceaccount:elsewhere:someone", "", time.Now(), 0)
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPost, toolproxyapi.TokensPath, strings.NewReader("{}"))
+	request.Header.Set("Authorization", "Bearer "+another)
+	refused := httptest.NewRecorder()
+	r.proxy.IssueSurface().ServeHTTP(refused, request)
+	assert.Equal(t, http.StatusForbidden, refused.Code, "another issuer is forbidden")
+	assert.Equal(t, 1, issuers.podReads, "another issuer's Pod is not read, in a namespace the proxy may not read")
 }
 
 func TestProxy_TakesATokenOfAKeyItReplacedAndRefusesOneOfAKeyItWasNotGiven(t *testing.T) {
@@ -188,37 +221,45 @@ func TestProxy_TakesATokenOfAKeyItReplacedAndRefusesOneOfAKeyItWasNotGiven(t *te
 	token := r.token("github")
 	replaced := r.key
 	rotated := newRig(t, r.issuers, func(c *toolproxy.Config) {
-		c.Bots, c.Secrets, c.Roots = r.place, r.place, r.roots
+		c.Place, c.Roots = r.place, r.roots
 		c.PreviousKeys = []*ecdsa.PublicKey{&replaced.PublicKey}
 	})
 	assert.Equal(t, http.StatusOK, call(rotated.proxy, "github", token).Code, "a token of the key the proxy replaced")
-	unrelated := newRig(t, r.issuers, func(c *toolproxy.Config) { c.Bots, c.Secrets, c.Roots = r.place, r.place, r.roots })
+	unrelated := newRig(t, r.issuers, func(c *toolproxy.Config) { c.Place, c.Roots = r.place, r.roots })
 	assert.Equal(t, http.StatusUnauthorized, call(unrelated.proxy, "github", token).Code, "control: a proxy not given the key")
 }
 
-// answeringSecrets is a Secrets that answers value and err for every tool.
-type answeringSecrets struct {
-	value string
-	err   error
+// answeringPlace answers the github tool of place with credential and err, from one reading.
+type answeringPlace struct {
+	place      *memoryPlace
+	credential string
+	err        error
 }
 
-func (a answeringSecrets) Credential(context.Context, toolproxy.Bot, string) (string, error) {
-	return a.value, a.err
+func (a answeringPlace) Tool(ctx context.Context, bot toolproxy.Bot, name string) (toolproxy.Tool, string, error) {
+	tool, _, err := a.place.Tool(ctx, bot, name)
+	if err != nil || name != "github" {
+		return tool, "", err
+	}
+	return tool, a.credential, a.err
 }
 
-func TestProxy_SendsNoCallWhereSecretsAnswerAnEmptyCredentialOrAnError(t *testing.T) {
-	for name, secrets := range map[string]answeringSecrets{
-		"an empty credential":            {},
-		"a value beside an error":        {value: toolSecret, err: errors.New("the Secret could not be read")},
-		"a value beside ErrNoCredential": {value: toolSecret, err: toolproxy.ErrNoCredential},
+func TestProxy_SendsNoCallWhereThePlaceAnswersAnEmptyCredentialOrAnError(t *testing.T) {
+	base := newRig(t, nil, nil)
+	token := base.token("github")
+	for name, place := range map[string]answeringPlace{
+		"an empty credential":     {place: base.place},
+		"a value beside an error": {place: base.place, credential: toolSecret, err: errors.New("the Secret could not be read")},
 	} {
-		r := newRig(t, nil, func(c *toolproxy.Config) { c.Secrets = secrets })
-		answer := call(r.proxy, "github", r.token("github"))
+		r := newRig(t, base.issuers, func(c *toolproxy.Config) { c.Place, c.SigningKey, c.Roots = place, base.key, base.roots })
+		answer := call(r.proxy, "github", token)
 		assert.Equal(t, http.StatusServiceUnavailable, answer.Code, "%s: %s", name, answer.Body.String())
 		assert.NotContains(t, r.logs.String(), toolSecret, name)
 	}
-	r := newRig(t, nil, func(c *toolproxy.Config) { c.Secrets = answeringSecrets{value: toolSecret} })
-	assert.Equal(t, http.StatusOK, call(r.proxy, "github", r.token("github")).Code, "control: a credential and no error")
+	r := newRig(t, base.issuers, func(c *toolproxy.Config) {
+		c.Place, c.SigningKey, c.Roots = answeringPlace{place: base.place, credential: toolSecret}, base.key, base.roots
+	})
+	assert.Equal(t, http.StatusOK, call(r.proxy, "github", token).Code, "control: a credential and no error")
 }
 
 func TestProxy_LogsNoCredentialTokenOrSubject(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	toolproxy "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
@@ -29,15 +31,18 @@ const maxIssueBody = toolproxy.MaxSubjectBytes + 8<<10
 
 // Config is what a Proxy serves under.
 type Config struct {
-	// Bots, Secrets and Issuers are the place's (DECL-1, CALL-3, ISS-1).
-	Bots    Bots
-	Secrets Secrets
-	Issuers Issuers
-	// Issuer is the one issuer the proxy serves, compared exactly with what Issuers answers (ISS-1).
+	// Place is the place's bots and their tools' credentials (DECL-1, CALL-3).
+	Place Place
+	// Keys are the keys the place's issuer credentials are signed with, and Pods whether the Pod one is
+	// bound to is live (ISS-1).
+	Keys Keys
+	Pods Pods
+	// Issuer is the one issuer the proxy serves, compared exactly with a credential's sub (ISS-1): at a
+	// cluster, system:serviceaccount:<namespace>:<name> of the connector.
 	Issuer string
-	// SigningKey signs the tool tokens. Every replica, and the proxy after a restart, is given the same
-	// key, so a token one issued is taken by each (TOKEN-2). PreviousKeys are keys it replaced, whose
-	// tokens are still taken.
+	// SigningKey signs the tool tokens, a P-256 key. Every replica, and the proxy after a restart, is
+	// given the same key, so a token one issued is taken by each (TOKEN-2). PreviousKeys are keys it
+	// replaced, whose tokens are still taken.
 	SigningKey   *ecdsa.PrivateKey
 	PreviousKeys []*ecdsa.PublicKey
 	// Roots verify the tools' servers and issuers. Nil is the system's roots.
@@ -48,7 +53,7 @@ type Config struct {
 	Own, Allowed []netip.Prefix
 	// Now is the proxy's clock. Nil is time.Now.
 	Now func() time.Time
-	// TokenLife is a tool token's life. Zero, or above an hour, is an hour.
+	// TokenLife is a tool token's life, at least a second. Zero, or above an hour, is an hour.
 	TokenLife time.Duration
 	// BotBurst and BotEvery are each bot's limit on the tool surface, IssuerBurst and IssuerEvery the
 	// issuer's on the issue surface (LIMIT-1, LIMIT-2). Zero is 120 calls, one back every half second,
@@ -62,24 +67,33 @@ type Config struct {
 
 // Proxy serves both surfaces of interface 8.
 type Proxy struct {
-	cfg      Config
-	tokens   *tokens
-	client   *http.Client
-	upstream *httputil.ReverseProxy
-	held     held
-	bots     *limits
-	issuers  *limits
+	cfg         Config
+	tokens      *tokens
+	credentials *credentials
+	pods        *livePods
+	client      *http.Client
+	upstream    *httputil.ReverseProxy
+	held        held
+	bots        *limits
+	issuers     *limits
+	// control is the dialer's check of each address it connects to (SEC-4).
+	control func(network, address string, c syscall.RawConn) error
 }
 
 // New returns the Proxy under cfg.
 func New(cfg Config) (*Proxy, error) {
-	if cfg.Bots == nil || cfg.Secrets == nil || cfg.Issuers == nil || cfg.Issuer == "" || cfg.SigningKey == nil {
-		return nil, errors.New("a tool proxy needs its place's bots, secrets and issuers, its issuer and its signing key")
+	switch {
+	case cfg.Place == nil || cfg.Keys == nil || cfg.Pods == nil || cfg.Issuer == "" || cfg.SigningKey == nil:
+		return nil, errors.New("a tool proxy needs its place, the place's keys and Pods, its issuer and its signing key")
+	case cfg.SigningKey.Curve != elliptic.P256():
+		return nil, errors.New("the signing key is not a P-256 key, as ES256 signs with")
+	case cfg.TokenLife < 0 || cfg.TokenLife > 0 && cfg.TokenLife < time.Second:
+		return nil, errors.New("a tool token lives at least a second")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.TokenLife <= 0 || cfg.TokenLife > toolproxy.MaxTokenLife {
+	if cfg.TokenLife == 0 || cfg.TokenLife > toolproxy.MaxTokenLife {
 		cfg.TokenLife = toolproxy.MaxTokenLife
 	}
 	if cfg.BotBurst <= 0 || cfg.BotEvery <= 0 {
@@ -88,23 +102,28 @@ func New(cfg Config) (*Proxy, error) {
 	if cfg.IssuerBurst <= 0 || cfg.IssuerEvery <= 0 {
 		cfg.IssuerBurst, cfg.IssuerEvery = 600, 100*time.Millisecond
 	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: toolproxy.DialControl(cfg.Own, cfg.Allowed)}
-	transport := &http.Transport{
+	control := toolproxy.DialControl(cfg.Own, cfg.Allowed)
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}
+	transport := upstream{base: &http.Transport{
 		// No HTTP proxy, so the address the dialer checks is the one reached (SEC-4).
 		Proxy:       nil,
 		DialContext: dialer.DialContext, ResponseHeaderTimeout: toolproxy.UpstreamHeaderTimeout,
+		TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second,
 		TLSClientConfig: &tls.Config{RootCAs: cfg.Roots, MinVersion: tls.VersionTLS12},
 		// The answer's body passes on as the server encoded it.
 		DisableCompression: true, ForceAttemptHTTP2: true,
-	}
+	}}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	p := &Proxy{
-		cfg:     cfg,
-		tokens:  &tokens{signing: cfg.SigningKey, previous: cfg.PreviousKeys},
-		bots:    &limits{burst: cfg.BotBurst, every: cfg.BotEvery},
-		issuers: &limits{burst: cfg.IssuerBurst, every: cfg.IssuerEvery},
+		cfg:         cfg,
+		tokens:      &tokens{signing: cfg.SigningKey, previous: cfg.PreviousKeys},
+		credentials: &credentials{keys: cfg.Keys, now: cfg.Now},
+		pods:        &livePods{pods: cfg.Pods, now: cfg.Now},
+		bots:        &limits{burst: cfg.BotBurst, every: cfg.BotEvery},
+		issuers:     &limits{burst: cfg.IssuerBurst, every: cfg.IssuerEvery},
+		control:     control,
 		client: &http.Client{
 			Transport: transport, Timeout: toolproxy.UpstreamHeaderTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -159,19 +178,27 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, toolproxy.CodeInvalid, "POST alone")
 		return
 	}
-	issuer, err := p.cfg.Issuers.Verify(r.Context(), toolproxy.BearerToken(r.Header.Get(toolproxy.HeaderAuthorization)))
+	verified, err := p.credentials.verify(r.Context(), toolproxy.BearerToken(r.Header.Get(toolproxy.HeaderAuthorization)))
+	if err == nil && verified.issuer != p.cfg.Issuer {
+		writeError(w, http.StatusForbidden, toolproxy.CodeForbidden, "the credential names no issuer the proxy serves")
+		return
+	}
+	if err == nil {
+		// The Pod is read for the served issuer's credentials alone, whose namespace the place lets the
+		// proxy read.
+		err = p.pods.check(r.Context(), verified)
+	}
 	switch {
-	case errors.Is(err, ErrCredential):
+	case errors.Is(err, errCredential):
 		writeError(w, http.StatusUnauthorized, toolproxy.CodeInvalidCredential, "the issuer's credential is refused")
 		return
 	case err != nil:
 		p.cfg.Log.Warn("the issuer's credential could not be checked", "error", err)
+		w.Header().Set(toolproxy.HeaderRetryAfter, strconv.Itoa(int(keysRetry/time.Second)))
 		writeError(w, http.StatusServiceUnavailable, toolproxy.CodeTemporarilyUnavailable, "the issuer's credential cannot be checked now")
 		return
-	case issuer != p.cfg.Issuer:
-		writeError(w, http.StatusForbidden, toolproxy.CodeForbidden, "the credential names no issuer the proxy serves")
-		return
 	}
+	issuer := verified.issuer
 	now := p.cfg.Now()
 	if !p.issuers.allow(issuer, now) {
 		w.Header().Set(toolproxy.HeaderRetryAfter, strconv.Itoa(p.issuers.retryAfter()))
@@ -193,7 +220,7 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bot := Bot{Namespace: request.Namespace, Name: request.Name, UID: request.UID}
-	tool, err := p.cfg.Bots.Tool(r.Context(), bot, request.Tool)
+	tool, _, err := p.cfg.Place.Tool(r.Context(), bot, request.Tool)
 	switch {
 	case errors.Is(err, ErrUnknown):
 		writeError(w, http.StatusUnprocessableEntity, toolproxy.CodeUnknownTool, "the place holds no such bot, or it declares no such tool")
@@ -221,16 +248,14 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if got.life > 0 {
-			life = min(life, got.life.Truncate(time.Second))
-		}
-		if life < time.Second {
-			writeError(w, http.StatusBadGateway, toolproxy.CodeExchangeFailed, "the tool's issuer answered a token that has expired")
-			return
+			life = min(life, got.life)
 		}
 		p.held.hold(bot.UID, tool.Name, got.token, now.Add(life), now)
 	}
 	token, err := p.tokens.issue(bot, tool.Name, now, life)
 	if err != nil {
+		// jose's error names the failure, never the key.
+		p.cfg.Log.Error("a tool token could not be signed", "error", err)
 		writeError(w, http.StatusServiceUnavailable, toolproxy.CodeTemporarilyUnavailable, "the token could not be signed")
 		return
 	}
@@ -261,7 +286,7 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, toolproxy.CodeForbidden, "the token is for another tool")
 		return
 	}
-	tool, err := p.cfg.Bots.Tool(r.Context(), bot, name)
+	tool, secret, err := p.cfg.Place.Tool(r.Context(), bot, name)
 	switch {
 	case errors.Is(err, ErrUnknown):
 		writeError(w, http.StatusForbidden, toolproxy.CodeForbidden, "the token's bot no longer declares the tool")
@@ -282,21 +307,16 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, toolproxy.MaxRequestBody+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, toolproxy.CodeInvalid, "the body could not be read")
-		return
+		// The call broke off while it was sent, so no answer of a status CALL-7 lists is owed: the
+		// connection is ended (CALL-6).
+		panic(http.ErrAbortHandler)
 	}
 	if len(body) > toolproxy.MaxRequestBody {
 		writeError(w, http.StatusRequestEntityTooLarge, toolproxy.CodeTooLarge, "the body is above 4 MiB")
 		return
 	}
-	credential, err := p.credential(r.Context(), bot, tool, now)
-	if err == nil && heldUnavailable(tool) {
-		err = ErrNoCredential
-	}
-	if err != nil {
-		if !errors.Is(err, ErrNoCredential) {
-			p.cfg.Log.Warn("a tool's credential could not be read", "namespace", bot.Namespace, "bot", bot.Name, "tool", name, "error", err)
-		}
+	credential := p.credential(bot, tool, secret, now)
+	if credential == "" || heldUnavailable(tool) {
 		writeError(w, http.StatusServiceUnavailable, toolproxy.CodeTemporarilyUnavailable, "the proxy holds no credential for the tool now")
 		return
 	}
@@ -308,22 +328,17 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request) {
 	p.upstream.ServeHTTP(w, r.WithContext(ctx))
 }
 
-// credential is tool's own credential for bot now: the secretRef token the place holds, or the
-// exchanged token held for it (CALL-3, FED-2).
-func (p *Proxy) credential(ctx context.Context, bot Bot, tool Tool, now time.Time) (string, error) {
+// credential is tool's own credential for bot now: the secretRef token the place answered with it, or
+// the exchanged token held for it (CALL-3, FED-2), or "" where there is none.
+func (p *Proxy) credential(bot Bot, tool Tool, secret string, now time.Time) string {
 	switch tool.Mode {
 	case ModeSecretRef:
-		credential, err := p.cfg.Secrets.Credential(ctx, bot, tool.Name)
-		if err == nil && credential == "" {
-			err = ErrNoCredential
-		}
-		return credential, err
+		return secret
 	case ModeFederated:
-		if token, ok := p.held.token(bot.UID, tool.Name, now); ok {
-			return token, nil
-		}
+		token, _ := p.held.token(bot.UID, tool.Name, now)
+		return token
 	}
-	return "", ErrNoCredential
+	return ""
 }
 
 // unreached answers a call whose server answered a redirect, could not be reached, or did not begin
@@ -348,8 +363,11 @@ type forward struct {
 func rewrite(pr *httputil.ProxyRequest) {
 	f := pr.In.Context().Value(forwardKey{}).(forward)
 	server := *f.tool.Server
+	server.User = nil
 	pr.Out.URL = &server
 	pr.Out.Host = server.Host
+	// A call's trailers would reach the server after its body, past the headers CALL-3 lists.
+	pr.Out.Trailer = nil
 	header := http.Header{}
 	for _, name := range toolproxy.ForwardedHeaders {
 		if values := pr.In.Header.Values(name); len(values) > 0 {

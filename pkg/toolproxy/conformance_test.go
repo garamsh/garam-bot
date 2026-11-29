@@ -37,7 +37,7 @@ func TestProxy_PassesInterface8sSuite(t *testing.T) {
 		foreign := &jwtIssuers{key: newKey(t), now: clock.Now}
 		limits := conformance.Limits{BotBurst: 5, IssuerBurst: 20}
 		config := toolproxy.Config{
-			Bots: bots, Secrets: bots, Issuers: issuers, Issuer: connector, SigningKey: newKey(t),
+			Place: bots, Keys: issuers, Pods: issuers, Issuer: connector, SigningKey: newKey(t),
 			Roots: place.Roots, Allowed: place.Allowed,
 			Now: clock.Now, BotBurst: limits.BotBurst, BotEvery: 2 * time.Second, IssuerBurst: limits.IssuerBurst, IssuerEvery: time.Second,
 		}
