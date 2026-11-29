@@ -89,7 +89,7 @@ const usage = `usage: modelgateway --dir DIR <subcommand> [arguments]
 
   serve [--base-path PATH] [--issue-apart]
   credential [--issuer NAME] [--audience AUDIENCE] [--also-audience AUDIENCE] [--expired]
-             [--lifetime DURATION] [--foreign]
+             [--lifetime DURATION] [--issued-at OFFSET] [--not-before OFFSET] [--foreign]
   token --namespace NS --name NAME --uid UID [--foreign]
   provider-key
   seen [--redirected]
@@ -134,6 +134,8 @@ func run(args []string, out io.Writer) error {
 		value("audience")
 		value("also-audience")
 		value("lifetime")
+		value("issued-at")
+		value("not-before")
 		set("expired")
 		set("foreign")
 	case "token":
@@ -215,7 +217,7 @@ func (connectorPods) Pod(_ context.Context, ns, name string) (issuercredential.P
 // credential is a projected ServiceAccount token of the ServiceAccount name in namespace, bound to
 // connectorPod.
 func (a apiServer) credential(
-	name string, audience jwt.Audience, issuedAt time.Time, life time.Duration,
+	name string, audience jwt.Audience, issuedAt, notBefore time.Time, life time.Duration,
 ) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: a.key},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), keyID))
@@ -224,7 +226,7 @@ func (a apiServer) credential(
 	}
 	return jwt.Signed(signer).Claims(jwt.Claims{
 		Issuer: apiIssuer, Subject: "system:serviceaccount:" + namespace + ":" + name, Audience: audience,
-		IssuedAt: jwt.NewNumericDate(issuedAt), NotBefore: jwt.NewNumericDate(issuedAt),
+		IssuedAt: jwt.NewNumericDate(issuedAt), NotBefore: jwt.NewNumericDate(notBefore),
 		Expiry: jwt.NewNumericDate(issuedAt.Add(life)),
 	}).Claims(map[string]any{"kubernetes.io": map[string]any{
 		"namespace": namespace, "serviceaccount": named{Name: name}, "pod": named{Name: connectorPod, UID: connectorPodUID},
@@ -371,7 +373,7 @@ func serve(dir, basePath string, apart bool) error {
 
 // tokenOf obtains a model token for bot from g's issue surface, with the connector's credential.
 func (p *place) tokenOf(g *modelgateway.Gateway, bot gateway.TokenRequest) (gateway.ModelToken, error) {
-	credential, err := p.api.credential(connector, jwt.Audience{gateway.Audience}, p.now(), 10*time.Minute)
+	credential, err := p.api.credential(connector, jwt.Audience{gateway.Audience}, p.now(), p.now(), 10*time.Minute)
 	if err != nil {
 		return gateway.ModelToken{}, err
 	}
@@ -419,6 +421,17 @@ func (p *place) control() http.Handler {
 			}
 			life = parsed
 		}
+		notBefore := p.now()
+		for name, into := range map[string]*time.Time{"issued-at": &issuedAt, "not-before": &notBefore} {
+			if a[name] == "" {
+				continue
+			}
+			offset, err := time.ParseDuration(a[name])
+			if err != nil {
+				return nil, err
+			}
+			*into = p.now().Add(offset)
+		}
 		if a["expired"] != "" {
 			issuedAt, life = p.now().Add(-20*time.Minute), 10*time.Minute
 		}
@@ -426,7 +439,7 @@ func (p *place) control() http.Handler {
 		if a["foreign"] != "" {
 			api = p.foreignAPI
 		}
-		credential, err := api.credential(name, audience, issuedAt, life)
+		credential, err := api.credential(name, audience, issuedAt, notBefore, life)
 		return map[string]string{"credential": credential, "issuer": name}, err
 	})
 	handle("token", func(a map[string]string) (any, error) {

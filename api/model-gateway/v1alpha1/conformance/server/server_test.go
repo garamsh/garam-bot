@@ -361,6 +361,31 @@ func TestServer(t *testing.T) {
 		a := issueAs(t, served, bot)
 		assert.Equal(t, http.StatusOK, a.status, "control: the issuer's own credential is refused: %s", a.body)
 	})
+	t.Run("ISS-1/a credential's iat and nbf are read with a leeway of 60 seconds, and its exp with none", func(t *testing.T) {
+		placeProfile(t)
+		// A refusal is read past the leeway by a margin, since a credential's times are whole seconds.
+		inside, past := v1alpha1.CredentialLeeway-time.Second, v1alpha1.CredentialLeeway+2*time.Second
+		for _, claim := range []string{"--issued-at", "--not-before"} {
+			for name, offset := range map[string]time.Duration{"inside": inside, "past": past} {
+				t.Run(claim[2:]+" "+name, func(t *testing.T) {
+					a := issueAs(t, credential(t, claim, offset.String()), newBot())
+					if offset == inside {
+						assert.Equal(t, http.StatusOK, a.status, "a credential's %s just inside the leeway is refused: %s", claim[2:], a.body)
+						return
+					}
+					wantCode(t, a, http.StatusUnauthorized, v1alpha1.CodeInvalidCredential)
+				})
+			}
+		}
+		assert.Equal(t, http.StatusOK, issueAs(t, credential(t), newBot()).status, "control")
+	})
+	t.Run("ISS-1/a credential of exactly an hour is accepted and one living just over it is refused", func(t *testing.T) {
+		placeProfile(t)
+		wantCode(t, issueAs(t, credential(t, "--lifetime", (v1alpha1.MaxTokenLife+time.Second).String()), newBot()),
+			http.StatusUnauthorized, v1alpha1.CodeInvalidCredential)
+		a := issueAs(t, credential(t, "--lifetime", v1alpha1.MaxTokenLife.String()), newBot())
+		assert.Equal(t, http.StatusOK, a.status, "a credential of exactly an hour is refused: %s", a.body)
+	})
 	t.Run("ISS-1/a credential naming no issuer the gateway serves is forbidden", func(t *testing.T) {
 		placeProfile(t)
 		wantCode(t, issueAs(t, credential(t, "--issuer", "another-issuer"), newBot()), http.StatusForbidden, v1alpha1.CodeForbidden)
