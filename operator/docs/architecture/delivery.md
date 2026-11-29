@@ -54,7 +54,7 @@ What this project publishes, where its output lands in a cluster, and who owns e
   - refuses a tag that is not `operator/v0.1.0-dev.N`, `operator/v0.1.0-rc.N` or `operator/v0.1.0`, or whose commit is not on `main`, before any credential, the tag check being `hack/releasetag`, which `hack/releaseversion` decides for it and for `hack/imageref`;
   - builds the images through `make build-images`, which pushes nothing;
   - then assumes the push role;
-  - pushes the manager's, the control service's and the connector's images as the version, the tag without its `v`;
+  - pushes each image `OPERATOR_IMAGES` names, one list the workflow's verify, push and read-back loops all walk, as the version, the tag without its `v`;
   - reads each back from the registry with `aws ecr batch-get-image`, refusing a missing image or an index;
   - prints `repository:<version>@sha256:<digest>` for each to the step summary, which is where a deployment's reference comes from.
 
