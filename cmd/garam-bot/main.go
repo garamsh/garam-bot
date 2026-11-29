@@ -57,7 +57,7 @@ func NewRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newRunCommand(), newProbeCommand(), newSendCommand(), newWorkspaceCommand())
+	root.AddCommand(newRunCommand(), newProbeCommand(), newSendCommand(), newStatusCommand(), newWorkspaceCommand())
 
 	return root
 }
@@ -133,6 +133,27 @@ func newProbeCommand() *cobra.Command {
 			}
 
 			return nil
+		},
+	}
+	command.Flags().StringVar(&statusFile, "status-file", defaultStatusFile, "file run writes the status to")
+
+	return command
+}
+
+func newStatusCommand() *cobra.Command {
+	var statusFile string
+	command := &cobra.Command{
+		Use:   "status",
+		Short: "Print the status file run writes, as it holds it",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			data, err := os.ReadFile(statusFile)
+			if err != nil {
+				return fmt.Errorf("read the status: %w", err)
+			}
+			_, err = command.OutOrStdout().Write(data)
+
+			return err
 		},
 	}
 	command.Flags().StringVar(&statusFile, "status-file", defaultStatusFile, "file run writes the status to")

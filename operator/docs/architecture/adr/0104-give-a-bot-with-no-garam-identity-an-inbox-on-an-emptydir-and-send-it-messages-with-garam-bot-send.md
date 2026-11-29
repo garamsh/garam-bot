@@ -16,14 +16,14 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 1. **A Bot with no garam identity gets an inbox.** For every Bot that is not garam-owned, the manager adds an `emptyDir` volume named `inbox` mounted at `/run/garam-bot/inbox`, and passes `--inbox-dir /run/garam-bot/inbox`. A garam-owned Bot gets none: its tasks are garam's, and the runtime refuses `--inbox-dir` beside `--mailbox-url`.
 2. **A message is given with `garam-bot send`.** The runtime image's binary gains `send ID`, which reads the message from standard input and writes it to the inbox as task `ID`, in the Inbox's own form: it stages the content under a name starting with `.`, and links it to `ID` once whole, so the Inbox never reads half a message. It refuses an `ID` that is no task identifier or already in the inbox, and a message over 1 MiB, and leaves nothing behind. `--inbox-dir` defaults to `/run/garam-bot/inbox`.
-3. **The way in is the Pod's exec.** `kubectl exec -i <bot>-0 -n <namespace> -- /garam-bot send <id> < message` gives the Bot one task. The right to do so is the one who holds `pods/exec` in the Bot's namespace, which the chart gives no program.
+3. **The way in is the Pod's exec.** `kubectl exec -i <bot>-0 -n <namespace> -- /garam-bot send <id> < message` gives the Bot one task. The right to do so is the one who holds `pods/exec` in the Bot's namespace, which the chart gives no program. `kubectl exec <bot>-0 -n <namespace> -- /garam-bot status` prints the status file `run` writes, since the image holds no shell to read it with, so a task's end is read from outside the Pod as `session.completed` and `session.lastTask`.
 4. **The inbox does not outlive its Pod.** A message not yet done when the Pod is replaced is lost. The Inbox is a place's own convenience, not garam's mailbox, which keeps a message until it is acknowledged.
 
 ## Consequences
 
 - A Bot declared by `kubectl apply` takes a task, and the connector's end-to-end suite sends one and reads the Bot's status end at `session.completed`.
 - A user's existing Pod template for a cluster-owned Bot changes, so its StatefulSet rolls once when the manager is upgraded.
-- The runtime gains a subcommand, and `runtime.md` names it.
+- The runtime gains two subcommands, `send` and `status`, and `runtime.md` names them.
 - No program of the chart can write an inbox: the manager and the connector hold no `pods/exec`.
 
 ## Signs the decision was wrong
