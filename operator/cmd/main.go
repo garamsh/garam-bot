@@ -372,9 +372,22 @@ func setupBots(mgr ctrl.Manager, bots botOptions) error {
 	return r.SetupWithManager(mgr)
 }
 
-// setupTools has r copy each Bot's tools into the tool credentials' namespace. It reads that namespace,
-// and a secretRef tool's Secret, live, so the manager caches no Secret (operator ADR 0101 decision 3).
+// setupTools has r copy each Bot's tools into the tool credentials' namespace, and adds the sweep of a
+// removed Bot's. Both read that namespace, and a secretRef tool's Secret, live, so the manager caches
+// no Secret (operator ADR 0101 decisions 3 and 4).
 func setupTools(mgr ctrl.Manager, r *controller.BotReconciler, bots botOptions) error {
 	r.Tools = &controller.Tools{Namespace: bots.toolCredentialsNamespace, Reader: mgr.GetAPIReader()}
-	return nil
+	var watched map[string]bool
+	if bots.watchNamespaces != "" {
+		watched = map[string]bool{}
+		for name := range strings.SplitSeq(bots.watchNamespaces, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				watched[name] = true
+			}
+		}
+	}
+	return mgr.Add(&controller.ToolSweep{
+		Namespace: bots.toolCredentialsNamespace, Watched: watched,
+		Reader: mgr.GetAPIReader(), Writer: mgr.GetClient(),
+	})
 }
