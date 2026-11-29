@@ -123,11 +123,16 @@ func newRunCommand() *cobra.Command {
 
 func newProbeCommand() *cobra.Command {
 	var statusFile string
+	var available bool
 	command := &cobra.Command{
 		Use:   "probe",
-		Short: "Exit 0 while the bot runs, by the status file run writes",
+		Short: "Exit 0 while the bot runs, or with --available while it can take a message, by the status file run writes",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := bot.Probe(statusFile, time.Now()); err != nil {
+			probe := bot.Probe
+			if available {
+				probe = bot.ProbeAvailable
+			}
+			if err := probe(statusFile, time.Now()); err != nil {
 				fmt.Fprintln(command.OutOrStdout(), err)
 
 				return err
@@ -137,6 +142,7 @@ func newProbeCommand() *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&statusFile, "status-file", defaultStatusFile, "file run writes the status to")
+	command.Flags().BoolVar(&available, "available", false, "exit 0 only while the bot is available and its heartbeat is fresh, and print the reason otherwise")
 
 	return command
 }

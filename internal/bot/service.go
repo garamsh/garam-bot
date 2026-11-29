@@ -128,8 +128,10 @@ func (s *service) Run(ctx context.Context) error {
 		background(driver.Run)
 	}
 	ref := BotRef{Namespace: bot.Namespace, Name: bot.Name, Generation: bot.Generation}
+	var availability Availability
 	write := func(state State) error {
-		status := Status{State: state, Heartbeat: o.Now(), Bot: ref}
+		now := o.Now()
+		status := Status{State: state, Heartbeat: now, Bot: ref}
 		if token != nil {
 			tokenStatus := token.Status()
 			status.Token = &tokenStatus
@@ -140,6 +142,12 @@ func (s *service) Run(ctx context.Context) error {
 			sessionStatus := driver.Status()
 			status.Session = &sessionStatus
 		}
+		current := AvailabilityOf(status, messages != nil)
+		if current.Available != availability.Available || current.Reason != availability.Reason {
+			current.Since = now
+			availability = current
+		}
+		status.Availability = availability
 
 		return WriteStatus(o.StatusFile, status)
 	}

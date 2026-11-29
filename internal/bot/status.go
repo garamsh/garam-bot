@@ -28,10 +28,12 @@ const (
 
 // Status is the content of the status file.
 type Status struct {
-	State     State        `json:"state"`
-	Heartbeat time.Time    `json:"heartbeat"`
-	Bot       BotRef       `json:"bot"`
-	Token     *TokenStatus `json:"token,omitempty"`
+	State     State     `json:"state"`
+	Heartbeat time.Time `json:"heartbeat"`
+	Bot       BotRef    `json:"bot"`
+	// Availability is whether the bot can take a message, for every bot, with or without a workspace.
+	Availability Availability `json:"availability"`
+	Token        *TokenStatus `json:"token,omitempty"`
 	// Workspace is absent for a bot with no workspace.
 	Workspace *WorkspaceStatus `json:"workspace,omitempty"`
 	// Session is the adapter's session the process drives, absent for a bot with no workspace.
@@ -86,20 +88,27 @@ func WriteStatus(path string, status Status) error {
 // with a heartbeat no older than Freshness at now. Otherwise it returns an error wrapping
 // ErrNotRunning that says why.
 func Probe(path string, now time.Time) error {
+	_, err := probe(path, now)
+
+	return err
+}
+
+// probe is Probe, answering the status it read.
+func probe(path string, now time.Time) (Status, error) {
+	var status Status
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("%w: no status: %w", ErrNotRunning, err)
+		return status, fmt.Errorf("%w: no status: %w", ErrNotRunning, err)
 	}
-	var status Status
 	if err := json.Unmarshal(data, &status); err != nil {
-		return fmt.Errorf("%w: status unreadable: %w", ErrNotRunning, err)
+		return status, fmt.Errorf("%w: status unreadable: %w", ErrNotRunning, err)
 	}
 	if status.State != StateRunning {
-		return fmt.Errorf("%w: state is %q", ErrNotRunning, status.State)
+		return status, fmt.Errorf("%w: state is %q", ErrNotRunning, status.State)
 	}
 	if age := now.Sub(status.Heartbeat); age > Freshness {
-		return fmt.Errorf("%w: last heartbeat %s ago, past %s", ErrNotRunning, age.Round(time.Second), Freshness)
+		return status, fmt.Errorf("%w: last heartbeat %s ago, past %s", ErrNotRunning, age.Round(time.Second), Freshness)
 	}
 
-	return nil
+	return status, nil
 }
