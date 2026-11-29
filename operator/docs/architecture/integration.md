@@ -5,6 +5,7 @@ How a change reaches `dev` and then `main`, and which checks run at each step.
 ## Current decisions
 
 - **Two entry points carry every check, and CI invokes them by name.** `make ci` is module tidiness (`go mod tidy -diff`, which changes nothing), lint, format, test, build, and a check that the image build context holds every file Go source embeds; `make test-e2e` builds a Kind cluster, runs the manager's e2e suite against it and tears it down. The repository's `.github/workflows/operator-checks.yml` runs the first and `.github/workflows/operator-test-e2e.yml` runs the second, each as a single `make` invocation in `operator/` (ADR 0095). Neither workflow spells out a command inside a target, and neither holds a tool version the `Makefile` does not.
+- **The connector's end-to-end run is a third entry point and no workflow runs it.** `make test-connector-e2e` builds the images, loads them through a local registry into a kind cluster, installs the connector chart against the cluster-connection reference server, and runs `test/e2e/connector` under the build tag `e2e`, then interface 6's server and client conformance suites. A contributor runs it before pushing a change to the connector or the chart (garam-bot#1252).
 - **Nothing runs on `dev`.** No workflow fires for a push to `dev` or for a pull request into it. Both run on a pull request into `main`, which is the promotion below, and on nothing else.
 
 | Workflow | Runs on | Why there |

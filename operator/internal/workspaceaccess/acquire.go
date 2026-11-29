@@ -147,9 +147,20 @@ func (s *service) writeWorkspace(w http.ResponseWriter, r *http.Request, c calle
 		retry(w, 0)
 	}
 	writeJSON(w, http.StatusOK, access.Workspace{
-		Attachment: c.attachment, Phase: ws.Status.Phase, Reason: ws.Status.Reason, Model: model, Tools: tools,
+		Attachment: c.attachment, Phase: knownPhase(ws.Status.Phase), Reason: ws.Status.Reason, Model: model, Tools: tools,
 	})
 	return nil
+}
+
+// knownPhase is phase where interface 3 names it, and unknown where it does not: a provider of a later
+// release may answer a phase this one cannot read (interface 3 VER-2).
+func knownPhase(phase workspace.Phase) workspace.Phase {
+	switch phase {
+	case workspace.PhasePending, workspace.PhaseRunning, workspace.PhaseStopping, workspace.PhaseStopped, workspace.PhaseFailed:
+		return phase
+	default:
+		return workspace.PhaseUnknown
+	}
 }
 
 // providerError is interface 3's error as interface 7 answers it (README §Answers and refusals).

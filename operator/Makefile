@@ -228,6 +228,19 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 	KUBECONFIG="$(KUBECONFIG_E2E)" KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e -timeout $(E2E_TIMEOUT) ./test/e2e/ -v -ginkgo.v
 	$(MAKE) cleanup-test-e2e
 
+# The connector chart on a kind cluster of its own, against the cluster-connection reference server:
+# #1256's criteria (connected, a garam-owned and a cluster-owned Bot, a tombstone and a conflict, the
+# Bots kept running with the connector scaled to zero) and a Bot's whole path through interface 7 and the
+# claude-code adapter (test/e2e/connector, docs/architecture/connector.md §End-to-end suite). It builds
+# every image, pushes them to a registry beside the cluster, and removes the cluster and its containers
+# when it ends; E2E_KEEP=1 keeps them. The suite refuses to start where the load average is above 12 or a
+# qemu-system process runs. The two conformance suites of interface 2 follow it, so one target reports all
+# of the criteria that run here (the seventh is Conformance); the sixth, Rights, is chart-check's.
+.PHONY: test-connector-e2e
+test-connector-e2e: kind helm ## Run the connector chart on a kind cluster against the reference server, then interface 2's conformance suites.
+	go test -tags=e2e -count=1 -timeout $(E2E_TIMEOUT) ./test/e2e/connector/ -v -ginkgo.v
+	$(MAKE) conformance-server conformance-client
+
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: kind ## Tear down the Kind cluster used for e2e tests
 	@"$(KIND)" delete cluster --name $(KIND_CLUSTER) --kubeconfig "$(KUBECONFIG_E2E)"

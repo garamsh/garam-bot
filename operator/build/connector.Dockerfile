@@ -7,6 +7,8 @@
 FROM mirror.gcr.io/library/golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS builder
 ARG TARGETOS
 ARG TARGETARCH
+# The end-to-end suite builds with GOTAGS=e2e, which adds its stub model issuer; a release leaves it empty.
+ARG GOTAGS=
 
 WORKDIR /workspace
 COPY go.mod go.mod
@@ -16,7 +18,7 @@ RUN go mod download
 # .dockerignore at the repository root filters the source.
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o connector ./cmd/connector
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -tags "${GOTAGS}" -o connector ./cmd/connector
 
 FROM gcr.io/distroless/static:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
 # The Makefile's docker target passes the commit checked out; nothing checks it against the tree.
