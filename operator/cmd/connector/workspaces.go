@@ -55,7 +55,7 @@ type workspaceOptions struct {
 	// toolCredentialFile is the Pod place's tool issuer's credential, podToolIssueURL the base URL of
 	// its tool proxy's issue surface, podToolTrust the trust ConfigMap that proxy publishes its roots to,
 	// as <namespace>/<name>, and podToolCatalogs the namespace of the Bots' tool catalogs
-	// (garam-bot-operator ADR 0103). apiAudiences are the API server's --api-audiences.
+	// (garam-bot-operator ADR 0103). apiAudiences are the other audiences the API server accepts.
 	toolCredentialFile string
 	podToolIssueURL    string
 	podToolTrust       string
@@ -121,8 +121,9 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 		"The namespace of the Bots' tool catalogs, which name the tools the place holds available for each. Set "+
 			"with --tool-proxy-credential-file.")
 	fs.Var(&o.apiAudiences, "api-audience",
-		"An audience the API server's tokens are accepted for, its --api-audiences, once per audience, beside its "+
-			"service account issuer: a federated tool of one is held unavailable (TOK-1).")
+		"An audience the API server's tokens are accepted for beside the service account issuer its discovery "+
+			"answers, once per audience: each other --api-audiences, and each extra --service-account-issuer. A "+
+			"federated tool of one is held unavailable (TOK-1).")
 }
 
 // visit records the workspace flags fs's command line set, after fs is parsed, so a flag given its
