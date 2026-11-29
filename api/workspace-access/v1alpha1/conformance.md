@@ -1,6 +1,6 @@
 # Workspace access v1alpha1 conformance
 
-The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, DIAL-2, REN-1 and VER-2 are the client's, and no suite holds them: `internal/bot`'s tests hold them for `garam-bot run`, against this reference server where it reaches them. CRED-2's binding to a place's own workload, PIN-1's binding cache and BOT-1's resolution from what a place runs need a place that runs workloads; the fixture models them, and the connector's tests hold them for the cluster.
+The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, REN-1 and VER-2 are the client's, held by the client suite below; DIAL-2 is the client's too, and `internal/bot`'s driver test holds it against `agentfake`, since it needs interface 2's adapter. CRED-2's binding to a place's own workload, PIN-1's binding cache and BOT-1's resolution from what a place runs need a place that runs workloads; the fixture models them, and the connector's tests hold them for the cluster.
 
 ## The suite
 
@@ -88,5 +88,25 @@ Each case is a subtest of `TestServer`.
 | SEC-1 | `SEC-1/a refusal carries no token and no credential`. What a server logs is the connector's tests' |
 | REACH-1 | Read by review: no call reaches past `TokenDir` and the adapter's port |
 | Interface 3's errors | The table of README §Answers and refusals mapping a provider's errors: the connector's tests', since the reference links no provider |
-| KEY-1, AUTH-2, TOK-2, TRUST-2, DIAL-2, REN-1, VER-2 | the client's, `internal/bot`'s tests: TRUST-2 in `TestWorkspace_WritesTheModelsTrustWithEachWriteOfTokensFromAReadMadeForIt`, against a stand-in connector whose trust changes; AUTH-2 in `TestWorkspace_WaitsAfterEach401…`, WS-3's wait in `TestWorkspace_ReadsAPendingWorkspaceNoSoonerThanItsRetryAfter` and `TestPendingWait_…`, TOK-2 in `TestWorkspace_AcquiresTheWorkspace…` and `TestRenewal_…`, WS-1's rewrite in `TestWorkspace_WritesItsTokensAgainAfterAnAcquireThatStartedTheWorkspace`, REN-1 in `TestBackoff_…`, VER-2 in `TestKnownPhase_…`. DIAL-2 in `TestDriver_DialsAgainAfterABrokenConnectionFromOneSecondDoublingTo60ResetByA101`, against `agentfake`. KEY-1 is read by review, one key made per process for both interfaces |
+| KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, REN-1, VER-2 | the client's, held by the client suite below |
+| DIAL-2 | the client's, `internal/bot`'s `TestDriver_DialsAgainAfterABrokenConnectionFromOneSecondDoublingTo60ResetByA101`, against `agentfake`: the suite's connector has no adapter to break |
 | VER-1 | `SpecRelease` in this package, read by review: the release is a constant, not behaviour |
+
+## Client suite
+
+The suite for a client (KEY-1, AUTH-2, WS-3's wait, TOK-2, TRUST-2, REN-1, VER-2) is built under `conformance/client/`, beside the server suite. It is a Go package a client plugs into as a `client.Client` and runs with `client.Run`. It serves the client a TLS connector of its own that verifies each proof (PROOF-1) and answers a script of refusals, phases and trusts, and a clock it moves, handed to the client as `Place.Now` and `Place.Sleep`: a wait of a minute takes no time, and the suite reads each wait the client asked for and checks that no request is made during it. `client.ReferenceClient` is the reference implementation, and `go test ./workspace-access/v1alpha1/conformance/client/` from `api/` runs the suite against it, as part of `make test`.
+
+| Test | Holds |
+|---|---|
+| `client/KEY-1/...` | KEY-1: one key for each process, the private key never sent |
+| `client/AUTH-2/...` | AUTH-2: 1 second doubling to 60 after a 401, reset by an answer that is not 401 |
+| `client/WS-3/a-client-does-not-read-a-pending-workspace-sooner...` | WS-3: a pending workspace not read sooner than its Retry-After |
+| `client/WS-3/a-client-given-no-Retry-After...` | WS-3: 1 second doubling to 60 where it carries none |
+| `client/VER-2/...` | VER-2: an unknown phase read as `unknown`, no token written for it |
+| `client/TOK-2/a-client-writes-the-adapter's-token...` | TOK-2: the adapter's token first and fresh, the session's tokens after, written again within two thirds of the shortest life |
+| `client/TOK-2/a-client-writes-its-tokens-again-at-40-minutes...` | TOK-2: 40 minutes at most, whatever the life |
+| `client/TRUST-2/a-client-writes-the-model's-trust...` | TRUST-2: the trust with the tokens, from a read made for each write, none where there is none |
+| `client/TRUST-2/a-client-writes-no-trust-CheckTrust-refuses...` | TRUST-2: no refused trust, and no tokens with it |
+| `client/REN-1/...` | REN-1: a Retry-After at least, and at most 60 seconds |
+
+The suite does not hold WS-1's rewrite after an acquire that started the workspace, which `internal/bot`'s `TestWorkspace_WritesItsTokensAgainAfterAnAcquireThatStartedTheWorkspace` holds, or DIAL-2. No production client is bound to the suite yet (`README.md` §Open questions).
