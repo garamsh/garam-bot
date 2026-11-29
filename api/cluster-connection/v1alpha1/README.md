@@ -117,6 +117,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 ## Compatibility
 
 - **Within `v1alpha1`,** a release of either side MAY add an optional member, an error code or an outcome value. It MUST NOT remove or rename a member, or change what one means.
+- **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A change that breaks the rule above is a new version at a new path,** `v1alpha2` or `v1`. A server serving the new version SHOULD keep serving the earlier one for 30 days.
 - **A deprecated member** is marked so in this document with the date it is removed, and is removed only by a new version.
 - **Interface 1 versions apart from this protocol.** A new version of interface 1 is carried by a new version of this protocol only if DECL-7's set of kinds changes.

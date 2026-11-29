@@ -1,6 +1,6 @@
 # cluster-connection v1alpha1 conformance
 
-The tests an implementation of `README.md` must pass, each named and mapped to the requirements it holds. Every requirement there appears here, except two that no black-box test observes on its own. T-1's server half is one. T-3, the path prefix, is the other, and every test exercises it.
+The tests an implementation of `README.md` must pass, each named and mapped to the requirements it holds. Every requirement there appears here, except two that no black-box test observes on its own. T-1's server half is one. T-3, the path prefix, is the other, and every test exercises it. VER-1 is the package's, held by review.
 
 ## Suites
 
@@ -146,5 +146,6 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `client/reports/waits-retry-after` | T-6, REP-4 |
 | `client/reports/after-restart` | REP-1, REP-5 |
 | `client/transport/never-listens` | T-1 |
+| VER-1 | `SpecRelease` in this package, read by review |
 
 `client/transport/never-listens` checks that nothing listens for this protocol and that the connection to garam is outbound only. The suite runs the client as a process and reads its own sockets from `/proc` (Linux alone). It requires every listening socket to be the one at `{listen-address}`, and none where the command line does not name it. It requires that listener to answer no route of this protocol, the client to hold a connection to the server that it opened, and no connection of the client's to be one a listener accepted. It does not look for the absence of every listener: those of other interfaces are not this protocol's concern. Elsewhere the test is pending.

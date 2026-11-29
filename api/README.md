@@ -13,4 +13,5 @@ This directory is a Go module of its own, so a consumer imports an interface wit
 | 5. Model gateway: how a workspace's harness calls a model through its place's gateway, and how the place's issuer obtains the model token | `model-gateway/` | `v1alpha1` |
 | 6. Bot token: how a bot's process obtains its garam token from its place's connector | `bot-token/` | `v1alpha1` |
 | 7. Workspace access: how a bot's process acquires its workspace, writes its token files and dials its adapter through its place's connector | `workspace-access/` | `v1alpha1` |
+| 8. Tool proxy: how a workspace's harness calls a bot's MCP servers through its place's tool proxy with a short-lived token for each tool, and how the place's issuer obtains those tokens | `tool-proxy/` | `v1alpha1` |
 
