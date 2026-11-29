@@ -5,9 +5,17 @@ package conformance
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"io"
+	"math/big"
+	"mime"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,8 +60,11 @@ type Place struct {
 type CredentialOptions struct {
 	// Issuer is the issuer named. Empty is the one the proxy serves.
 	Issuer string
-	// Audience is the credential's audience. Empty is v1alpha1.Audience.
-	Audience string
+	// Audience is the credential's audience. Empty is v1alpha1.Audience. AlsoAudience, where set, is a
+	// second audience beside it.
+	Audience, AlsoAudience string
+	// Shift moves the credential's iat from the proxy's clock, a past time negative.
+	Shift time.Duration
 	// Life is how long it lives. Zero is ten minutes.
 	Life time.Duration
 	// Expired is issued and expired since.
@@ -112,21 +123,49 @@ type env struct {
 }
 
 func newEnv(t *testing.T, subject Subject) *env {
+	certificate, roots := localhost(t)
+	serve := func(h http.Handler) string {
+		server := httptest.NewUnstartedServer(h)
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		// The suite's servers are named, not numbered, as DECL-2 asks of every tool's.
+		return "https://localhost:" + strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
+	}
 	tools := &servers{}
-	toolServer := httptest.NewTLSServer(tools)
-	t.Cleanup(toolServer.Close)
-	tools.base = toolServer.URL
+	tools.base = serve(tools)
 	exchange := &issuer{}
-	issuerServer := httptest.NewTLSServer(exchange)
-	t.Cleanup(issuerServer.Close)
-	exchange.base = issuerServer.URL
-	roots := x509.NewCertPool()
-	roots.AddCert(toolServer.Certificate())
-	roots.AddCert(issuerServer.Certificate())
+	exchange.base = serve(exchange)
 	proxy := subject.Start(t, Place{Roots: roots})
 	require.NotNil(t, proxy)
-	require.NotEqual(t, proxy.ToolBase, proxy.IssueBase, "T-2: the two surfaces share a base URL")
+	toolBase, err := url.Parse(proxy.ToolBase)
+	require.NoError(t, err)
+	issueBase, err := url.Parse(proxy.IssueBase)
+	require.NoError(t, err)
+	require.Equal(t, "https", toolBase.Scheme, "T-2: the tool surface is not https")
+	require.Equal(t, "https", issueBase.Scheme, "T-2: the issue surface is not https")
+	require.NotEqual(t, toolBase.Host, issueBase.Host, "T-2: the two surfaces share a host and a port")
 	return &env{Proxy: proxy, tools: tools, issuer: exchange}
+}
+
+// localhost is a certificate of localhost the suite's servers serve, and the roots that verify it.
+func localhost(t *testing.T) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	parsed, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(parsed)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: parsed}, roots
 }
 
 // answer is one answer the suite read.
@@ -135,6 +174,8 @@ type answer struct {
 	header http.Header
 	body   []byte
 	code   v1alpha1.Code
+	// refusal is whether the answer is an ErrorBody of the media type application/json (T-3).
+	refusal bool
 }
 
 func (e *env) do(t *testing.T, method, rawURL, token string, body io.Reader, header http.Header) answer {
@@ -153,10 +194,10 @@ func (e *env) do(t *testing.T, method, rawURL, token string, body io.Reader, hea
 	read, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	a := answer{status: response.StatusCode, header: response.Header, body: read}
-	if response.Header.Get("Content-Type") == "application/json" && response.StatusCode >= 400 {
+	if media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type")); err == nil && media == "application/json" && response.StatusCode >= 400 {
 		var refusal v1alpha1.ErrorBody
 		if json.Unmarshal(read, &refusal) == nil {
-			a.code = refusal.Error
+			a.code, a.refusal = refusal.Error, true
 		}
 	}
 	return a
@@ -225,6 +266,8 @@ type script struct {
 	hold chan struct{}
 	// hangUp ends a stream after its first event, or the call with no answer.
 	hangUp bool
+	// status, where set, is answered with no body and a WWW-Authenticate challenge of the server's own.
+	status int
 }
 
 // servers are the suite's tool servers, one per path, each recording what it takes.
@@ -267,6 +310,10 @@ func (s *servers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Set-Cookie", "upstream=1")
 		w.Header().Set("X-Tool-Server", "answered")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"conformance","version":"0"}}}`)
+	case sc.status != 0:
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://tool.invalid/.well-known/oauth-protected-resource"`)
+		w.Header().Set("Mcp-Session-Id", "session-1")
+		w.WriteHeader(sc.status)
 	case sc.redirect:
 		http.Redirect(w, r, s.base+"/redirected", http.StatusTemporaryRedirect)
 	case sc.stream:
@@ -304,6 +351,8 @@ type issuer struct {
 	refuse, redirect bool
 	expiresIn        int64
 	issued           int
+	// answer, where set, is a 200 body answered in place of a token.
+	answer string
 }
 
 func (i *issuer) tokenURL() string { return i.base + "/token" }
@@ -324,13 +373,16 @@ func (i *issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	i.mu.Lock()
 	i.exchanges = append(i.exchanges, exchange{Path: r.URL.Path, Form: r.PostForm, Header: r.Header.Clone()})
-	refuse, redirect, expiresIn := i.refuse, i.redirect, i.expiresIn
+	refuse, redirect, expiresIn, body := i.refuse, i.redirect, i.expiresIn, i.answer
 	i.issued++
 	n := i.issued
 	i.mu.Unlock()
 	switch {
 	case redirect:
 		http.Redirect(w, r, i.base+"/redirected", http.StatusTemporaryRedirect)
+	case body != "":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
 	case refuse:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

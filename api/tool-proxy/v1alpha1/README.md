@@ -31,12 +31,12 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 ## Transport
 
 - **T-1.** The proxy MUST serve HTTPS, TLS 1.2 at least. A caller MUST verify the proxy's certificate against the trust its place gives it, which interface 7's TRUST-1 answers to a workspace.
-- **T-2.** Each surface is below a base URL of its own, and the two MUST differ:
+- **T-2.** Each surface is below an `https` base URL of its own, and the two MUST differ in host or port:
   - the tool surface below `<tool base>/tool-proxy/v1alpha1/`, `PathPrefix`, where interface 7's WS-1 answers each tool's URL;
   - the issue surface below `<issue base>/tool-proxy/v1alpha1/`, where `<issue base>` is the base URL the place gives its issuer.
 
   So a place admits the issuer alone to the issue surface at the network. Each surface answers a path that is no call of its own 404 `not_found`, the other surface's paths among them, and forwards it nowhere. A path is compared as the request carries it, byte for byte, neither decoded nor cleaned.
-- **T-3.** Every refusal of either surface is `ErrorBody`, `{"error": <code>, "error_description": <text>}`, with one of `Code`'s codes. A failure of the proxy's own is answered 503 `temporarily_unavailable`.
+- **T-3.** Every refusal of the proxy's own, on either surface, is `ErrorBody`, `{"error": <code>, "error_description": <text>}`, with one of `Code`'s codes, of the media type `application/json`. A failure of the proxy's own is answered 503 `temporarily_unavailable`, an unparsable `server` among them. A tool server's own answer is no refusal of the proxy's, and passes as CALL-3 says.
   - **The issue surface's bodies are JSON,** and a request body is exactly one object. The proxy MUST answer 400 `invalid` to a request body that names a member it does not know, names a member twice, or carries anything after its object. Member names are compared case-sensitively. Both sides MUST ignore a member they do not know in an answer.
 - **T-4.** A caller's token or credential is `Authorization: Bearer <value>`. The scheme is case-insensitive (RFC 6750).
 
@@ -49,7 +49,9 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - `secretRef`: a bearer token the place holds, which is the tool's credential;
     - `federated`: `{tokenURL, audience, scope}`, an exchange at the tool's issuer (FED-1);
     - `garam`: neither. A later release serves it (interface 1's TOOL-1).
-- **How a place holds them** is the place's own. At a cluster, garam-bot-operator ADR 0101 decides it. The proxy reads a `secretRef` tool's credential at the place for each call, so a credential the place changes is the one sent next.
+- **DECL-2.** The proxy MUST hold a tool unavailable where its `server` or its `tokenURL` is not an `https` URL, or names an IP literal as its host. Interface 1 admits neither, so a place's declaration never names one, and a proxy that meets one is fed by a place that broke its rules.
+- **A tool the place holds unavailable** is absent from interface 7's WS-1 answer, so its issuer never asks for it. Among them are a `garam` tool until B6, a `secretRef` tool whose Secret does not opt in for its server (interface 1's TOOL-2), and a `federated` tool of an audience a service of the place's own accepts.
+- **How a place holds them** is the place's own. At a cluster, g4's operator ADR (garam-bot#1213) decides it. The proxy reads a `secretRef` tool's credential at the place for each call, so a credential the place changes is the one sent next.
 
 ## The issue surface
 
@@ -61,22 +63,23 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 |---|---|---|
 | 200 | — | `ToolToken` (ISS-2) |
 | 400 | `invalid` | A body or member the specification refuses (T-3, ISS-2) |
-| 401 | `invalid_credential` | The issuer's credential is missing, does not verify, has expired, names another audience, or lives longer than an hour (ISS-1) |
+| 401 | `invalid_credential` | The issuer's credential is missing, does not verify, has expired, names another audience or more than one, carries no `iat` or `exp`, or lives longer than an hour (ISS-1) |
 | 403 | `forbidden` | The credential verifies and names no issuer the proxy serves (ISS-1) |
 | 404 | `not_found` | A path that is no call of this table (ISS-3, T-2) |
 | 405 | `invalid` | A method other than `POST` to `tool-tokens` (ISS-3) |
 | 422 | `unknown_tool` | The place holds no such bot, or the bot declares no such tool (ISS-2) |
-| 422 | `unsupported` | The tool's mode is one this release does not serve, `garam` (ISS-2) |
+| 422 | `unsupported` | The tool's mode is one this release does not serve, `garam`, or the tool is held unavailable (ISS-2, DECL-2) |
 | 429 | `temporarily_unavailable` | The issuer's limit is reached: try again after `Retry-After` (LIMIT-2) |
 | 502 | `exchange_failed` | A federated tool's issuer refused or failed the exchange (FED-1) |
 | 503 | `temporarily_unavailable` | The proxy cannot answer now: try again after `Retry-After` where it is given |
 
-- **ISS-1.** Every call MUST carry a credential of the place naming its issuer, of the proxy's own audience (T-4).
+- **ISS-1.** Every call MUST carry a credential of the place naming its issuer, of the proxy's own audience alone (T-4): its `aud` is exactly that one audience.
   - **What the proxy refuses.** It MUST answer 401 `invalid_credential` to a credential that:
     - is missing;
     - is not signed by a key the proxy trusts for its place, or has been altered since it was signed;
     - has expired;
-    - names another audience;
+    - names another audience, or names its own with any other;
+    - carries no `iat` or no `exp`;
     - lives longer than an hour.
 
     It MUST answer 403 `forbidden` to one that verifies and names no issuer it is configured to serve.
@@ -87,7 +90,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 - **ISS-2.** `POST .../tool-tokens` takes `TokenRequest`, `{"namespace": <ns>, "name": <name>, "uid": <uid>, "tool": <tool>, "subject": <token>}`. The members before `subject` are the bot's identity as the issuer resolved it, and the tool. It answers `ToolToken`, `{"token": <token>, "expiresIn": <seconds>}`.
   - **The identity and the tool are required,** and each is at most 253 bytes. A body missing one is answered 400 `invalid`.
   - **The bot is the place's.** The proxy MUST answer 422 `unknown_tool` where its place holds no bot of that namespace, name and uid, or the bot declares no tool of that name. A bot made again under its name has a new uid, so the earlier bot's tools are not the new one's.
-  - **The mode.** A `garam` tool is answered 422 `unsupported`.
+  - **The mode.** A `garam` tool, and a tool DECL-2 holds unavailable, is answered 422 `unsupported`.
   - **The subject.** `subject` MUST be given for a `federated` tool and for no other, and is at most `MaxSubjectBytes`, 16 KiB. A body that breaks this is answered 400 `invalid`. A federated tool's token is issued as FED-1 says.
 - **ISS-3.** A call is refused in this order, the first that applies answering:
   1. a path that is no call of the table, 404 `not_found`, and a method other than `POST` to `tool-tokens`, 405 `invalid`;
@@ -95,7 +98,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
   3. the issuer, 403 (ISS-1);
   4. the issuer's limit, 429 (LIMIT-2);
   5. the body, 400 (T-3, ISS-2);
-  6. the bot and the tool, then the mode, 422 (ISS-2);
+  6. the bot and the tool, then the mode and DECL-2, 422 (ISS-2);
   7. the subject, 400 (ISS-2);
   8. the exchange, 502 (FED-1).
 - **TOKEN-1.** A tool token:
@@ -111,15 +114,15 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 
 - **FED-1.** For a `federated` tool, the proxy MUST exchange the request's `subject` at the tool's `tokenURL` before it answers, as RFC 8693 states. The exchange is a `POST` of `application/x-www-form-urlencoded` with:
   - `grant_type` `urn:ietf:params:oauth:grant-type:token-exchange`;
-  - `subject_token`, the subject, and `subject_token_type` `urn:ietf:params:oauth:token-type:jwt`;
+  - `subject_token`, the subject, and `subject_token_type` `urn:ietf:params:oauth:token-type:jwt`. The subject is the bot's own token, which interface 7's TOK-1 took only as a JWT of exactly the tool's audience, of the calling bot's workload, living at most an hour;
   - `audience`, the tool's audience;
   - `scope`, the tool's scope, where it has one;
   - `requested_token_type` `urn:ietf:params:oauth:token-type:access_token`.
 
-  It carries no other member and no client authentication.
-  - **What is taken.** The answer is taken where it is 200 with a JSON body whose `access_token` is not empty and whose `token_type` is `Bearer` in any case.
+  It carries no other member and no client authentication, and no header but `Content-Type` and those its HTTP transport sets. No header carries the subject.
+  - **What is taken.** The answer is taken where it is 200 with a JSON body whose `access_token` is not empty and whose `token_type` is `Bearer` in any case. Any other 200, an empty `access_token`, another `token_type` such as `N_A`, or a body that is not JSON among them, is refused as below.
   - **What is refused.** Any other answer, a redirect among them, which the proxy MUST NOT follow, or an issuer that cannot be reached or does not begin its answer within `UpstreamHeaderTimeout`, is answered 502 `exchange_failed`. The proxy issues no token then.
-  - **The token's life.** The tool token MUST expire no later than the exchanged token. It lives at most the answer's `expires_in` where it is given, and at most an hour.
+  - **The token's life.** The tool token MUST expire no later than the exchanged token. It lives at most the answer's `expires_in` where it is given, and at most an hour. An `expires_in` of 0 is taken as absent.
   - **The subject** MUST NOT be kept past the exchange, nor sent anywhere but the tool's `tokenURL`.
 - **FED-2.** The proxy holds the exchanged token for the life of the tool token it issued with it, and sends it as the tool's credential (CALL-3). A new issue for the same bot and tool replaces it.
   - **No token outlives the exchange's hold.** A proxy that no longer holds the exchanged token, after its restart among other causes, MUST answer the tool's calls 503 `temporarily_unavailable`, and MUST NOT send them on. The bot's next renewal issues a token again.
@@ -140,7 +143,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 | 413 | `too_large` | A body above `MaxRequestBody` (CALL-5) |
 | 429 | `temporarily_unavailable` | The bot's limit is reached: try again after `Retry-After` (LIMIT-1) |
 | 502 | `bad_gateway` | The tool's server answered a redirect, could not be reached, or did not begin its answer in time (CALL-4) |
-| 503 | `temporarily_unavailable` | The proxy holds no credential for the tool now (CALL-3, FED-2) |
+| 503 | `temporarily_unavailable` | The proxy holds no credential for the tool now, or DECL-2 holds it unavailable (CALL-3, FED-2, DECL-2) |
 
 - **CALL-1.** A tool's URL is `<tool base>/tool-proxy/v1alpha1/tools/<tool>`, and nothing follows it. The segment is the tool's name as interface 1 admits it, `IsToolName`: 1 to 63 of `a-z`, `0-9` and `-`, beginning and ending with a letter or a digit. Any other path is answered 404 `not_found`, a segment that is percent-encoded among them. A method other than `POST`, `GET` and `DELETE`, `CallMethods`, is answered 405 `invalid`.
 - **CALL-2.** Every call MUST carry a tool token (T-4).
@@ -154,10 +157,11 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - those its HTTP transport sets, `Host`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding` and `User-Agent`.
 
     So the tool token, cookies, proxy and forwarding headers reach no server, and the proxy adds no header of its own, a caller's address among them;
-  - answer with the server's status, body and headers, except `Set-Cookie` and the hop-by-hop headers, so `Mcp-Session-Id` reaches the harness;
+  - SHOULD send its own `User-Agent` and `Accept-Encoding`, never the call's, so a harness's own header reaches no server;
+  - answer with the server's status, body and headers, its 202 and its 404 among them, except `Set-Cookie`, `WWW-Authenticate` and the hop-by-hop headers, so `Mcp-Session-Id` reaches the harness. A server's `WWW-Authenticate` is dropped so that no harness starts an OAuth discovery at the tool's server, which the proxy, not the workspace, authenticates to;
   - pass a streamed answer (`text/event-stream`) on as each part arrives, unbuffered.
 
-  A tool whose credential the place no longer holds, a `secretRef` Secret gone among other causes, is answered 503 `temporarily_unavailable`, and the call is sent nowhere.
+  A tool whose credential the place no longer holds, a `secretRef` Secret gone among other causes, or that DECL-2 holds unavailable, is answered 503 `temporarily_unavailable`, and the call is sent nowhere.
 - **CALL-4.** The proxy MUST NOT follow a redirect a tool's server answers, nor pass it on. No call reaches a redirect's `Location`, so neither the call nor the tool's credential does. The answer is 502 `bad_gateway`. A server that cannot be reached, or does not begin its answer within `UpstreamHeaderTimeout`, 2 minutes, is answered the same.
 - **CALL-5.** A request body above `MaxRequestBody`, 4 MiB, is answered 413 `too_large`, and is sent nowhere, whether or not the call states its `Content-Length`. A body of 4 MiB or less MUST NOT be refused for its size.
 - **CALL-6.** An answer broken after the proxy has begun it, a server's hang-up in the middle of a stream among them, MUST end abnormally: the proxy ends the connection, or the HTTP/2 stream, so the harness reads a broken answer.
@@ -167,18 +171,22 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
   3. the tool and its bot, 403 (CALL-2);
   4. the bot's limit, 429 (LIMIT-1);
   5. the body's size, 413 (CALL-5);
-  6. the credential, 503 (CALL-3, FED-2).
+  6. the credential, or a tool DECL-2 holds unavailable, 503 (CALL-3, FED-2, DECL-2).
 
 ## Limits
 
-- **LIMIT-1.** The proxy MUST limit each bot's calls of the tool surface. A call past the limit is answered 429 `temporarily_unavailable` with `Retry-After` in whole seconds, and is sent nowhere. No bot's calls take from another bot's.
-- **LIMIT-2.** The proxy MUST limit the issue surface's calls of each issuer. A call past the limit is answered 429 `temporarily_unavailable` with `Retry-After` in whole seconds.
+- **LIMIT-1.** The proxy MUST limit each bot's calls of the tool surface. A call past the limit is answered 429 `temporarily_unavailable` with `Retry-After`, a whole number of seconds of at least 1, and is sent nowhere. No bot's calls take from another bot's.
+- **LIMIT-2.** The proxy MUST limit the issue surface's calls of each issuer. A call past the limit is answered 429 `temporarily_unavailable` with `Retry-After`, a whole number of seconds of at least 1.
 - **Their size** is the proxy's to choose, and MUST leave room for a harness's course of calls and an issuer's renewals, one call per tool of every bot it serves.
 
 ## Secrets
 
 - **SEC-1.** Neither side may write a tool's credential, a tool token, a subject, an exchanged token, an issuer's credential or a call's content to a log, a metric, an event, a status or a refusal: each MUST NOT. A refusal names its reason, never the token or the credential.
 - **SEC-2.** The proxy MUST send a tool's credential to that tool's `server` alone, and a subject to that tool's `tokenURL` alone.
+- **SEC-3, the confused deputy.** Workspaces, which run code the place does not trust, call the proxy, and the proxy holds credentials they must not. So it acts only where the place's declaration lets it:
+  - it holds a tool unavailable whose `server` or `tokenURL` is not https or is an IP literal (DECL-2), so a declaration cannot aim it at an address of the place's own network by number;
+  - a `secretRef`'s credential reaches it only from a Secret that opts in for that tool's server (interface 1's TOOL-2), so a Bot cannot have another Secret of its namespace sent to a server of its choosing;
+  - its egress is limited by its place to the tools' servers and issuers, with no loopback, no link-local address and not the API server. At a cluster that is a NetworkPolicy, which g4's operator ADR (garam-bot#1213) decides.
 
 ## Versioning and compatibility
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -147,6 +149,21 @@ const MaxToolName = 63
 // path segment the tool surface takes (CALL-1).
 func IsToolName(name string) bool {
 	return len(name) <= MaxToolName && toolName.MatchString(name)
+}
+
+// CheckToolURL refuses a tool's server or token URL that DECL-2 holds unavailable: one that is not
+// an https URL, or whose host is an IP literal.
+func CheckToolURL(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("the URL does not parse")
+	case u.Scheme != "https" || u.Host == "":
+		return errors.New("the URL is not https")
+	case net.ParseIP(u.Hostname()) != nil:
+		return errors.New("the URL's host is an IP literal")
+	}
+	return nil
 }
 
 // BearerToken is the token of an Authorization header's value, whose scheme is Bearer in any case

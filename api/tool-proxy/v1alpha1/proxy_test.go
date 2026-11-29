@@ -67,6 +67,18 @@ func TestIsToolName_TakesInterface1sNamesAlone(t *testing.T) {
 	}
 }
 
+func TestCheckToolURL_RefusesWhatDECL2HoldsUnavailable(t *testing.T) {
+	for _, raw := range []string{"https://mcp.example.com/mcp", "https://localhost:8443/mcp"} {
+		assert.NoError(t, v1alpha1.CheckToolURL(raw), raw)
+	}
+	for _, raw := range []string{
+		"http://mcp.example.com/mcp", "https://10.0.0.7/mcp", "https://[::1]:8443/mcp", "https://169.254.169.254/",
+		"mcp.example.com/mcp", "https://", "://bad",
+	} {
+		assert.Error(t, v1alpha1.CheckToolURL(raw), raw)
+	}
+}
+
 func TestBearerToken_TakesTheSchemeInAnyCase(t *testing.T) {
 	for value, want := range map[string]string{
 		"Bearer abc": "abc", "bearer abc": "abc", "BEARER abc": "abc",

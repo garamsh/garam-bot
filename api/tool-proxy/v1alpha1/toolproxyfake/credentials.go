@@ -21,8 +21,9 @@ type Credentials struct {
 
 // CredentialOptions shape an issued credential, so its refusals can be shown.
 type CredentialOptions struct {
-	// Audience is the credential's audience. Empty is v1alpha1.Audience.
+	// Audience is the credential's audience. Empty is v1alpha1.Audience. Also are audiences beside it.
 	Audience string
+	Also     []string
 	// IssuedAt and Life are when it is issued and how long it lives. Zero is now and ten minutes.
 	IssuedAt time.Time
 	Life     time.Duration
@@ -40,13 +41,13 @@ func (c *Credentials) Issue(issuer string, now time.Time, o CredentialOptions) (
 		o.Life = 10 * time.Minute
 	}
 	return sign(c.Key, jwt.Claims{
-		Subject: issuer, Audience: jwt.Audience{o.Audience},
+		Subject: issuer, Audience: append(jwt.Audience{o.Audience}, o.Also...),
 		IssuedAt: jwt.NewNumericDate(o.IssuedAt), Expiry: jwt.NewNumericDate(o.IssuedAt.Add(o.Life)),
 	})
 }
 
 // Verify answers the issuer credential names, where it verifies, is of v1alpha1.Audience, has not
-// expired and lives at most an hour (ISS-1).
+// expired, names that audience alone, and lives at most an hour (ISS-1).
 func (c *Credentials) Verify(credential string, now time.Time) (string, error) {
 	parsed, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
@@ -59,6 +60,9 @@ func (c *Credentials) Verify(credential string, now time.Time) (string, error) {
 	// iat and nbf are read with CredentialLeeway, and exp with none (ISS-1).
 	if err := claims.ValidateWithLeeway(jwt.Expected{AnyAudience: jwt.Audience{v1alpha1.Audience}, Time: now}, v1alpha1.CredentialLeeway); err != nil {
 		return "", errors.New("the credential is not yet valid, has expired or names another audience")
+	}
+	if len(claims.Audience) != 1 {
+		return "", errors.New("the credential names more than one audience")
 	}
 	if claims.IssuedAt == nil || claims.Expiry == nil || !now.Before(claims.Expiry.Time()) {
 		return "", errors.New("the credential carries no iat, or has expired")

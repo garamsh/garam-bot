@@ -55,7 +55,8 @@ type Proxy struct {
 	upstream *httputil.ReverseProxy
 
 	mu sync.Mutex
-	// held is each federated tool's exchanged token, by bot UID and tool (FED-2).
+	// held is each federated tool's exchanged token, by bot UID and tool (FED-2). A reference's run is
+	// short, so its entries are never purged; a production proxy drops the expired ones.
 	held map[[2]string]heldToken
 	// The limiters, one per bot and per issuer. A reference's run is short, so they are never dropped.
 	bots, issuers map[string]*rate.Limiter
@@ -180,6 +181,9 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 	case !tool.Secret && !federated:
 		writeError(w, http.StatusUnprocessableEntity, v1alpha1.CodeUnsupported, "the garam mode is not served in this release")
 		return
+	case heldUnavailable(tool):
+		writeError(w, http.StatusUnprocessableEntity, v1alpha1.CodeUnsupported, "the tool's server or token URL is not https, or is an IP literal")
+		return
 	case (request.Subject != "") != federated:
 		writeError(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "a subject is given for a federated tool alone, and always for one")
 		return
@@ -283,7 +287,7 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request) {
 	}
 	credential, ok := p.credential(tool, claims.Subject, now)
 	server, err := url.Parse(tool.Server)
-	if !ok || err != nil {
+	if !ok || err != nil || heldUnavailable(tool) {
 		writeError(w, http.StatusServiceUnavailable, v1alpha1.CodeTemporarilyUnavailable, "the proxy holds no credential for the tool now")
 		return
 	}
@@ -344,7 +348,18 @@ func answered(response *http.Response) error {
 		return errRedirect
 	}
 	response.Header.Del("Set-Cookie")
+	// A harness that met the server's challenge would start an OAuth discovery at it (CALL-3).
+	response.Header.Del("WWW-Authenticate")
 	return nil
+}
+
+// heldUnavailable reports whether DECL-2 holds tool unavailable: its server or token URL is not https,
+// or is an IP literal.
+func heldUnavailable(tool Tool) bool {
+	if v1alpha1.CheckToolURL(tool.Server) != nil {
+		return true
+	}
+	return tool.Federated != nil && v1alpha1.CheckToolURL(tool.Federated.TokenURL) != nil
 }
 
 func (p *Proxy) allow(limiters map[string]*rate.Limiter, key string, burst int, every time.Duration) bool {

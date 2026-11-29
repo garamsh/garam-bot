@@ -3,7 +3,7 @@
 > Status: accepted
 > Date: 2026-11-29
 
-A record states one current decision and is kept current: update the body when the decision evolves; delete the record when the decision stops carrying meaning. Numbering stays continuous — a deletion or insertion renumbers the log, and references in other records are updated in the same PR. History lives in git, not in the log.
+A record states one current decision and is kept current: update the body when the decision evolves; delete the record when the decision stops carrying meaning. History lives in git, not in the log.
 
 ## Context
 
@@ -17,7 +17,7 @@ A record states one current decision and is kept current: update the body when t
 
   An entry with neither is the `garam` mode, which the broker's B6 serves later (garam-bot#1213).
 - **Why the place cannot hand the credential over.** A tool's credential in a workspace breaks the design bar, as a provider's key there would: any code the harness runs can read it, and it outlives the session. So the place keeps it, and the workspace holds a token of the place's own.
-- The PM approved this design on garam-bot#1213 on 2026-11-29, decisions 1 to 7, with decision 6 changed to the manager's copy (garam-bot-operator ADR 0101).
+- The PM approved this design on 2026-11-29, decisions 1 to 7, with decision 6 changed to the manager's copy. The approval is quoted on garam-bot#1213 (issuecomment-7248739454), and g4's operator ADR (garam-bot#1213) records decision 6.
 
 ## Decision
 
@@ -33,15 +33,20 @@ A record states one current decision and is kept current: update the body when t
 3. **A tool token names its bot, by uid, and its tool** (TOKEN-1). It lives at most an hour, and is checked by its proxy alone.
    - A call with another tool's token, or for a bot or tool the place no longer holds, is forbidden (CALL-2). So a Bot made again under its name, which has a new uid, reaches none of the earlier one's tools.
    - A `secretRef` tool's token outlives the proxy's restart (TOKEN-2), as the model token does.
-4. **The proxy adds the tool's own credential and forwards nothing of the workspace's** (CALL-3). The only headers forwarded are MCP's transport headers, beside the credential. A redirect is neither followed nor passed on (CALL-4), so the credential reaches the tool's `server` alone (SEC-2).
+4. **The proxy is a deputy that workspaces call, so it acts only where the place's declaration lets it** (SEC-3).
+   - It refuses a tool whose `server` or `tokenURL` is not https or is an IP literal.
+   - A `secretRef` reaches it only from a Secret that opts in for the tool's server (interface 1's TOOL-2).
+   - Its egress, a NetworkPolicy that keeps it from loopback, link-local addresses and the API server, is the place's: g4's operator ADR.
+5. **The proxy adds the tool's own credential and forwards nothing of the workspace's** (CALL-3). The only headers forwarded are MCP's transport headers, beside the credential. A redirect is neither followed nor passed on (CALL-4), so the credential reaches the tool's `server` alone (SEC-2).
    - **`secretRef`.** The proxy reads the credential the place holds at each call, so a credential the place changes is sent next, and one it removes is answered 503.
-5. **A federated tool's subject is the bot's own token, issued for the tool's audience** (decision 4, F-b).
+6. **A federated tool's subject is the bot's own token, issued for the tool's audience** (decision 4, F-b).
    - The bot's process sends it in interface 7's session tokens call, and the connector passes it in the issue call.
+   - Interface 7's server takes it only as a JWT of exactly the tool's audience, of the calling bot's workload, living at most an hour (its TOK-1), and passes it on.
    - The proxy exchanges it at the tool's `tokenURL` before it answers (FED-1). It holds the exchanged token for the life of the tool token it issued with it (FED-2), and keeps the subject no longer than the exchange.
    - The tool's issuer sees the bot, `system:serviceaccount:<namespace>:<bot>` at a cluster, which is standard workload identity federation. No program at the place gains a right to mint a bot's token.
-6. **The `garam` mode is answered `unsupported`** in this release. B6 adds it as a mode, a release of `v1alpha1`. The proxy holds no garam key.
-7. **The reference implementation is `toolproxyfake`.** Its suite is a Go package, `conformance.Run`, which the reference's test runs in `make test`. The production implementation, `pkg/toolproxy`, will run the same suite from its own tests, so a PC's daemon can link it later.
-8. **At a cluster**, the proxy is a program of its own in a namespace of its own, `toolProxy.namespace`. Where it reads a `secretRef` credential, and which rights each program holds, garam-bot-operator ADR 0101 decides.
+7. **The `garam` mode is answered `unsupported`** in this release. B6 adds it as a mode, a release of `v1alpha1`. The proxy holds no garam key.
+8. **The reference implementation is `toolproxyfake`.** Its suite is a Go package, `conformance.Run`, which the reference's test runs in `make test`. The production implementation, `pkg/toolproxy`, will run the same suite from its own tests, so a PC's daemon can link it later.
+9. **At a cluster**, the proxy is a program of its own in a namespace of its own, `toolProxy.namespace`. Where it reads a `secretRef` credential, which rights each program holds, and the proxy's egress, g4's operator ADR (garam-bot#1213) decides.
 
 ## Consequences
 

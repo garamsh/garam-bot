@@ -84,7 +84,10 @@ func start(t *testing.T, place conformance.Place) *conformance.Proxy {
 			if o.Foreign {
 				by = foreign
 			}
-			options := toolproxyfake.CredentialOptions{Audience: o.Audience, Life: o.Life}
+			options := toolproxyfake.CredentialOptions{Audience: o.Audience, Life: o.Life, IssuedAt: now.Now().Add(o.Shift)}
+			if o.AlsoAudience != "" {
+				options.Also = []string{o.AlsoAudience}
+			}
 			if o.Expired {
 				options.IssuedAt, options.Life = now.Now().Add(-20*time.Minute), 10*time.Minute
 			}
