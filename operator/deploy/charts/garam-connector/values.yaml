@@ -206,6 +206,11 @@ toolProxy:
   # it and keeps it on uninstall. Required where enabled, and refused where it is the proxy's namespace,
   # the release namespace, a watched one, the workspace namespace or the model gateway's.
   credentialsNamespace: ""
+  # apiAudiences are the API server's --api-audiences, where it sets any beside its service account
+  # issuer, which the connector reads itself. A Bot's federated tool of one of them, or of an audience of
+  # the chart's own services, is held unavailable, so no Bot has its own token for one sent to a tool's
+  # issuer.
+  apiAudiences: []
   # replicas share one signing key and one serving certificate. Each holds its own limits, so the
   # proxy admits replicas times each limit in all.
   replicas: 2

@@ -4,7 +4,8 @@
 {{- $c := .Values.connector -}}
 {{- $garam := include "garam-connector.garamOn" . -}}
 {{- $gateway := include "garam-connector.modelGatewayOn" . -}}
-{{- $mounts := or $garam $c.naru.enabled $gateway -}}
+{{- $tools := include "garam-connector.toolProxyOn" . -}}
+{{- $mounts := or $garam $c.naru.enabled $gateway $tools -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -130,8 +131,16 @@ spec:
             {{- else }}
             - --pod-model-gateway-url={{ required "workspaces.pod.modelGatewayURL is required where workspaces.namespace is set and modelGateway is off" .pod.modelGatewayURL }}
             {{- end }}
-            {{- if include "garam-connector.toolProxyOn" $ }}
-            - --pod-tool-proxy-url=https://{{ include "garam-connector.toolProxyService" $ }}.{{ $.Values.toolProxy.namespace }}.svc
+            {{- if $tools }}
+            {{- $host := printf "%s.%s.svc" (include "garam-connector.toolProxyService" $) $.Values.toolProxy.namespace }}
+            - --pod-tool-proxy-url=https://{{ $host }}
+            - --pod-tool-proxy-issue-url=https://{{ $host }}:{{ include "garam-connector.toolProxyIssuePort" $ }}
+            - --pod-tool-proxy-trust-configmap={{ $.Values.toolProxy.namespace }}/{{ include "garam-connector.toolProxyTrustConfigMap" $ }}
+            - --pod-tool-catalog-namespace={{ $.Values.toolProxy.credentialsNamespace }}
+            - --tool-proxy-credential-file=/var/run/secrets/garam-tool-proxy/token
+            {{- range $.Values.toolProxy.apiAudiences }}
+            - --api-audience={{ . }}
+            {{- end }}
             {{- else }}
             - --pod-tool-proxy-url={{ required "workspaces.pod.toolProxyURL is required where workspaces.namespace is set and toolProxy is off" .pod.toolProxyURL }}
             {{- end }}
@@ -186,6 +195,11 @@ spec:
               mountPath: /var/run/secrets/garam-model-gateway
               readOnly: true
             {{- end }}
+            {{- if $tools }}
+            - name: tool-proxy-credential
+              mountPath: /var/run/secrets/garam-tool-proxy
+              readOnly: true
+            {{- end }}
           {{- end }}
       {{- if $mounts }}
       volumes:
@@ -222,6 +236,18 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: {{ include "garam-connector.modelGatewayAudience" . }}
+                  expirationSeconds: 600
+                  path: token
+        {{- end }}
+        {{- if $tools }}
+        # The credential the Pod place's tool issuer obtains its Bots' tool tokens with (ISS-1): a
+        # projected token of the connector's ServiceAccount, of the tool proxy's audience, bound to this
+        # Pod.
+        - name: tool-proxy-credential
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ include "garam-connector.toolProxyAudience" . }}
                   expirationSeconds: 600
                   path: token
         {{- end }}
@@ -315,6 +341,18 @@ spec:
       ports:
         - protocol: TCP
           port: {{ include "garam-connector.modelGatewayIssuePort" . }}
+    {{- end }}
+    {{- if $tools }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.toolProxy.namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" (dict "root" . "program" "tool-proxy") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.toolProxyIssuePort" . }}
     {{- end }}
     {{- include "garam-connector.dnsEgress" . | nindent 4 }}
     {{- include "garam-connector.apiServerEgress" . | nindent 4 }}

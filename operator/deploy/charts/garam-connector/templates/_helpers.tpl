@@ -21,6 +21,7 @@ ConfigMap names are its flags' defaults, which the manager's flags name too.
 {{- define "garam-connector.toolProxySigningSecret" -}}garam-tool-proxy-signing-key{{- end -}}
 {{- define "garam-connector.toolProxyServingSecret" -}}garam-tool-proxy-serving{{- end -}}
 {{- define "garam-connector.toolProxyTrustConfigMap" -}}garam-tool-proxy-trust{{- end -}}
+{{- define "garam-connector.toolProxyAudience" -}}garam-tool-proxy{{- end -}}
 {{- define "garam-connector.toolProxyPort" -}}8443{{- end -}}
 {{- define "garam-connector.toolProxyIssuePort" -}}8444{{- end -}}
 {{/* The label the Pod provider gives every workspace Pod (pkg/podworkspace). */}}
