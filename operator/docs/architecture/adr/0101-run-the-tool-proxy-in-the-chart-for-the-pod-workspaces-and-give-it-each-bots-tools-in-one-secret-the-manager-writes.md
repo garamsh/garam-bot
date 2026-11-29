@@ -30,7 +30,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
    - **Where it runs.** In a namespace of its own, `toolProxy.namespace`, which the chart renders as it renders the model gateway's: PodSecurity `restricted`, labelled with the release. It is a fifth program, `cmd/tool-proxy`, with its own ServiceAccount, Roles and NetworkPolicy. Its replicas, 2 by default, share its key and pair, so they run side by side.
    - **What it needs.** The bots' workspaces on. It is then the Pod workspaces' tool proxy, at `https://garam-tool-proxy.<proxy namespace>.svc`, and `workspaces.pod.toolProxyURL` is refused.
    - **Its two surfaces.** The tool surface is on the Service's port 443, to the proxy's 8443. The issue surface is apart, on 8444, so the network keeps it to the connector (decision 8).
-   - **Its availability.** A TCP probe of 8443 for readiness and liveness.
+   - **Its availability.** A TCP probe of 8443 for readiness and liveness, and a PodDisruptionBudget of one replica available.
    - **naru Machines.** They run outside the cluster, and the chart opens no inbound path (ADR 0091 decision 4). So they still reach a proxy the installer names, `workspaces.naru.toolProxyURL`.
 2. **A Bot's whole view at the proxy is one Secret, which the manager writes into the proxy's namespace.**
    - **Its name** is `garam-tools-<Bot UID>`, so a Bot recreated under its name is another Bot.

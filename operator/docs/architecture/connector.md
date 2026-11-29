@@ -193,7 +193,7 @@ These follow [ADR 0099](adr/0099-serve-every-bots-process-its-workspace-from-the
   - **What it reaches.** The tools' servers and issuers (`toolProxy.egress`), DNS and the API server. It connects to no address of the cluster's own ranges, `toolProxy.ownRanges`, which the chart requires, beside the ranges interface 8's SEC-4 refuses, unless `toolProxy.allowedRanges` names it.
   - **Probes.** A TCP probe of 8443 for readiness, which opens once the proxy serves a pair, and for liveness, which restarts a replica that stops accepting for a minute.
   - **naru Machines** still reach a proxy the installer names, `workspaces.naru.toolProxyURL`, since the chart opens no inbound path.
-  - **Replicas.** Each holds its own limits, as the gateway's do.
+  - **Replicas.** Each holds its own limits, as the gateway's do. A PodDisruptionBudget keeps one of them available.
 - **Limits.**
   - **Per Bot.** Each Bot has a bucket of 20 calls that reach a provider or an issuer, refilled one every 3 seconds, answered 429 past it to that Bot alone. It is taken before the call's first provider call, so a call past it asks no provider. A read of the workspace takes nothing, and a renewal is two calls.
   - **Per instance.** Each instance has a bucket of 30 requests, refilled one a second, taken right after the credential verifies, before any Pod is read.

@@ -42,7 +42,7 @@ helm install garam operator/deploy/charts/garam-connector --namespace garam-syst
   - **Its egress** to the tools' servers and issuers defaults to any address on 443 (`toolProxy.egress`). The proxy itself connects to no address of `toolProxy.ownRanges`, nor of the ranges interface 8 refuses, unless `toolProxy.allowedRanges` names it.
   - **A naru Machine cannot reach it.** `workspaces.naru.toolProxyURL` still names a proxy of yours outside the cluster.
   - **`helm uninstall` keeps the proxy's namespace, signing key, serving certificate, roots and tool Secrets** (`garam-tool-proxy-signing-key`, `garam-tool-proxy-serving`, `garam-tool-proxy-trust`). Delete the namespace by hand to start clean.
-  - **Each replica holds its own limits**, as the gateway's do.
+  - **Each replica holds its own limits**, as the gateway's do. A PodDisruptionBudget keeps one replica up through a node's drain.
 - **Do not install with `--take-ownership`.** It adopts another release's claim of a watched namespace (`connector.md` §Declarations and ownership).
 
 ## Checks

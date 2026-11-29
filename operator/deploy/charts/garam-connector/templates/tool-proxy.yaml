@@ -198,6 +198,20 @@ spec:
           securityContext:
             {{- include "garam-connector.containerSecurity" . | nindent 12 }}
 ---
+# One replica stays up through a voluntary disruption, a node's drain among them.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+---
 # The Service the serving certificate is issued for: its tool surface on 443, which the Pod workspaces
 # reach, and its issue surface apart on its own port, which the connector alone reaches (T-2).
 apiVersion: v1

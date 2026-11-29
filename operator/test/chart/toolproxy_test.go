@@ -11,6 +11,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -148,6 +149,11 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 	if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.String() != httpsPort ||
 		probe.PeriodSeconds != 10 || probe.FailureThreshold != 6 {
 		t.Errorf("the proxy's liveness probe = %+v, want a TCP probe of its https port, failing after a minute", probe)
+	}
+	budget := named[policyv1.PodDisruptionBudget](t, on, "PodDisruptionBudget", proxyNamespace, proxyName)
+	if budget.Spec.MinAvailable == nil || budget.Spec.MinAvailable.String() != "1" || budget.Spec.Selector == nil ||
+		fmt.Sprint(budget.Spec.Selector.MatchLabels) != fmt.Sprint(proxy.Spec.Selector.MatchLabels) {
+		t.Errorf("the proxy's PodDisruptionBudget = %+v, want one of its Pods available at least", budget.Spec)
 	}
 
 	service := named[corev1.Service](t, on, "Service", proxyNamespace, proxyService)
