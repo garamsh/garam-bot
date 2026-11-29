@@ -36,6 +36,9 @@ type Options struct {
 	// WorkspaceCredentialFile holds the place's credential naming the bot for interface 7, read again
 	// for each request. Empty, or for a Bot with no attachment, the bot runs with no workspace.
 	WorkspaceCredentialFile string
+	// ToolSubjectDir holds the bot's own token for each federated tool of its workspace, a file named
+	// by the tool, read again for each session tokens call (TOK-1). Empty, the call carries none.
+	ToolSubjectDir string
 	// InboxDir is the directory of message files the bot's workspace is given tasks from, one task per
 	// file, until G4. Empty, its session is opened and given no task.
 	InboxDir string
@@ -191,7 +194,7 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 	if o.WorkspaceCredentialFile != "" && len(bot.Spec.Workspaces) > 0 {
 		space, err = NewWorkspace(WorkspaceConfig{
 			URL: o.ConnectorURL, TrustFile: o.ConnectorTrustFile, CredentialFile: o.WorkspaceCredentialFile,
-			Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep,
+			SubjectDir: o.ToolSubjectDir, Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep,
 		})
 		if err != nil {
 			return nil, nil, err

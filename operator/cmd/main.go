@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -32,7 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
+	bottokenkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
 	"github.com/garamsh/garam-bot/operator/internal/controller"
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -102,6 +106,17 @@ func main() {
 	flag.StringVar(&bots.toolCredentialsNamespace, "tool-credentials-namespace", "",
 		"The namespace the manager copies each Bot's tool Secret and tool catalog into for the chart's tool proxy. "+
 			"Unset where the proxy is off: no Bot's tools are then copied.")
+	flag.Func("api-audience",
+		"An audience the API server accepts beyond its ServiceAccount issuer, once per audience: each other "+
+			"--api-audiences. No Bot's Pod is given a subject for a federated tool of one, nor of an audience of "+
+			"the place's own services (operator ADR 0106). It matches the connector's --api-audience.",
+		func(audience string) error {
+			if audience == "" {
+				return errors.New("an empty audience")
+			}
+			bots.apiAudiences = append(bots.apiAudiences, audience)
+			return nil
+		})
 	flag.StringVar(&bots.mailbox.URL, "mailbox-url", "",
 		"garam's machine listener as a Bot's Pod dials it, which a garam-owned Bot long-polls its mailbox at for its "+
 			"tasks. Unset gives a garam-owned Bot no task. Given with mailbox-origin and garam-root-configmap.")
@@ -288,6 +303,7 @@ func servedKinds(config *rest.Config) (served, error) {
 type botOptions struct {
 	image, watchNamespaces, releaseNamespace, releaseName, connectorURL, trustConfigMap, audience string
 	workspaceAudience, toolCredentialsNamespace                                                   string
+	apiAudiences                                                                                  []string
 	mailbox                                                                                       controller.Mailbox
 }
 
@@ -372,11 +388,30 @@ func setupBots(mgr ctrl.Manager, bots botOptions) error {
 	return r.SetupWithManager(mgr)
 }
 
+// toolAudiences are the audiences the place's own services accept, as the connector reads them too:
+// interface 7's, interface 6's, the model gateway's, the tool proxy's, and the API server's
+// --api-audiences. No Bot's Pod is given a subject for a federated tool of one (TOK-1, ADR 0106).
+func toolAudiences(bots botOptions) []string {
+	return ownaudience.Of(bots.workspaceAudience, bots.audience, bots.apiAudiences)
+}
+
 // setupTools has r copy each Bot's tools into the tool credentials' namespace, and adds the sweep of a
 // removed Bot's. Both read that namespace, and a secretRef tool's Secret, live, so the manager caches
 // no Secret (operator ADR 0101 decisions 3 and 4).
 func setupTools(mgr ctrl.Manager, r *controller.BotReconciler, bots botOptions) error {
-	r.Tools = &controller.Tools{Namespace: bots.toolCredentialsNamespace, Reader: mgr.GetAPIReader()}
+	kube, err := kubernetes.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("the API server's client: %w", err)
+	}
+	keys := bottokenkube.Keys{Kube: kube}
+	r.Tools = &controller.Tools{
+		Namespace: bots.toolCredentialsNamespace, Reader: mgr.GetAPIReader(),
+		Audiences: toolAudiences(bots),
+		Issuer: func(ctx context.Context) (string, error) {
+			issuer, err := keys.Keys(ctx)
+			return issuer.URL, err
+		},
+	}
 	var watched map[string]bool
 	if bots.watchNamespaces != "" {
 		watched = map[string]bool{}

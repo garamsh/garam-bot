@@ -10,6 +10,8 @@ import (
 	"slices"
 
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
+
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 )
 
 // maxTokensBody bounds the session tokens call's body: a subject of MaxSubjectBytes for each of the
@@ -35,32 +37,20 @@ func (s *service) toolsOf(ctx context.Context, c caller, t target) ([]PlaceTool,
 	if err != nil {
 		return nil, fmt.Errorf("read the Bot's tools at its tool proxy: %w", err)
 	}
-	own, err := s.ownAudiences(ctx)
+	issuer, err := s.credentials.issuerURL(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read the API server's issuer: %w", err)
 	}
+	own := append([]string{s.cfg.Audience}, s.cfg.PlaceAudiences...)
 	tools := make([]PlaceTool, 0, len(held))
 	for _, tool := range held {
-		if slices.Contains(c.declared.Tools, tool.Name) && (tool.Audience == "" || !own[tool.Audience]) {
+		if slices.Contains(c.declared.Tools, tool.Name) &&
+			(tool.Audience == "" || !ownaudience.Holds(own, issuer, tool.Audience)) {
 			tools = append(tools, tool)
 		}
 	}
 	slices.SortFunc(tools, func(a, b PlaceTool) int { return cmp.Compare(a.Name, b.Name) })
 	return tools, nil
-}
-
-// ownAudiences are the audiences a service of the place's own accepts: this server's, the place's
-// others', and the API server's issuer, which its --api-audiences default to (TOK-1).
-func (s *service) ownAudiences(ctx context.Context) (map[string]bool, error) {
-	issuer, err := s.credentials.issuerURL(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the API server's issuer: %w", err)
-	}
-	own := map[string]bool{s.cfg.Audience: true, issuer: true}
-	for _, audience := range s.cfg.PlaceAudiences {
-		own[audience] = true
-	}
-	return own, nil
 }
 
 // tokensRequest reads the session tokens call's body: none, {} or TokensRequest, each subject naming a

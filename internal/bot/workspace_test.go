@@ -597,3 +597,110 @@ func selfSignedRoot(t *testing.T) string {
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
+
+// subjectsBot places mira with the attachment and the federated tool docs of audience, starts an
+// instance of her, and answers her UID, the instance and a credential file naming it.
+func (p *place) subjectsBot(audience string) (string, string, string) {
+	p.t.Helper()
+	var placed reference.BotAnswer
+	p.fixture(&placed, "bot", team, "mira", "--attachment", attachment, "--federated-tool", "docs="+audience)
+	var started reference.InstanceAnswer
+	p.fixture(&started, "instance", team, "mira")
+	file := filepath.Join(p.t.TempDir(), "credential")
+	p.credential(file, started.Instance)
+	return placed.UID, started.Instance, file
+}
+
+// driveSubjects runs a Workspace of mira's attachment at p, its subjects read from dir, until the test
+// ends.
+func driveSubjects(t *testing.T, p *place, credentialFile, dir string) (*bot.Workspace, *reported) {
+	t.Helper()
+	key, err := bot.NewKey()
+	require.NoError(t, err)
+	w, err := bot.NewWorkspace(bot.WorkspaceConfig{
+		URL: p.url, TrustFile: filepath.Join(p.dir, reference.TrustFile), CredentialFile: credentialFile,
+		SubjectDir: dir, Attachment: attachment, Key: key, Sleep: (&sleeps{}).sleep,
+	})
+	require.NoError(t, err)
+	r := &reported{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, r.add)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return w, r
+}
+
+func TestWorkspace_SendsEachFederatedToolsSubjectFromItsFileAndWaitsWhileItHasNone(t *testing.T) {
+	const audience = "https://docs.example"
+	p := startPlace(t)
+	uid, instance, credential := p.subjectsBot(audience)
+	dir := t.TempDir()
+	w, r := driveSubjects(t, p, credential, dir)
+
+	require.Eventually(t, func() bool { return w.Status().WaitingForGateway }, 10*time.Second, 5*time.Millisecond,
+		"with no subject's file the call carries none, and the tool waits")
+	assert.False(t, p.file(uid, bot.ModelTokenPath).Exists)
+
+	subject := filepath.Join(dir, "docs")
+	p.credential(subject, instance, "--audience", audience)
+
+	writtenAt(t, w)
+	_, ready := w.Session()
+	assert.True(t, ready, "the session's tokens are written once the subject is sent")
+	assert.False(t, w.Status().WaitingForGateway)
+	read, err := os.ReadFile(subject)
+	require.NoError(t, err)
+	for _, reported := range r.all() {
+		assert.NotContains(t, reported, strings.TrimSpace(string(read)), "no subject reaches an error")
+	}
+}
+
+func TestWorkspace_SendsNoSubjectWithNoSubjectDirectoryOrForAToolOfNoFederation(t *testing.T) {
+	const audience = "https://docs.example"
+	p := startPlace(t)
+	_, instance, credential := p.subjectsBot(audience)
+	dir := t.TempDir()
+	p.credential(filepath.Join(dir, "docs"), instance, "--audience", audience)
+	w, _ := driveSubjects(t, p, credential, "")
+
+	require.Eventually(t, func() bool { return w.Status().WaitingForGateway }, 10*time.Second, 5*time.Millisecond,
+		"with no subject directory the call carries no subject")
+
+	// A tool the workspace does not name federated is sent no subject, which the place would refuse.
+	q := startPlace(t)
+	_, other, plain := q.bot()
+	plainDir := t.TempDir()
+	q.credential(filepath.Join(plainDir, tool), other, "--audience", audience)
+	v, _ := driveSubjects(t, q, plain, plainDir)
+	writtenAt(t, v)
+	assert.Empty(t, v.Status().Refusal)
+}
+
+func TestRun_SendsTheSubjectsOfItsToolSubjectDirectory(t *testing.T) {
+	const audience = "https://docs.example"
+	p := startPlace(t)
+	_, instance, credential := p.subjectsBot(audience)
+	dir := t.TempDir()
+	p.credential(filepath.Join(dir, "docs"), instance, "--audience", audience)
+	f := newFiles(t)
+	writeFile(t, f.bot, miraWithAWorkspace)
+	o := options(f)
+	o.ConnectorURL, o.ConnectorTrustFile = p.url, filepath.Join(p.dir, reference.TrustFile)
+	o.WorkspaceCredentialFile, o.ToolSubjectDir = credential, dir
+	stop := runInBackground(t, o)
+	defer func() { require.NoError(t, stop()) }()
+
+	// The federated tool waits for want of a subject unless the directory reaches the workspace.
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(f.status)
+		var status bot.Status
+		return err == nil && json.Unmarshal(data, &status) == nil && status.Workspace != nil &&
+			!status.Workspace.TokensWrittenAt.IsZero()
+	}, 10*time.Second, 10*time.Millisecond, "the session's tokens are written with the subject sent")
+}

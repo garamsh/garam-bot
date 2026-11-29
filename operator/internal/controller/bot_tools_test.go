@@ -17,6 +17,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/toolsecret"
 )
@@ -31,6 +32,11 @@ const (
 	docsTool          = "docs"
 	wikiTool          = "wiki"
 	trackerTool       = "tracker"
+	garamTool         = "garam-tool"
+	// toolIssuer is the API server's ServiceAccount issuer, and toolAPIAudience another audience it
+	// accepts.
+	toolIssuer      = "https://issuer.example"
+	toolAPIAudience = "api"
 )
 
 // The kinds of the tool writes a recordingClient records.
@@ -51,7 +57,11 @@ func toolsNamespace() {
 // withTools gives r the tool credentials' namespace, its writes recorded in written.
 func withTools(r *BotReconciler, written *toolWrites) *BotReconciler {
 	toolsNamespace()
-	r.Tools = &Tools{Namespace: toolCredentialsNS, Reader: k8sClient}
+	r.Tools = &Tools{
+		Namespace: toolCredentialsNS, Reader: k8sClient,
+		Audiences: ownaudience.Of(botWorkspaceAud, botConnectorAudien, []string{toolAPIAudience}),
+		Issuer:    func(context.Context) (string, error) { return toolIssuer, nil },
+	}
 	r.Client = recordingClient{Client: r.Client, written: written}
 	return r
 }
@@ -227,7 +237,7 @@ var _ = Describe("Bot tools", func() {
 			secretRefTool("wrong-bot", "wrong-bot/token"),
 			secretRefTool("no-opt-in", "no-opt-in/token"),
 			secretRefTool("absent", "absent/token"),
-			botv1.ToolPermission{Name: "garam-tool", Server: "https://garam.example/mcp"},
+			botv1.ToolPermission{Name: garamTool, Server: "https://garam.example/mcp"},
 		)
 		r := withTools(newBotReconciler(), &toolWrites{})
 		reconcileBot(r, bot)
@@ -245,7 +255,7 @@ var _ = Describe("Bot tools", func() {
 			docsTool: toolsecret.ModeFederated, trackerTool: toolsecret.ModeSecretRef,
 			"wrong-server": toolsecret.ModeSecretRef, "wrong-bot": toolsecret.ModeSecretRef,
 			"no-opt-in": toolsecret.ModeSecretRef,
-			"absent":    toolsecret.ModeSecretRef, "garam-tool": toolsecret.ModeGaram,
+			"absent":    toolsecret.ModeSecretRef, garamTool: toolsecret.ModeGaram,
 		}))
 		Expect(credentials).To(Equal(map[string]string{trackerTool: toolCredential}))
 		Expect(secret.Data).To(HaveKeyWithValue("credential-tracker", []byte(toolCredential)), "the credential is copied trimmed")

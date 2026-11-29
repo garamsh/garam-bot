@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/garamsh/garam-bot/operator/internal/controller"
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 )
 
 // TestServedKinds_FindsTheReconciledKindsTheAPIServerServes runs discovery against an API server that
@@ -193,5 +194,24 @@ func TestRootCacheOptions_ReadsGaramsRootAlone(t *testing.T) {
 	if selector := options.DefaultNamespaces["garam-system"].FieldSelector; selector == nil ||
 		selector.String() != "metadata.name=garam-root" {
 		t.Errorf("the release namespace is cached by %v, want garam's root alone", selector)
+	}
+}
+
+// TestToolAudiences_AreTheSharedSetTheConnectorReadsToo checks the manager refuses the audiences the
+// connector does: the shared set, read from the same flags' values (operator ADR 0106).
+func TestToolAudiences_AreTheSharedSetTheConnectorReadsToo(t *testing.T) {
+	const apiAudience = "api"
+	bots := botOptions{
+		audience: "garam-connector", workspaceAudience: "garam-workspace", apiAudiences: []string{apiAudience},
+	}
+
+	got := toolAudiences(bots)
+
+	want := []string{"garam-workspace", "garam-connector", "garam-model-gateway", "garam-tool-proxy", apiAudience}
+	if !slices.Equal(got, want) {
+		t.Errorf("toolAudiences = %v, want %v", got, want)
+	}
+	if shared := ownaudience.Of("garam-workspace", "garam-connector", []string{apiAudience}); !slices.Equal(got, shared) {
+		t.Errorf("toolAudiences = %v, want the shared set %v", got, shared)
 	}
 }

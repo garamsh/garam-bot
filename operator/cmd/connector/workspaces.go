@@ -20,9 +20,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
@@ -267,11 +267,11 @@ func placesOf(
 	return places, nil
 }
 
-// placeAudiences are the audiences the place's other services accept, beside interface 7's own: the bot
-// token server's, the model gateway's, the tool proxy's, and the API server's --api-audiences. A
-// federated tool of one is held unavailable (TOK-1).
+// placeAudiences are the audiences the place's own services accept, as the manager reads them too:
+// interface 7's, the bot token server's, the model gateway's, the tool proxy's, and the API server's
+// --api-audiences. A federated tool of one is held unavailable (TOK-1).
 func placeAudiences(o workspaceOptions, env workspaceEnv) []string {
-	return append([]string{env.botTokenAudience, modelgateway.Audience, interface8.Audience}, o.apiAudiences...)
+	return ownaudience.Of(o.audience, env.botTokenAudience, o.apiAudiences)
 }
 
 // toolIssuerOf is the Pod place's tool issuer, over the chart's tool proxy, or nil where it has none.

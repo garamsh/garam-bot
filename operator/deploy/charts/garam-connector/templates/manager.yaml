@@ -51,6 +51,11 @@ spec:
             {{- if include "garam-connector.toolProxyOn" . }}
             # Each Bot's tools are copied for the chart's tool proxy (operator ADR 0101 decision 2).
             - --tool-credentials-namespace={{ .Values.toolProxy.credentialsNamespace }}
+            # No Bot's Pod is given a subject for a federated tool of an audience the connector holds
+            # unavailable (operator ADR 0106).
+            {{- range .Values.toolProxy.apiAudiences }}
+            - --api-audience={{ . }}
+            {{- end }}
             {{- end }}
             {{- if .Values.connector.enabled }}
             # Every Bot reaches the connector for its workspace, and a garam-owned one for its token
