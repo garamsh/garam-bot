@@ -71,12 +71,21 @@ Governs the runtime that runs one Bot, and the host of several Bots it is decide
   - `bot`: namespace, name and generation;
   - `token`: when the token held was obtained (`obtainedAt`) and when it expires (`expiresAt`), both absent before the first, and whether the latest attempt failed (`stale`). It is absent for a bot with no garam identity.
   - `workspace`: the `attachment`, its `phase` and `reason` as the connector last answered, `waitingForGateway`, when the session's tokens were last written (`tokensWrittenAt`), and the code of the latest refusal (`refusal`). It is absent for a bot with no workspace.
+  - `availability`: whether the bot can take a message now (`available`), why not (`reason`) and the process's time of its last change of either (`since`), for every bot with or without a workspace or a garam identity (ADR 0046 decision 2).
   - `session`: the session's `state`, the `reason` no task runs where none can (`waitingForWorkspace`, `harnessMismatch`, `adapterUnavailable` or `messageSourceUnavailable`), the last task's `id` and `outcome` (`lastTask`), and how many messages were `completed`, `failed`, `stopped` and `rejected`. It is absent for a bot with no workspace.
 - **`garam-bot status`** prints the status file as it holds it, with `--status-file` as `run` has it, and fails where there is none. The image holds no shell to read the file with, so `kubectl exec <pod> -- /garam-bot status` is how it is read from outside the Pod (garam-bot-operator ADR 0104).
 - **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's liveness probe and, until the host of several Bots is built, its readiness probe, which `garam-bot probe --hosting` then becomes (ADR 0047 decision 3). The kubelet reports the answer on the Pod, and nothing dials the container.
 - **A failed start** exits 1 and writes `<Reason>: <message>` to `--termination-log`, `/dev/termination-log` by default, which the kubelet reports as the container's termination message. `Reason` is `BotInvalid` or `Failed`, the second for a start the first does not name, such as a `--connector-url` without its files.
 - **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from the host's interface 9 reports (ADR 0046 decision 3, ADR 0047 decision 4).
-- **Availability (ADR 0046, garam-bot#1350, not built yet).** `run` will write `availability` in the status file: `available`, the `reason` it cannot take a message, one of interface 1's STA-2 reasons, and `since`, the process's time of its last change. `garam-bot probe --available` will exit 0 only while it is available and the heartbeat is at most 30 seconds old, for a manager outside garam-bot. `garam-bot probe` stays the Pod's liveness probe.
+- **Availability (ADR 0046 decision 2).** `reason` is one of interface 1's STA-2 reasons the process can know, the first that holds in this order:
+  - `Stopped`, once SIGTERM has stopped the bot;
+  - `NoWorkspace`, for a bot the process runs with no workspace;
+  - `NoMessageSource`, for one with neither a mailbox nor an inbox;
+  - `WaitingForGateway`, where the session's reason is `waitingForWorkspace` and the workspace waits for the place's gateway, otherwise `WaitingForWorkspace`, `HarnessMismatch`, `AdapterUnavailable` or `MessageSourceUnavailable` for the session's reason of that name;
+  - `Starting`, while the session has no state yet;
+  - `Available`, while the session is open and no reason is set, working on a task included.
+
+  `garam-bot probe --available` exits 0 only while `available` is true and the heartbeat is at most 30 seconds old, and prints the reason otherwise, a status that states none included. `garam-bot probe` keeps its meaning and stays the Pod's liveness probe. This is the form for a host of one bot, at `--status-file`; the host of several bots writes each bot's `availability` in its own status file and takes `--bot NAME` (ADR 0047 decision 3), which garam-bot#1355 builds.
 
 ### A host of several Bots
 
