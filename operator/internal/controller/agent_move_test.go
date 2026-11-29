@@ -259,7 +259,7 @@ var _ = Describe("Memory move", func() {
 		reconcileOnce(name)
 		Expect(phaseOf(target)).To(Equal(movePhaseVerified))
 		Expect(containerOf(statefulSetFor(name).Spec.Template.Spec, agentContainerName).Args).
-			NotTo(ContainElement(sherlockRequireStoreFlag), "the flag is rendered only once the copy is in use")
+			NotTo(ContainElement(inHouseRequireStoreFlag), "the flag is rendered only once the copy is in use")
 
 		By("switching: the StatefulSet whose template makes the source claim is replaced, keeping its claims")
 		reconcileOnce(name)
@@ -272,7 +272,7 @@ var _ = Describe("Memory move", func() {
 		Expect(claimTemplate(statefulSet, stateVolumeName)).To(BeNil())
 		Expect(stateVolumeClaim(name)).To(Equal(target))
 		Expect(statefulSet.Spec.Replicas).To(HaveValue(BeEquivalentTo(1)))
-		Expect(containerOf(statefulSet.Spec.Template.Spec, agentContainerName).Args).To(ContainElement(sherlockRequireStoreFlag))
+		Expect(containerOf(statefulSet.Spec.Template.Spec, agentContainerName).Args).To(ContainElement(inHouseRequireStoreFlag))
 		Expect(moveCondition(name).Reason).To(Equal(agentv1alpha1.ReasonMoveStarting))
 
 		By("settling the move only once the first Pod on the copy serves")
@@ -366,7 +366,7 @@ var _ = Describe("Memory move", func() {
 		setMove("move-imaged", "a")
 		agent := readAgent("move-imaged")
 		imaged := &AgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient, CopyImage: testCopyImage}
-		plan, err := imaged.reconcileMove(ctx, agent, true, agentTypeSherlock)
+		plan, err := imaged.reconcileMove(ctx, agent, true, agentTypeInHouse)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.hold).To(BeTrue())
 		_, exists := claimOf(targetClaimName(agent, "a"))
@@ -377,7 +377,7 @@ var _ = Describe("Memory move", func() {
 		setMove("move-unimaged", "a")
 		agent = readAgent("move-unimaged")
 		unimaged := &AgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient}
-		plan, err = unimaged.reconcileMove(ctx, agent, true, agentTypeSherlock)
+		plan, err = unimaged.reconcileMove(ctx, agent, true, agentTypeInHouse)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.hold).To(BeTrue())
 		Expect(meta.FindStatusCondition(agent.Status.Conditions, agentv1alpha1.ConditionMemoryMove).Reason).
@@ -514,7 +514,7 @@ var _ = Describe("Memory move", func() {
 		Expect(restored.Annotations).NotTo(HaveKey(movedToAnnotation))
 		Expect(stateVolumeClaim(name)).To(Equal(source.Name))
 		Expect(containerOf(statefulSetFor(name).Spec.Template.Spec, agentContainerName).Args).
-			NotTo(ContainElement(sherlockRequireStoreFlag))
+			NotTo(ContainElement(inHouseRequireStoreFlag))
 		expectStoppedForMove(name)
 		Expect(pod.UID).NotTo(BeEmpty())
 	})
@@ -542,7 +542,7 @@ var _ = Describe("Memory move", func() {
 		statefulSet := statefulSetFor(name)
 		Expect(claimTemplate(statefulSet, stateVolumeName)).To(BeNil())
 		Expect(stateVolumeClaim(name)).To(Equal(target))
-		Expect(containerOf(statefulSet.Spec.Template.Spec, agentContainerName).Args).To(ContainElement(sherlockRequireStoreFlag))
+		Expect(containerOf(statefulSet.Spec.Template.Spec, agentContainerName).Args).To(ContainElement(inHouseRequireStoreFlag))
 	})
 
 	It("holds the agent stopped while a Job of a move runs, even once the move is cleared", func() {

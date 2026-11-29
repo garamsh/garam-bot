@@ -130,7 +130,7 @@ var _ = Describe("Adapter control settings", func() {
 
 		By("the control: the agent mounts the whole state claim, at its own path")
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeSherlock.stateMountPath}))
+			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeInHouse.stateMountPath}))
 
 		By("the adapter mounting the state claim once, at the outbox's subPath, so no path of it reaches memory.db")
 		var adapterState []corev1.VolumeMount
@@ -139,8 +139,8 @@ var _ = Describe("Adapter control settings", func() {
 				adapterState = append(adapterState, mount)
 			}
 		}
-		Expect(adapterState).To(ConsistOf(HaveField("SubPath", agentTypeSherlock.outboxDir())))
-		Expect(agentTypeSherlock.outboxDir()).NotTo(Equal(filepath.Dir(agentTypeSherlock.memoryFile)))
+		Expect(adapterState).To(ConsistOf(HaveField("SubPath", agentTypeInHouse.outboxDir())))
+		Expect(agentTypeInHouse.outboxDir()).NotTo(Equal(filepath.Dir(agentTypeInHouse.memoryFile)))
 
 		By("no other long-running container mounting it: not the workspace")
 		Expect(containerOf(pod, workspaceContainerName).VolumeMounts).
@@ -152,7 +152,7 @@ var _ = Describe("Adapter control settings", func() {
 		Expect(outboxAt).To(SatisfyAll(BeNumerically(">=", 0), BeNumerically("<", adapterAt)))
 		Expect(pod.InitContainers[outboxAt].RestartPolicy).To(BeNil())
 		Expect(pod.InitContainers[outboxAt].Command).
-			To(Equal(makeOutboxCommand(outboxStateMountPath + "/" + agentTypeSherlock.outboxDir())))
+			To(Equal(makeOutboxCommand(outboxStateMountPath + "/" + agentTypeInHouse.outboxDir())))
 
 		By("the control root mounted into the adapter and its writer alone")
 		for _, container := range append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...) {
@@ -166,7 +166,7 @@ var _ = Describe("Adapter control settings", func() {
 	It("makes the outbox at its mode as the user that runs it where it is absent, and touches nothing where it exists", func() {
 		By("the control: an absent outbox is made, at 0770, owned by the user running the script")
 		fresh := GinkgoT().TempDir()
-		outbox := filepath.Join(fresh, agentTypeSherlock.outboxDir())
+		outbox := filepath.Join(fresh, agentTypeInHouse.outboxDir())
 		runOutboxCommand(outbox)
 		info, err := os.Stat(outbox)
 		Expect(err).NotTo(HaveOccurred())
@@ -176,10 +176,10 @@ var _ = Describe("Adapter control settings", func() {
 
 		By("an outbox that exists, with an entry and a store beside it, left as it was")
 		existing := GinkgoT().TempDir()
-		outbox = filepath.Join(existing, agentTypeSherlock.outboxDir())
+		outbox = filepath.Join(existing, agentTypeInHouse.outboxDir())
 		Expect(os.MkdirAll(outbox, 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(outbox, "entry.json"), []byte("{}"), 0o600)).To(Succeed())
-		store := filepath.Join(existing, agentTypeSherlock.memoryFile)
+		store := filepath.Join(existing, agentTypeInHouse.memoryFile)
 		Expect(os.WriteFile(store, []byte("store"), 0o600)).To(Succeed())
 		runOutboxCommand(outbox)
 		info, err = os.Stat(outbox)

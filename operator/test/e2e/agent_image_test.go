@@ -15,10 +15,10 @@ import (
 	"github.com/garamsh/garam-bot/operator/test/utils"
 )
 
-// agentImage is what the Agent under test runs. It is not sherlock's agent,
+// agentImage is what the Agent under test runs. It is not the in-house agent,
 // which the suite cannot run, but a stand-in built from test/e2e/agent-image:
-// its entrypoint accepts the command line this operator gives sherlock and
-// refuses one carrying no agent ID, as sherlock does, and then stays up. It
+// its entrypoint accepts the command line this operator gives the in-house agent and
+// refuses one carrying no agent ID, as the in-house agent does, and then stays up. It
 // keeps a shell the specs read the container through, and runs as the
 // non-root user the Pod names. That last part is not a detail: an image that
 // keeps root reads a root-owned file whatever mode it carries, which is how #31

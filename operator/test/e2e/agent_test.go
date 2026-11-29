@@ -18,7 +18,7 @@ import (
 const (
 	// agentTestNamespace holds the Agent under test and everything it produces,
 	// so that removing it removes all of them.
-	agentTestNamespace = "sherlock-e2e"
+	agentTestNamespace = "agent-e2e"
 
 	agentUnderTest    = "e2e-agent"
 	agentPod          = agentUnderTest + "-0"
@@ -33,7 +33,7 @@ const (
 
 	// unstartableImage names a host no registry can come to serve: .invalid is
 	// reserved for that (RFC 2606 section 2).
-	unstartableImage = "sherlock.invalid/agent:v0"
+	unstartableImage = "agent.invalid/agent:v0"
 
 	// credentialsToken is what the specs look for, and find nowhere in the
 	// agent's container: no file of it is mounted there and no variable carries
@@ -41,13 +41,15 @@ const (
 	credentialsToken = "e2e-token-6f1c9a"
 
 	// credentialsMountPath is where the agent reads the garam server root where
-	// its adapter is placed, and where an Agent with no adapter has nothing.
+	// its adapter is placed, and where an Agent with no adapter has nothing. Both
+	// paths are the removed in-house agent's (root ADR 0040) and go with it
+	// (garam-bot#1330).
 	credentialsMountPath = "/run/sherlock/credentials"
 	stateMountPath       = "/var/lib/sherlock"
 
-	// memoryDir is the directory sherlock keeps its store in, on the agent's
-	// state volume, and workspaceDir the one the workspace serves, on its own.
-	// Both are the operator's paths for the sherlock type, at the same mount.
+	// memoryDir is the directory the in-house agent keeps its store in, on the
+	// agent's state volume, and workspaceDir the one the workspace serves, on its
+	// own. Both are the operator's paths for the in-house type, at the same mount.
 	memoryDir    = stateMountPath + "/memory"
 	workspaceDir = stateMountPath + "/workspace"
 )
@@ -189,7 +191,7 @@ var _ = Describe("Agent workload", Ordered, func() {
 		By("waiting for the Pod to reach Running")
 		waitForAgentPod()
 
-		// The stand-in refuses to start without an agent ID, as sherlock does,
+		// The stand-in refuses to start without an agent ID, as the in-house agent does,
 		// so a running Pod already says one was passed; the log says which. An
 		// Agent a user wrote is started under its own name.
 		By("reading the agent ID the agent was started under")
@@ -304,7 +306,7 @@ var _ = Describe("Agent workload", Ordered, func() {
 		waitForAgentPod()
 
 		// The stand-in agent writes no store, so the agent makes the directory
-		// sherlock keeps its store in, and reads it back: without that, the
+		// the in-house agent keeps its store in, and reads it back: without that, the
 		// workspace failing to find it would say nothing.
 		By("making the memory directory on the agent's state volume, from the agent")
 		_, err := execInAgent("sh", "-ec",

@@ -32,7 +32,8 @@ const (
 // subPath, and no claim of its own. It carries what that operator's carried and
 // the replacement relies on: the Agent as its controller, whose deletion event
 // wakes the Agent; this operator's selector, so the next StatefulSet adopts its
-// Pod; and the writer fence's finalizer on its template (ADR 0042).
+// Pod; and the writer fence's finalizer on its template (ADR 0042). Its mount
+// paths are the removed in-house agent's (root ADR 0040).
 func sharedShapeStatefulSet(agentUID string) string {
 	return fmt.Sprintf(`
 apiVersion: apps/v1

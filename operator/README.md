@@ -1,6 +1,6 @@
 # garam-bot-operator
 
-Runs `sherlock` agents in a Kubernetes cluster for our own platform: a control service holds each agent's desired definition, and a manager reconciles it into a workload.
+Runs agents in a Kubernetes cluster for our own platform: a control service holds each agent's desired definition, and a manager reconciles it into a workload.
 
 ## Contents
 - Scope
@@ -32,7 +32,7 @@ Both binaries depend on `garam`. Each authenticates to it under a key `garam` is
 - **The manager** calls `garam`'s machine listener at `--garam-address`, and the control service at `--control-address`, presenting a token to each (`cmd/main.go`).
 - **The control service** calls `garam`'s machine listener at `--garam-machine-url`, presenting its own token (`cmd/control/main.go`, `internal/garammachine/`).
 
-It is not the agent: `sherlock` lives in a separate repository.
+It is not the agent. The in-house agent it was built for, of the `sherlock` type, was removed by root ADR 0040, and its type goes with it (`garamsh/garam-bot#1330`).
 
 ## Status
 

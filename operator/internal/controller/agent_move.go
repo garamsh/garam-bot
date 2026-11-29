@@ -82,8 +82,8 @@ const (
 )
 
 // moveManifestScript prints the digest of the stored state under a memory
-// directory, the way sherlock's snapshot procedure manifests it
-// (sherlock@b3c05c2:deploy/runtime-fixture/snapshot.sh:27-57): one line per
+// directory, the way the in-house agent's snapshot procedure manifests it
+// (garam-bot@b3c05c2:deploy/runtime-fixture/snapshot.sh:27-57): one line per
 // entry of the store and its outbox, its mode, owner and content hash, an
 // absent one named absent, and anything not a regular file or directory named
 // special.
@@ -371,8 +371,8 @@ func (r *AgentReconciler) beginMove(ctx context.Context, agent *agentv1alpha1.Ag
 }
 
 // drainedCleanly refuses a source whose last writer was not seen to exit 0 after
-// its drain: sherlock takes a consistent copy only from a writer positively
-// stopped (sherlock@b3c05c2:docs/architecture/deployment.md:265).
+// its drain: the in-house agent takes a consistent copy only from a writer positively
+// stopped (garam-bot@b3c05c2:docs/architecture/deployment.md:265).
 func drainedCleanly(source *corev1.PersistentVolumeClaim) *moveRefusal {
 	recorded, ok := source.Annotations[lastWriterAnnotation]
 	if !ok {

@@ -50,7 +50,7 @@ What this project publishes, where its output lands in a cluster, and who owns e
 
 - **Every published image is one `linux/amd64` manifest, and the digest a deployment carries is that manifest's** (ADR 0051, superseding ADR 0014's index digest). `make build-images` builds every image with `--platform=linux/amd64` and with buildx's default attestations off, so none is wrapped in an index, and the platform is stated here rather than pinned silently. The development images pushed by hand under `7c216469476d` on 2026-10-06 are the last of the old shape, buildx indexes.
 
-- **A release is published by the repository's `.github/workflows/operator-release.yml`**, on the push of an `operator/v*` tag and nothing else (ADR 0095), modelled on `garamsh/sherlock@b3c05c2:.github/workflows/release.yml`. In order, it:
+- **A release is published by the repository's `.github/workflows/operator-release.yml`**, on the push of an `operator/v*` tag and nothing else (ADR 0095), modelled on `garamsh/garam-bot@b3c05c2:.github/workflows/release.yml`. In order, it:
   - refuses a tag that is not `operator/v0.1.0-dev.N`, `operator/v0.1.0-rc.N` or `operator/v0.1.0`, or whose commit is not on `main`, before any credential, the tag check being `hack/releasetag`, which `hack/releaseversion` decides for it and for `hack/imageref`;
   - builds the images through `make build-images`, which pushes nothing;
   - then assumes the push role;
@@ -85,7 +85,7 @@ What this project publishes, where its output lands in a cluster, and who owns e
 
 ## Rationale
 
-That the reference is the digest with the tag beside it, and that the repository is immutable with a tag naming one commit, is [ADR 0014](adr/0014-the-image-repository-is-immutable-and-a-deployment-references-a-digest.md). It borrows the argument `sherlock` makes for its own four repositories (`sherlock@04ed05a:docs/architecture/adr/0020-immutable-image-repositories.md`), which names this project's repository only to exclude it, and states the ground on which the borrowed argument holds here — a different ground, because `sherlock` checks at build time that a tag names the tree it was built from and this project does not.
+That the reference is the digest with the tag beside it, and that the repository is immutable with a tag naming one commit, is [ADR 0014](adr/0014-the-image-repository-is-immutable-and-a-deployment-references-a-digest.md). It borrows the argument the in-house agent makes for its own four repositories (`garam-bot@04ed05a:docs/architecture/adr/0020-immutable-image-repositories.md`), which names this project's repository only to exclude it, and states the ground on which the borrowed argument holds here — a different ground, because the in-house agent checks at build time that a tag names the tree it was built from and this project does not.
 
 Which repository owns the value a deployment carries that reference in is [ADR 0017](adr/0017-an-unreconciled-environments-values-live-in-an-overlay-here.md), which supersedes [ADR 0013](adr/0013-the-base-carries-what-every-deployment-shares.md): the base keeps `controller:latest` as a replaceable name, the deploying overlay replaces it, and an environment nothing reconciles keeps that overlay here. That decides whose the value is; this document decides what it must look like.
 

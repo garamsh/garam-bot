@@ -17,7 +17,8 @@ type AgentSpec struct {
 	// — sherlock, claude-code and codex — and each maps to a different
 	// environment-variable prefix and a different per-type default. Unset
 	// defaults to sherlock, which is what every Agent before this field was
-	// already.
+	// already. sherlock is the in-house agent root ADR 0040 removed, and the
+	// value goes with it (garam-bot#1330).
 	//
 	// An unknown type is refused at admission; an admitted type that the
 	// controller has not yet learned to build is refused on reconcile, with
@@ -113,7 +114,7 @@ type AgentSpec struct {
 	Tools ToolSet `json:"tools,omitzero"`
 
 	// model is the chat model the agent answers with. Unset leaves the agent on
-	// its own default, which for sherlock is a scripted mock that answers
+	// its own default, which for the in-house agent is a scripted mock that answers
 	// nothing. The settings are delivered to the agent in its config file, and
 	// the key is delivered from the Secret apiKeySecretRef names, as an
 	// environment variable of the agent's container only.
@@ -195,12 +196,12 @@ type MemoryMoveSpec struct {
 
 // ModelSpec is the chat model an Agent answers with. Every field is required,
 // because a field left out would fall back to the agent's own default for it —
-// for sherlock, an OpenAI endpoint and model — and a key paired with another
+// for the in-house agent, an OpenAI endpoint and model — and a key paired with another
 // vendor's endpoint fails at the first request rather than here.
-// +kubebuilder:validation:XValidation:rule="self.provider == 'mock' || has(self.embedding)",message="embedding is required with a provider other than mock, because sherlock refuses to start without one"
+// +kubebuilder:validation:XValidation:rule="self.provider == 'mock' || has(self.embedding)",message="embedding is required with a provider other than mock, because the in-house agent refuses to start without one"
 type ModelSpec struct {
 	// provider is the wire protocol the endpoint speaks, in the agent's own
-	// words: for sherlock, openai-compatible or anthropic-compatible. It is
+	// words: for the in-house agent, openai-compatible or anthropic-compatible. It is
 	// delivered to the agent and read nowhere here.
 	// +required
 	// +kubebuilder:validation:MinLength=1

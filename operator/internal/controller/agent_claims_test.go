@@ -41,7 +41,7 @@ func sharedShape(name string) {
 	for i := range shared.Spec.Template.Spec.Containers {
 		if shared.Spec.Template.Spec.Containers[i].Name == workspaceContainerName {
 			shared.Spec.Template.Spec.Containers[i].VolumeMounts = []corev1.VolumeMount{
-				{Name: stateVolumeName, MountPath: agentTypeSherlock.stateMountPath},
+				{Name: stateVolumeName, MountPath: agentTypeInHouse.stateMountPath},
 			}
 		}
 	}
@@ -138,13 +138,13 @@ var _ = Describe("Agent claims", func() {
 
 		By("the control: the agent mounts the state claim where its memory path points")
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeSherlock.stateMountPath}))
+			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeInHouse.stateMountPath}))
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).
 			NotTo(ContainElement(HaveField("Name", workspaceVolumeName)))
 
 		By("the workspace mounting its own claim at that path, and no container but the agent mounting state")
 		Expect(containerOf(pod, workspaceContainerName).VolumeMounts).To(ConsistOf(
-			corev1.VolumeMount{Name: workspaceVolumeName, MountPath: agentTypeSherlock.stateMountPath}))
+			corev1.VolumeMount{Name: workspaceVolumeName, MountPath: agentTypeInHouse.stateMountPath}))
 		for _, container := range append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...) {
 			if container.Name != agentContainerName {
 				Expect(container.VolumeMounts).NotTo(ContainElement(HaveField("Name", stateVolumeName)), container.Name)

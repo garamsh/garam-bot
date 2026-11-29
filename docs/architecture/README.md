@@ -38,6 +38,8 @@ The code ships one binary, `garam-bot`, with subcommands `run` (one Bot of inter
 
 ### Decision log
 
+A record and a title below that say `sherlock` name this repository and its in-house agent by their names at the time: the repository is `garam-bot` now, and the agent was removed by ADR 0040.
+
 - `0001` — go stack and single-module layout
 - `0002` — per-agent memory in a single SQLite file
 - `0003` — secret-free execution domain

@@ -71,14 +71,14 @@ func TestImages_ReportIsStoredForTheControllerInItsOrganizationAtTheTimeItArrive
 	e := newEnv(t)
 	reportedAt := e.clock.Now()
 	status := e.reportImages(t, e.withToken, `{"images": [
-		{"name": "agent", "ref": "registry.example/sherlock:1.2.0@`+imageDigest+`", "digest": "`+imageDigest+`"},
+		{"name": "agent", "ref": "registry.example/agent:1.2.0@`+imageDigest+`", "digest": "`+imageDigest+`"},
 		{"name": "copy", "ref": "busybox:stable-musl"}]}`)
 	require.Equal(t, http.StatusNoContent, status)
 
 	o := e.operatorOf(t)
 	sha := imageDigest
 	assert.Equal(t, []definition.OperatorImage{
-		{Name: "agent", Ref: "registry.example/sherlock:1.2.0@" + imageDigest, Digest: &sha},
+		{Name: "agent", Ref: "registry.example/agent:1.2.0@" + imageDigest, Digest: &sha},
 		{Name: "copy", Ref: "busybox:stable-musl"},
 	}, o.Images)
 	require.NotNil(t, o.ReportedAt)

@@ -10,19 +10,19 @@ import (
 var unimplementedAgentTypes = []string{"claude-code", "codex"}
 
 var _ = Describe("Agent type descriptors", func() {
-	It("refuses a descriptor with only some fields filled, and accepts sherlock's", func() {
+	It("refuses a descriptor with only some fields filled, and accepts the in-house agent's", func() {
 		// The control: every field set, which is what the refusals below differ
 		// from in one field each.
-		Expect(agentTypeSherlock.implemented()).To(BeTrue())
+		Expect(agentTypeInHouse.implemented()).To(BeTrue())
 
-		onlyWhatADR0025Named := agentTypeDescriptor{configFile: agentTypeSherlock.configFile}
+		onlyWhatADR0025Named := agentTypeDescriptor{configFile: agentTypeInHouse.configFile}
 		Expect(onlyWhatADR0025Named.implemented()).To(BeFalse())
 
-		noRenderer := agentTypeSherlock
+		noRenderer := agentTypeInHouse
 		noRenderer.renderConfig = nil
 		Expect(noRenderer.implemented()).To(BeFalse())
 
-		noExecUser := agentTypeSherlock
+		noExecUser := agentTypeInHouse
 		noExecUser.execUserVariable = ""
 		Expect(noExecUser.implemented()).To(BeFalse())
 	})
@@ -31,7 +31,7 @@ var _ = Describe("Agent type descriptors", func() {
 		for _, specType := range []string{"", agentTypeDefault} {
 			descriptor, ok := resolveAgentType(specType)
 			Expect(ok).To(BeTrue(), "type %q", specType)
-			Expect(descriptor.stateMountPath).To(Equal(agentTypeSherlock.stateMountPath), "type %q", specType)
+			Expect(descriptor.stateMountPath).To(Equal(agentTypeInHouse.stateMountPath), "type %q", specType)
 		}
 
 		for _, specType := range unimplementedAgentTypes {

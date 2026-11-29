@@ -489,7 +489,7 @@ docker-build-tool-proxy: ## Build docker image with the tool proxy.
 # image, so the digest a deployment pins names the image itself. It is set in the
 # environment rather than as `--provenance=false --sbom=false` because a builder
 # that does not know it ignores it, where the flags fail the build — the reasoning
-# sherlock@b3c05c2:Makefile records for its own target.
+# garam-bot@b3c05c2:Makefile records for its own target.
 REVISION ?= $(shell git rev-parse HEAD 2>/dev/null)
 IMAGE_PLATFORM = linux/amd64
 
