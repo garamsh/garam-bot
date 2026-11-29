@@ -14,8 +14,6 @@ type Case struct {
 	Admit bool
 	// WantSpec, when set, is the admitted spec as JSON.
 	WantSpec string
-	// Pending, when set, says why the case cannot run yet; the case is skipped.
-	Pending string
 }
 
 const header = "apiVersion: bot.garam.sh/v1alpha1\n"
@@ -164,8 +162,6 @@ func Cases() []Case {
 			Manifest: secrets(strings.Repeat("a", 254) + "/ssh")},
 		{Requirement: "SEC-1", Name: "a key over 253 characters is refused",
 			Manifest: secrets("deploy-key/" + strings.Repeat("k", 254))},
-		{Requirement: "SEC-2", Name: "a reference resolves in the object's namespace",
-			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},
 
 		{Requirement: "TOOL-1", Name: "a tool by secretRef is admitted", Admit: true,
 			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token")},
@@ -230,22 +226,7 @@ func Cases() []Case {
 		{Requirement: "TOOL-1", Name: "a scope with a quote is refused",
 			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: a, scope: \"repo\\\"\"}")},
 
-		{Requirement: "TOOL-2", Name: "a tool's credential reaches its server alone",
-			Pending: "a reader suite; the first reader is the tool proxy at a place, interface 8"},
-		{Requirement: "TOOL-2", Name: "a secretRef whose Secret does not opt in for the tool's server and the Bot holds the tool unavailable",
-			Pending: "a reader suite; the first reader is the cluster's manager, which copies the value for the tool proxy (garam-bot#1213)"},
-		{Requirement: "TOOL-2", Name: "a federated tool naming an audience of the place's own services is held unavailable",
-			Pending: "a reader suite; the first reader is the cluster's manager, which mounts the subject (garam-bot#1213)"},
-
-		{Requirement: "WS-1", Name: "a second Exclusive claim on a Workspace does not attach it",
-			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},
-		{Requirement: "VER-2", Name: "a reader does not act on an enum value it does not know",
-			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},
-
 		{Requirement: "OWN-4", Name: "a malformed ownership marker does not refuse the object", Admit: true,
 			Manifest: strings.Replace(bot(""), "{name: mira}", "{name: mira, labels: {bot.garam.sh/managed-by: garam}}", 1)},
-
-		{Requirement: "STA-1", Name: "Running is True while the bot's process runs",
-			Pending: "a runner suite: the manager that writes the condition from the runtime's status contract is garam-bot-operator's Bot reconciler"},
 	}
 }

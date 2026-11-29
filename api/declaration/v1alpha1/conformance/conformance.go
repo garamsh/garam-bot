@@ -26,9 +26,6 @@ func Run(t *testing.T, admitter Admitter) {
 	t.Helper()
 	for _, c := range Cases() {
 		t.Run(c.Requirement+"/"+c.Name, func(t *testing.T) {
-			if c.Pending != "" {
-				t.Skip("pending: " + c.Pending)
-			}
 			object, err := admitter.Admit(t.Context(), Namespace, []byte(c.Manifest))
 			switch {
 			case c.Admit && err != nil:
