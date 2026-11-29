@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 
 	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 
@@ -221,4 +222,16 @@ func TestServe_ReturnsOnceBothSurfacesHaveShutDown(t *testing.T) {
 	assert.Error(t, <-done, "the proxy ends with the tool surface's listener")
 	assert.True(t, finished.Load(), "serve returned while the issue surface still held a call")
 	assert.NoError(t, <-called, "the issue surface's call is answered as it shuts down")
+}
+
+func TestOptions_BudgetACopyOfTheRestConfigByTheirFlags(t *testing.T) {
+	base := &rest.Config{Host: "https://kubernetes.default.svc"}
+	budgeted := parsed(t, append(slices.Clone(whole), "--kube-qps=7", "--kube-burst=9")...).budgeted(base)
+	assert.Equal(t, float32(7), budgeted.QPS)
+	assert.Equal(t, 9, budgeted.Burst)
+	assert.Equal(t, base.Host, budgeted.Host, "the rest of the config is kept")
+	assert.Zero(t, base.QPS, "the config given is left as it was")
+	defaults := parsed(t, whole...).budgeted(base)
+	assert.Equal(t, float32(50), defaults.QPS, "the default budget, the connector's own")
+	assert.Equal(t, 100, defaults.Burst)
 }
