@@ -33,10 +33,12 @@ const (
 	maxBot = 256 << 10
 )
 
-// The modes a tool Secret names. A garam tool, or one the place holds unavailable, is never written.
+// The modes a tool Secret names. A tool the place holds unavailable is never written, and a garam tool
+// is written so the proxy answers it unsupported (interface 8's ISS-2).
 const (
 	ModeSecretRef = "secretRef"
 	ModeFederated = "federated"
+	ModeGaram     = "garam"
 )
 
 // uidPattern is a Kubernetes UID's form, which a Secret's name can carry.
@@ -80,24 +82,27 @@ func Labels(bot Bot) map[string]string {
 }
 
 // Encode is the data of bot's tool Secret, with each secretRef tool's credential from credentials, by
-// tool name. It refuses a secretRef tool with no credential, and a credential of no such tool.
+// tool name. A secretRef tool with no credential is written with none, so the proxy answers its calls
+// 503 until the place holds one again (CALL-3). It refuses a credential of no secretRef tool.
 func Encode(bot Bot, credentials map[string]string) (map[string][]byte, error) {
 	encoded, err := json.Marshal(bot)
 	if err != nil {
 		return nil, err
 	}
 	data := map[string][]byte{DataBot: encoded}
+	written := 0
 	for _, tool := range bot.Tools {
-		if tool.Mode != ModeSecretRef {
+		credential, held := credentials[tool.Name]
+		if tool.Mode != ModeSecretRef || !held {
 			continue
 		}
-		credential := credentials[tool.Name]
 		if credential == "" {
-			return nil, fmt.Errorf("the secretRef tool %q has no credential", tool.Name)
+			return nil, fmt.Errorf("the secretRef tool %q's credential is empty", tool.Name)
 		}
 		data[credentialPrefix+tool.Name] = []byte(credential)
+		written++
 	}
-	if len(data)-1 != len(credentials) {
+	if written != len(credentials) {
 		return nil, errors.New("a credential names no secretRef tool")
 	}
 	return data, nil

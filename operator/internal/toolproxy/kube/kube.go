@@ -1,9 +1,8 @@
-// Package kube is the cluster tool proxy's Bots and Secrets over the tool Secrets in its namespace.
+// Package kube is the cluster tool proxy's Place over the tool Secrets in its namespace.
 package kube
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -25,39 +24,26 @@ type ToolSecrets struct {
 	Namespace string
 }
 
-var (
-	_ proxy.Bots    = ToolSecrets{}
-	_ proxy.Secrets = ToolSecrets{}
-)
+var _ proxy.Place = ToolSecrets{}
 
-// Tool answers bot's tool name, or proxy.ErrUnknown where no tool Secret holds the Bot of bot's
-// namespace, name and UID, or its Secret holds no such tool. A tool Secret not of toolsecret's form is
-// answered as none.
-func (s ToolSecrets) Tool(ctx context.Context, bot proxy.Bot, name string) (proxy.Tool, error) {
-	held, _, err := s.read(ctx, bot)
+// Tool answers bot's tool name and, for a secretRef tool, its credential, both from one reading of the
+// Bot's tool Secret: "" where the Secret holds none. It answers proxy.ErrUnknown where no tool Secret
+// holds the Bot of bot's namespace, name and UID, or its Secret holds no such tool. A tool Secret not of
+// toolsecret's form is answered as none. No error it answers carries a credential.
+func (s ToolSecrets) Tool(ctx context.Context, bot proxy.Bot, name string) (proxy.Tool, string, error) {
+	held, credentials, err := s.read(ctx, bot)
 	if err != nil {
-		return proxy.Tool{}, err
+		return proxy.Tool{}, "", err
 	}
 	at := slices.IndexFunc(held.Tools, func(t toolsecret.Tool) bool { return t.Name == name })
 	if at < 0 {
-		return proxy.Tool{}, proxy.ErrUnknown
+		return proxy.Tool{}, "", proxy.ErrUnknown
 	}
-	return toolOf(held.Tools[at])
-}
-
-// Credential answers bot's secretRef tool's credential, or proxy.ErrNoCredential where its tool Secret
-// holds none now.
-func (s ToolSecrets) Credential(ctx context.Context, bot proxy.Bot, tool string) (string, error) {
-	_, credentials, err := s.read(ctx, bot)
-	switch {
-	case errors.Is(err, proxy.ErrUnknown):
-		return "", proxy.ErrNoCredential
-	case err != nil:
-		return "", err
-	case credentials[tool] == "":
-		return "", proxy.ErrNoCredential
+	tool, err := toolOf(held.Tools[at])
+	if err != nil || tool.Mode != proxy.ModeSecretRef {
+		return tool, "", err
 	}
-	return credentials[tool], nil
+	return tool, credentials[name], nil
 }
 
 // read answers bot's tool Secret, or proxy.ErrUnknown where none holds the Bot of bot's identity.
@@ -99,6 +85,8 @@ func toolOf(t toolsecret.Tool) (proxy.Tool, error) {
 		}
 		tool.Mode = proxy.ModeFederated
 		tool.Federated = proxy.Federated{TokenURL: tokenURL, Audience: t.Audience, Scope: t.Scope}
+	case toolsecret.ModeGaram:
+		tool.Mode = proxy.ModeGaram
 	default:
 		return proxy.Tool{}, proxy.ErrUnknown
 	}

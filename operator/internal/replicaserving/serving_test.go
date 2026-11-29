@@ -21,6 +21,11 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
 )
 
+// servingName is the name the serving certificates are issued under.
+const (
+	servingName = "garam-model-gateway"
+)
+
 const (
 	servingDNSName = "garam-model-gateway.garam-system.svc"
 	// overlap is the default overlap: TrustOverlap and ten minutes.
@@ -179,7 +184,7 @@ func (c *clock) advance(d time.Duration) {
 func replica(t *testing.T, store replicaserving.ServingStore, trust replicaserving.TrustStore, c *clock) *replicaserving.Serving {
 	t.Helper()
 	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
-		Store: store, Trust: trust, Name: "garam-model-gateway", DNSNames: []string{servingDNSName}, Now: c.Now,
+		Store: store, Trust: trust, Name: servingName, DNSNames: []string{servingDNSName}, Now: c.Now,
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.Load(context.Background()))
@@ -500,7 +505,7 @@ func TestServing_BoundsEachPassInTime(t *testing.T) {
 	c := &clock{now: time.Now()}
 	store := &memoryStore{}
 	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
-		Store: store, Trust: &trustBundles{}, Name: "garam-model-gateway", DNSNames: []string{servingDNSName}, Now: c.Now, Timeout: 50 * time.Millisecond,
+		Store: store, Trust: &trustBundles{}, Name: servingName, DNSNames: []string{servingDNSName}, Now: c.Now, Timeout: 50 * time.Millisecond,
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.Load(context.Background()))
@@ -518,7 +523,7 @@ func TestServing_BoundsEachPassInTime(t *testing.T) {
 
 func TestServing_AnswersNoHandshakeBeforeItIsLoaded(t *testing.T) {
 	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
-		Store: &memoryStore{}, Trust: &trustBundles{}, Name: "garam-model-gateway", DNSNames: []string{servingDNSName},
+		Store: &memoryStore{}, Trust: &trustBundles{}, Name: servingName, DNSNames: []string{servingDNSName},
 	})
 	require.NoError(t, err)
 	_, err = s.GetCertificate(&tls.ClientHelloInfo{})

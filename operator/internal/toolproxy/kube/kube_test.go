@@ -19,12 +19,18 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/toolsecret"
 )
 
+// The test's tools and credential.
+const (
+	githubTool  = "github"
+	githubToken = "ghp-token"
+)
+
 const namespace = "garam-tool-proxy"
 
 var (
 	bot  = proxy.Bot{Namespace: "team-a", Name: "reviewer", UID: "uid-1"}
 	held = toolsecret.Bot{Namespace: bot.Namespace, Name: bot.Name, UID: bot.UID, Tools: []toolsecret.Tool{
-		{Name: "github", Server: "https://mcp.example.com/mcp", Mode: toolsecret.ModeSecretRef},
+		{Name: githubTool, Server: "https://mcp.example.com/mcp", Mode: toolsecret.ModeSecretRef},
 		{Name: "deploy", Server: "https://deploy.example.com/mcp", Mode: toolsecret.ModeFederated,
 			TokenURL: "https://sts.example.com/token", Audience: "deploy.example.com", Scope: "deploy"},
 	}}
@@ -35,27 +41,26 @@ func toolSecret(t *testing.T, of toolsecret.Bot, credentials map[string]string) 
 	data, err := toolsecret.Encode(of, credentials)
 	require.NoError(t, err)
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: toolsecret.Name(of.UID), Labels: toolsecret.Labels(of)},
-		Data:       data,
+		Namespace: namespace, Name: toolsecret.Name(of.UID), Labels: toolsecret.Labels(of),
+		Data: data,
 	}
 }
 
 func TestToolSecrets_AnswersTheBotsToolsAndCredentialsFromItsSecret(t *testing.T) {
-	client := fake.NewClientset(toolSecret(t, held, map[string]string{"github": "ghp-token"}))
+	client := fake.NewClientset(toolSecret(t, held, map[string]string{githubTool: githubToken}))
 	s := kube.ToolSecrets{Kube: client, Namespace: namespace}
-	github, err := s.Tool(context.Background(), bot, "github")
+	github, credential, err := s.Tool(context.Background(), bot, githubTool)
 	require.NoError(t, err)
 	assert.Equal(t, proxy.ModeSecretRef, github.Mode)
 	assert.Equal(t, "https://mcp.example.com/mcp", github.Server.String())
-	deploy, err := s.Tool(context.Background(), bot, "deploy")
+	assert.Equal(t, githubToken, credential)
+	deploy, none, err := s.Tool(context.Background(), bot, "deploy")
 	require.NoError(t, err)
+	assert.Empty(t, none, "a federated tool is answered with no credential")
 	assert.Equal(t, proxy.ModeFederated, deploy.Mode)
 	assert.Equal(t, "https://sts.example.com/token", deploy.Federated.TokenURL.String())
 	assert.Equal(t, "deploy.example.com", deploy.Federated.Audience)
 	assert.Equal(t, "deploy", deploy.Federated.Scope)
-	credential, err := s.Credential(context.Background(), bot, "github")
-	require.NoError(t, err)
-	assert.Equal(t, "ghp-token", credential)
 	for _, action := range client.Actions() {
 		assert.Equal(t, "get", action.GetVerb(), "the proxy only gets Secrets by name")
 		assert.Equal(t, namespace, action.GetNamespace())
@@ -69,13 +74,13 @@ func TestToolSecrets_AnswersUnknownForNoSecretAnotherBotsOrOneOfAnotherForm(t *t
 	other.Name = "another"
 	for name, secret := range map[string]*corev1.Secret{
 		"no Secret":                              nil,
-		"a Secret of the UID naming another Bot": toolSecret(t, other, map[string]string{"github": "ghp-token"}),
+		"a Secret of the UID naming another Bot": toolSecret(t, other, map[string]string{githubTool: githubToken}),
 		"a Secret of another form": {
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: toolsecret.Name(bot.UID)},
 			Data:       map[string][]byte{"tls.crt": []byte("not a tool Secret")},
 		},
 		"a Secret of the name in another namespace": func() *corev1.Secret {
-			s := toolSecret(t, made, map[string]string{"github": "ghp-token"})
+			s := toolSecret(t, made, map[string]string{githubTool: githubToken})
 			s.Namespace = "team-a"
 			return s
 		}(),
@@ -85,30 +90,29 @@ func TestToolSecrets_AnswersUnknownForNoSecretAnotherBotsOrOneOfAnotherForm(t *t
 			objects = append(objects, secret)
 		}
 		s := kube.ToolSecrets{Kube: fake.NewClientset(objects...), Namespace: namespace}
-		_, err := s.Tool(context.Background(), bot, "github")
+		_, credential, err := s.Tool(context.Background(), bot, githubTool)
 		assert.ErrorIs(t, err, proxy.ErrUnknown, name)
-		_, err = s.Credential(context.Background(), bot, "github")
-		assert.ErrorIs(t, err, proxy.ErrNoCredential, name)
+		assert.Empty(t, credential, name)
 	}
-	s := kube.ToolSecrets{Kube: fake.NewClientset(toolSecret(t, made, map[string]string{"github": "ghp-token"})), Namespace: namespace}
-	_, err := s.Tool(context.Background(), bot, "github")
+	s := kube.ToolSecrets{Kube: fake.NewClientset(toolSecret(t, made, map[string]string{githubTool: githubToken})), Namespace: namespace}
+	_, _, err := s.Tool(context.Background(), bot, githubTool)
 	assert.NoError(t, err, "control: the Bot's own Secret in the proxy's namespace")
-	_, err = s.Tool(context.Background(), bot, "absent")
+	_, _, err = s.Tool(context.Background(), bot, "absent")
 	assert.ErrorIs(t, err, proxy.ErrUnknown, "a tool the Secret does not hold")
 }
 
-func TestToolSecrets_AnswersNoCredentialForAFederatedToolAndAnErrorForAnUnreadAPIServer(t *testing.T) {
-	client := fake.NewClientset(toolSecret(t, held, map[string]string{"github": "ghp-token"}))
+func TestToolSecrets_AnswersNoCredentialWhereTheSecretHoldsNoneAndAnErrorForAnUnreadAPIServer(t *testing.T) {
+	client := fake.NewClientset(toolSecret(t, held, map[string]string{}))
 	s := kube.ToolSecrets{Kube: client, Namespace: namespace}
-	_, err := s.Credential(context.Background(), bot, "deploy")
-	assert.ErrorIs(t, err, proxy.ErrNoCredential, "a federated tool holds no credential in its Secret")
+	github, credential, err := s.Tool(context.Background(), bot, githubTool)
+	require.NoError(t, err)
+	assert.Equal(t, proxy.ModeSecretRef, github.Mode)
+	assert.Empty(t, credential, "a secretRef tool whose Secret holds no credential")
 	client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("the API server is unreachable")
 	})
-	_, err = s.Tool(context.Background(), bot, "github")
+	_, credential, err = s.Tool(context.Background(), bot, githubTool)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, proxy.ErrUnknown, "an unread API server refuses no Bot: the proxy is unavailable")
-	_, err = s.Credential(context.Background(), bot, "github")
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, proxy.ErrNoCredential)
+	assert.Empty(t, credential)
 }

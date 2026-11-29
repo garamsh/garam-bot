@@ -418,11 +418,12 @@ chart-check: helm setup-envtest ## Render and install the connector chart, and c
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager, control, connector and model gateway binaries.
+build: manifests generate fmt vet ## Build the manager, control, connector, model gateway and tool proxy binaries.
 	go build -o bin/manager cmd/main.go
 	go build -o bin/control ./cmd/control
 	go build -o bin/connector ./cmd/connector
 	go build -o bin/model-gateway ./cmd/model-gateway
+	go build -o bin/tool-proxy ./cmd/tool-proxy
 
 # Departs from the scaffold, and a regeneration restores the scaffold's form: the
 # manager refuses to start without an image for its init containers, so run takes
@@ -466,10 +467,18 @@ MODEL_GATEWAY_IMG ?= model-gateway:latest
 docker-build-model-gateway: ## Build docker image with the model gateway.
 	$(CONTAINER_TOOL) build --build-arg REVISION=$$(git rev-parse HEAD) -f build/model-gateway.Dockerfile -t ${MODEL_GATEWAY_IMG} .
 
-# The four images this project publishes, built for publishing and pushed by nothing
+# The tool proxy's image, from build/tool-proxy.Dockerfile, built as the model gateway's is.
+TOOL_PROXY_IMG ?= tool-proxy:latest
+
+.PHONY: docker-build-tool-proxy
+docker-build-tool-proxy: ## Build docker image with the tool proxy.
+	$(CONTAINER_TOOL) build --build-arg REVISION=$$(git rev-parse HEAD) -f build/tool-proxy.Dockerfile -t ${TOOL_PROXY_IMG} .
+
+# The five images this project publishes, built for publishing and pushed by nothing
 # here (delivery.md, ADR 0051): the manager's from Dockerfile, the control service's
-# from build/control.Dockerfile, the connector's from build/connector.Dockerfile and
-# the model gateway's from build/model-gateway.Dockerfile, each one linux/amd64
+# from build/control.Dockerfile, the connector's from build/connector.Dockerfile, the
+# model gateway's from build/model-gateway.Dockerfile and the tool proxy's from
+# build/tool-proxy.Dockerfile, each one linux/amd64
 # manifest, tagged locally garam-bot/operator-<image>:<REVISION> and labelled with
 # REVISION. The release workflow and the manual procedure for a
 # development image both build through this target, then tag and push what it built.
@@ -485,12 +494,13 @@ REVISION ?= $(shell git rev-parse HEAD 2>/dev/null)
 IMAGE_PLATFORM = linux/amd64
 
 .PHONY: build-images
-build-images: ## Build the manager's, the control service's, the connector's and the model gateway's images to publish, one linux/amd64 manifest each, and push nothing.
+build-images: ## Build the manager's, the control service's, the connector's, the model gateway's and the tool proxy's images to publish, one linux/amd64 manifest each, and push nothing.
 	@test -n "$(REVISION)" || { echo "build-images: REVISION is empty; pass one: make build-images REVISION=<commit>"; exit 1; }
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -t garam-bot/operator-manager:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/control.Dockerfile -t garam-bot/operator-control:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/connector.Dockerfile -t garam-bot/operator-connector:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/model-gateway.Dockerfile -t garam-bot/operator-model-gateway:$(REVISION) .
+	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/tool-proxy.Dockerfile -t garam-bot/operator-tool-proxy:$(REVISION) .
 
 # Refuses IMAGE_REF where ADR 0078's tag rule forbids its push: under
 # garam-bot/operator-<image>, a release version tag (0.1.0-dev.N, 0.1.0-rc.N or 0.1.0, ADR 0081)

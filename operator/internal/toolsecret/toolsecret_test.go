@@ -9,35 +9,42 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/toolsecret"
 )
 
+// The test's tools and credential.
+const (
+	githubTool  = "github"
+	deployTool  = "deploy"
+	githubToken = "ghp-token"
+)
+
 var bot = toolsecret.Bot{Namespace: "team-a", Name: "reviewer", UID: "0b1c2d3e-aaaa-bbbb-cccc-000000000001", Tools: []toolsecret.Tool{
-	{Name: "github", Server: "https://mcp.example.com/mcp", Mode: toolsecret.ModeSecretRef},
-	{Name: "deploy", Server: "https://deploy.example.com/mcp", Mode: toolsecret.ModeFederated,
-		TokenURL: "https://sts.example.com/token", Audience: "deploy.example.com", Scope: "deploy"},
+	{Name: githubTool, Server: "https://mcp.example.com/mcp", Mode: toolsecret.ModeSecretRef},
+	{Name: deployTool, Server: "https://deploy.example.com/mcp", Mode: toolsecret.ModeFederated,
+		TokenURL: "https://sts.example.com/token", Audience: "deploy.example.com", Scope: deployTool},
 }}
 
 func TestEncode_IsReadBackByDecode(t *testing.T) {
-	data, err := toolsecret.Encode(bot, map[string]string{"github": "ghp-token"})
+	data, err := toolsecret.Encode(bot, map[string]string{githubTool: githubToken})
 	require.NoError(t, err)
 	read, credentials, err := toolsecret.Decode(data)
 	require.NoError(t, err)
 	assert.Equal(t, bot, read)
-	assert.Equal(t, map[string]string{"github": "ghp-token"}, credentials)
+	assert.Equal(t, map[string]string{githubTool: githubToken}, credentials)
 }
 
-func TestEncode_RefusesASecretRefToolWithNoCredentialAndACredentialOfNoSuchTool(t *testing.T) {
-	_, err := toolsecret.Encode(bot, map[string]string{})
-	assert.Error(t, err, "a secretRef tool with no credential")
-	_, err = toolsecret.Encode(bot, map[string]string{"github": "ghp-token", "deploy": "stray"})
+func TestEncode_RefusesACredentialOfNoSecretRefToolOrAnEmptyOne(t *testing.T) {
+	_, err := toolsecret.Encode(bot, map[string]string{githubTool: ""})
+	assert.Error(t, err, "an empty credential")
+	_, err = toolsecret.Encode(bot, map[string]string{githubTool: githubToken, deployTool: "stray"})
 	assert.Error(t, err, "a credential of a tool that is not secretRef")
-	_, err = toolsecret.Encode(bot, map[string]string{"github": "ghp-token"})
+	_, err = toolsecret.Encode(bot, map[string]string{githubTool: githubToken})
 	assert.NoError(t, err, "control: each secretRef tool's credential, and no other")
 }
 
 func TestDecode_RefusesWhatIsNotOfItsForm(t *testing.T) {
-	good, err := toolsecret.Encode(bot, map[string]string{"github": "ghp-token"})
+	good, err := toolsecret.Encode(bot, map[string]string{githubTool: githubToken})
 	require.NoError(t, err)
 	for name, data := range map[string]map[string][]byte{
-		"no bot":                  {"credential-github": []byte("ghp-token")},
+		"no bot":                  {"credential-github": []byte(githubToken)},
 		"not JSON":                {toolsecret.DataBot: []byte("{")},
 		"an unknown field":        {toolsecret.DataBot: []byte(`{"namespace":"a","name":"b","uid":"c","tools":[],"extra":1}`)},
 		"no namespace":            {toolsecret.DataBot: []byte(`{"name":"b","uid":"c","tools":[]}`)},
@@ -51,13 +58,13 @@ func TestDecode_RefusesWhatIsNotOfItsForm(t *testing.T) {
 }
 
 func TestDecode_AnswersNoCredentialItsToolsDoNotName(t *testing.T) {
-	data, err := toolsecret.Encode(bot, map[string]string{"github": "ghp-token"})
+	data, err := toolsecret.Encode(bot, map[string]string{githubTool: githubToken})
 	require.NoError(t, err)
 	data["credential-deploy"] = []byte("stray")
 	data["credential-absent"] = []byte("stray")
 	_, credentials, err := toolsecret.Decode(data)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"github": "ghp-token"}, credentials)
+	assert.Equal(t, map[string]string{githubTool: githubToken}, credentials)
 }
 
 func TestName_IsTheBotsUIDBehindAPrefixOrNoneForAUIDNoNameCanCarry(t *testing.T) {
@@ -65,4 +72,13 @@ func TestName_IsTheBotsUIDBehindAPrefixOrNoneForAUIDNoNameCanCarry(t *testing.T)
 	for _, uid := range []string{"", "A", "a/b", "-a", "a."} {
 		assert.Empty(t, toolsecret.Name(uid), uid)
 	}
+}
+
+func TestEncode_WritesASecretRefToolWithNoCredentialAsNone(t *testing.T) {
+	data, err := toolsecret.Encode(bot, map[string]string{})
+	require.NoError(t, err)
+	read, credentials, err := toolsecret.Decode(data)
+	require.NoError(t, err)
+	assert.Equal(t, bot, read, "the tool is still the Bot's")
+	assert.Empty(t, credentials, "with no credential, so its calls are answered 503")
 }

@@ -195,8 +195,8 @@ func (s ServingSecret) get(ctx context.Context) (*corev1.Secret, error) {
 	return held, nil
 }
 
-// TrustKey is the key of the trust ConfigMap the gateway publishes its roots under, which the connector
-// reads them from.
+// TrustKey is the key of the trust ConfigMap a replicated service, the model gateway or the tool proxy,
+// publishes its roots under, which the connector reads them from.
 const TrustKey = "ca.crt"
 
 // GenerationAnnotation is the annotation of the trust ConfigMap naming the generation of the serving
