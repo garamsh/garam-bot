@@ -127,7 +127,7 @@ Bot and Workspace have a status subresource, written by what runs them: `observe
 
   Its `observedGeneration` is the generation of the spec run. Its `message` is display text. A release may add a reason, and a reader that does not know one acts on the condition's `status` alone (VER-2).
 
-No Workspace condition is defined yet (Open questions).
+No Workspace condition is defined yet. ADR 0050 decides the condition `Ready`, which a release after `0.3.0` writes here (garam-bot#1361).
 
 ## File form
 
@@ -162,11 +162,12 @@ These are not decided here.
 
 - **Triggers.** What starts a bot's work (mail, a schedule, an event), and whether the Bot declares it.
 - **Egress beyond host names.** Ports, protocols, wildcards and address ranges. Each adds a field to an `egress` entry.
-- **Workspace conditions.** Which condition a workspace provider sets, such as `Ready` or `Asleep` after `idle.sleepAfter`.
+- **Workspace conditions.** Decided in ADR 0050: `Ready`, with `Asleep` among its reasons. Written here by garam-bot#1361's release.
+- **A person's use of a Workspace.** Whether a person, with no Bot, gets exec or files in a Workspace through an authenticated surface (ADR 0050 decision 5).
 - **Model selection.** Whether a Bot names a model or a model gateway, which is interface 5's.
 - **Provider parameters.** Whether a WorkspaceClass carries provider-specific parameters, as a StorageClass does, and how IMG-1 holds for them.
 - **BotPool membership.** Whether the pool is named by each Bot or chosen by the namespace, and how many pools a namespace holds.
-- **Handover.** Moving a Workspace from one bot to another.
+- **Handover.** Decided in ADR 0050: one `Exclusive` holder's release and the next one's `ref`, with the workspace stopped and started between them. Written here by garam-bot#1361's release.
 - **Density targets.** How many bots one pod and workspaces one host run. `maxBotsPerPod` bounds it at 1000 for now.
 - **A subject's audience and the exchange's.** A `federated` tool's `audience` is both the `aud` of the bot's token the place presents and the `audience` parameter of the exchange. An issuer that names its target service apart from the audience it takes subjects for needs the two apart, which a later release can add as a field.
 - **Terms of service.** Whether wrapping each agent harness is allowed; that is interface 2's question, recorded here because the harness is named in a Bot.

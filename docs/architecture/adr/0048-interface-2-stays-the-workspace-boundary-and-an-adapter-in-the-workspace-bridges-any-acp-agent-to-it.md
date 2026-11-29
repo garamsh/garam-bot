@@ -9,7 +9,7 @@ A record states one current decision and is kept current: update the body when t
 
 sauce asked whether interface 2, the agent, should align with the Agent Client Protocol (ACP), either by being compatible with it or by a bridge (`garamsh/discussions` discussion 6, comment 19996127, item 2). Comment 19993730 sets the bar: products usable without garam, with versioned interfaces and conformance suites.
 
-What exists, at garam-bot `b85afde1`:
+What exists, at garam-bot `b85afde15a5f5d52799c2a8a3a46804181b80be1`:
 
 - **Interface 2** (`api/agent/v1alpha1/README.md`, ADR 0035) is an HTTP protocol that an adapter in the workspace serves on port 7700. The bot's process reaches it across the workspace's isolation boundary, a microVM's among them, through interface 7's dial (ADR 0043).
   - **The adapter's token.** A request is taken only with the workspace's own token, read from a file at each request (AUTH-1).

@@ -9,7 +9,7 @@ A record states one current decision and is kept current: update the body when t
 
 sauce asked for an A2A endpoint through which agents outside garam reach a bot, after goal ④ (`garamsh/discussions` discussion 6, comment 19996127, item 2). Comment 19993730 sets the bar: products usable without garam, with versioned interfaces and conformance suites.
 
-What exists, at garam-bot `b85afde1` and garam `033c36d59e6bc63bcc52ba5598b0ec6bbbb44088`:
+What exists, at garam-bot `b85afde15a5f5d52799c2a8a3a46804181b80be1` and garam `033c36d59e6bc63bcc52ba5598b0ec6bbbb44088`:
 
 - **How a message reaches a bot.**
   - **A bot garam declared** takes messages from its mailbox in garam's queue, by a long poll with its own token. The next poll's cursor acknowledges each one (garam ADR-0194, garam `docs/architecture/messaging.md` §A bot's mailbox).
