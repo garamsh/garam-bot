@@ -86,7 +86,7 @@ A record states one current decision and is kept current: update the body when t
    - **Before G3 and G6.** The connector's issuer is a stub compiled only into the end-to-end suite's build, so a released connector cannot wire it. Without one, the session waits, and the process reports `waitingForGateway`.
    - **The URLs.** The gateway and the tool proxy URLs are the place's configuration, given per provider because a workspace reaches them from where that provider runs it, and answered by acquire.
 7. **`garam-bot run` is interface 2's caller.**
-   - **Configuration.** It reads `--workspace-credential-file` beside `--connector-url` and `--connector-trust-file`, and drives the Bot's first attachment. A Bot with none, or a process with no connector, runs with no workspace.
+   - **Configuration.** It reads `--workspace-credential-file` beside `--connector-url` and `--connector-trust-file`, and drives the Bot's first attachment. `--tool-subject-dir` holds a file per federated tool, the Bot's subject for it, which each session tokens call sends (TOK-1); a tool with no file gets none, and the call waits. A Bot with none, or a process with no connector, runs with no workspace.
    - **The session.**
      1. It acquires the workspace until it runs, reading again no sooner than the `Retry-After` a pending answer carries. A failed workspace is recovered by acquire, which recreates its workload and keeps its data volume.
      2. It writes a fresh adapter token, at least 128 random bits.
