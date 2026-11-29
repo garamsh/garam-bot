@@ -21,21 +21,11 @@ type Signer struct {
 	TokenURL string
 }
 
-// Files is the Identity of an issued key, as the three files a deployer places from one key issuance
-// (garam@9ba35c3 api/openapi.yaml IssuedOperatorKey): the private key, the operator GRN garam
-// answered as clientId, and the tokenUrl every assertion names as its audience. All three are read
-// at each exchange, so a key replaced in place is the one the next exchange signs with.
-type Files struct {
-	PrivateKey string
-	ClientID   string
-	TokenURL   string
-}
-
-// Reason is why an exchange failed, as the failure is counted and alerted on.
+// Reason is why an exchange failed.
 type Reason string
 
 const (
-	// ReasonKey is an identity whose files could not be read or parsed. Nothing was sent.
+	// ReasonKey is an identity that answered no signer, or a key that could not sign. Nothing was sent.
 	ReasonKey Reason = "key"
 	// ReasonInvalidClient is garam's invalid_client: the assertion authenticated no operator.
 	ReasonInvalidClient Reason = "invalid_client"

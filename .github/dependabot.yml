@@ -16,7 +16,6 @@ updates:
       - "/deploy/runtime-fixture/meter"
       - "/operator"
       - "/operator/build"
-      - "/operator/test/e2e/agent-image"
     schedule:
       interval: "weekly"
   # "/" is where the github-actions ecosystem looks; the workflows under

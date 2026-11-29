@@ -6,9 +6,8 @@
 !**/*.go
 **/*_test.go
 
-# Re-include the files Go source embeds (make verify-build-context checks every
-# //go:embed file against this list)
-!internal/definition/repository/migrations/*.up.sql
+# Re-include any file Go source embeds here: make verify-build-context checks
+# every //go:embed file against this list. No package embeds one now.
 
 # Re-include Go module files
 !go.mod

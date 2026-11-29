@@ -101,21 +101,6 @@ setup-test-e2e: kind ## Set up a Kind cluster for e2e tests if it does not exist
 			"$(KIND)" create cluster --name $(KIND_CLUSTER) --kubeconfig "$(KUBECONFIG_E2E)" ;; \
 	esac
 
-# Builds cmd/control and runs it against a PostgreSQL container testcontainers-go
-# starts on the Docker daemon DOCKER_HOST names; it needs no cluster. It ends by
-# counting the top-level tests that passed, failed and skipped, because a run
-# whose cases all skipped exits zero as the one that ran them does.
-.PHONY: test-e2e-control
-test-e2e-control: garam-e2e ## Run the control service's e2e tests: the built binary against PostgreSQL and garam at GARAM_REVISION.
-	@echo "test-e2e-control: garam at $(GARAM_REVISION), from $$(cat "$(GARAM_DIR)/provenance")"
-	@log=$$(mktemp); status=0; \
-	GARAM_BIN_DIR="$(GARAM_DIR)" GARAM_MIGRATIONS_DIR="$(GARAM_DIR)/_migrations" \
-		go test -tags=e2e ./tests/control/ -v -count=1 2>&1 | tee "$$log" || status=$$?; \
-	echo "test-e2e-control: every test in ./tests/control with -tags=e2e:" \
-		"$$(grep -c '^--- PASS' "$$log") passed, $$(grep -c '^--- FAIL' "$$log") failed," \
-		"$$(grep -c '^--- SKIP' "$$log") skipped"; \
-	rm -f "$$log"; exit $$status
-
 # conformance.md's suites, run from the api module's cluster-connection/v1alpha1/conformance/ behind
 # -tags=conformance, so `make test` leaves them out. They are packages of that module, so each target
 # builds and tests them from ../api. Each ends by counting its tests that passed,
@@ -239,7 +224,7 @@ conformance-model-gateway-place conformance-model-gateway-model conformance-mode
 E2E_TIMEOUT ?= 30m
 
 .PHONY: test-e2e
-test-e2e: test-e2e-control setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
+test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
 	KUBECONFIG="$(KUBECONFIG_E2E)" KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e -timeout $(E2E_TIMEOUT) ./test/e2e/ -v -ginkgo.v
 	$(MAKE) cleanup-test-e2e
 
@@ -267,6 +252,8 @@ lint: lint-coverage golangci-lint ## Run golangci-lint linter
 # copy of the tree, and requires the linter to report each one back — a file the
 # config stops reaching fails the check instead of going quiet. Generated output
 # is left out because `exclusions.generated` filters its findings by design.
+# Each file is tested on its own because `grep -L` exits 1 where no file carries
+# the generated header, as in a tree with no generated Go file.
 # The flags lift the truncation that would keep 3 of the 14 identical findings,
 # and run only the linter carrying the plant: reach is decided by the build
 # tags, paths and exclusions, which all still apply, and a full analysis costs
@@ -286,7 +273,7 @@ lint-coverage: golangci-lint ## Report the linters make lint runs and the tracke
 	printf '%s\n' "$$rules" | grep -qx misspell || { echo "lint coverage: misspell is not among the $$enabled linters golangci-lint reports enabled, so the plant below says nothing about what \`make lint\` runs" >&2; exit 1; }; \
 	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	total=$$(git ls-files '*.go' | wc -l); \
-	expected=$$(git ls-files '*.go' | xargs -r grep -L '^// Code generated .* DO NOT EDIT\.$$'); \
+	expected=$$(git ls-files '*.go' | while read -r f; do grep -q '^// Code generated .* DO NOT EDIT\.$$' "$$f" || echo "$$f"; done); \
 	[ -n "$$expected" ] || { echo "lint coverage: no tracked Go file to probe" >&2; exit 1; }; \
 	git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$$tmp"; \
 	for f in $$expected; do printf '\n// lint coverage probe: recieve\n' >>"$$tmp/$$f"; done; \
@@ -418,22 +405,15 @@ chart-check: helm setup-envtest ## Render and install the connector chart, and c
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager, control, connector, model gateway and tool proxy binaries.
+build: manifests generate fmt vet ## Build the manager, connector, model gateway and tool proxy binaries.
 	go build -o bin/manager cmd/main.go
-	go build -o bin/control ./cmd/control
 	go build -o bin/connector ./cmd/connector
 	go build -o bin/model-gateway ./cmd/model-gateway
 	go build -o bin/tool-proxy ./cmd/tool-proxy
 
-# Departs from the scaffold, and a regeneration restores the scaffold's form: the
-# manager refuses to start without an image for its init containers, so run takes
-# one rather than leaving the refusal to the program.
-AGENT_COPY_IMAGE ?=
-
 .PHONY: run
-run: manifests generate fmt vet ## Run a controller from your host. Needs AGENT_COPY_IMAGE=<image>.
-	@test -n "$(AGENT_COPY_IMAGE)" || { echo "run: AGENT_COPY_IMAGE is empty; pass one: make run AGENT_COPY_IMAGE=<image>"; exit 1; }
-	go run ./cmd/main.go --agent-copy-image="$(AGENT_COPY_IMAGE)"
+run: manifests generate fmt vet ## Run a controller from your host.
+	go run ./cmd/main.go
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
@@ -445,15 +425,7 @@ run: manifests generate fmt vet ## Run a controller from your host. Needs AGENT_
 docker-build: ## Build docker image with the manager.
 	$(CONTAINER_TOOL) build --build-arg REVISION=$$(git rev-parse HEAD) -t ${IMG} .
 
-# The control service's image, from build/control.Dockerfile with the repository root
-# as context; REVISION is passed as docker-build passes it to the manager's.
-CONTROL_IMG ?= control:latest
-
-.PHONY: docker-build-control
-docker-build-control: ## Build docker image with the control service.
-	$(CONTAINER_TOOL) build --build-arg REVISION=$$(git rev-parse HEAD) -f build/control.Dockerfile -t ${CONTROL_IMG} .
-
-# The connector's image, from build/connector.Dockerfile, built as the control service's is.
+# The connector's image, from build/connector.Dockerfile, built as the manager's is.
 CONNECTOR_IMG ?= connector:latest
 
 .PHONY: docker-build-connector
@@ -474,11 +446,10 @@ TOOL_PROXY_IMG ?= tool-proxy:latest
 docker-build-tool-proxy: ## Build docker image with the tool proxy.
 	$(CONTAINER_TOOL) build --build-arg REVISION=$$(git rev-parse HEAD) -f build/tool-proxy.Dockerfile -t ${TOOL_PROXY_IMG} .
 
-# The five images this project publishes, built for publishing and pushed by nothing
-# here (delivery.md, ADR 0051): the manager's from Dockerfile, the control service's
-# from build/control.Dockerfile, the connector's from build/connector.Dockerfile, the
-# model gateway's from build/model-gateway.Dockerfile and the tool proxy's from
-# build/tool-proxy.Dockerfile, each one linux/amd64
+# The four images this project publishes, built for publishing and pushed by nothing
+# here (delivery.md, ADR 0051): the manager's from Dockerfile, the connector's from
+# build/connector.Dockerfile, the model gateway's from build/model-gateway.Dockerfile
+# and the tool proxy's from build/tool-proxy.Dockerfile, each one linux/amd64
 # manifest, tagged locally garam-bot/operator-<image>:<REVISION> and labelled with
 # REVISION. The release workflow and the manual procedure for a
 # development image both build through this target, then tag and push what it built.
@@ -494,10 +465,9 @@ REVISION ?= $(shell git rev-parse HEAD 2>/dev/null)
 IMAGE_PLATFORM = linux/amd64
 
 .PHONY: build-images
-build-images: ## Build the manager's, the control service's, the connector's, the model gateway's and the tool proxy's images to publish, one linux/amd64 manifest each, and push nothing.
+build-images: ## Build the manager's, the connector's, the model gateway's and the tool proxy's images to publish, one linux/amd64 manifest each, and push nothing.
 	@test -n "$(REVISION)" || { echo "build-images: REVISION is empty; pass one: make build-images REVISION=<commit>"; exit 1; }
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -t garam-bot/operator-manager:$(REVISION) .
-	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/control.Dockerfile -t garam-bot/operator-control:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/connector.Dockerfile -t garam-bot/operator-connector:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/model-gateway.Dockerfile -t garam-bot/operator-model-gateway:$(REVISION) .
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(CONTAINER_TOOL) build --platform=$(IMAGE_PLATFORM) --build-arg REVISION="$(REVISION)" -f build/tool-proxy.Dockerfile -t garam-bot/operator-tool-proxy:$(REVISION) .
@@ -603,78 +573,6 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p "$(LOCALBIN)"
-
-# The garam the control e2e suite runs against, at GARAM_REVISION, in a
-# directory named for it: `garam`, the test-principal fixture that prepares its
-# database (tests/testprincipal/README.md §Invocation at that commit), and its
-# migrations, as `_migrations/`: the leading underscore keeps the go tool's
-# `./...` out of garam's migration tests there. They are copied out of garam's
-# private test image in ECR, in account 486152169996, pinned by digest, and
-# never run from it (#271). The image carries the commit it was built from as
-# its org.opencontainers.image.revision label, and garam-e2e refuses an image
-# whose label is not GARAM_REVISION. Reading it needs an ECR login that can pull
-# from that repository: CI's, through the role test-e2e.yml assumes, or a local
-# `aws ecr get-login-password | docker login`.
-#
-# The image is bound by digest alone. Its tags, the commit's 12 hex digits
-# (43d700d30910) and pinned-garam-agent-operator, are informational; garam's
-# lifecycle policy keeps it while pinned-garam-agent-operator names it
-# (garamsh/garam@43d700d3 platform/tests/testprincipal/README.md §The test image).
-#
-# Pinning (#271): GARAM_REVISION, GARAM_TEST_REPOSITORY and
-# GARAM_TEST_IMAGE_DIGEST move together, in one pull request, by hand; no
-# Dependabot ecosystem reads a Makefile variable. That pull request writes here
-# the commit and digest garam's PM confirms, and is merged only once they are
-# confirmed.
-GARAM_REVISION ?= 43d700d30910319095b7f97230bffc79c2328981
-GARAM_TEST_REGISTRY ?= 486152169996.dkr.ecr.ap-northeast-2.amazonaws.com
-GARAM_TEST_REPOSITORY ?= garam/test
-GARAM_TEST_IMAGE_DIGEST ?= sha256:5e9366ac0a5c0fed35f8726c63a962499d559961ab687a146ccc88aec122a2ce
-GARAM_REPOSITORY ?= https://github.com/garamsh/garam.git
-GARAM_DIR = $(LOCALBIN)/garam-$(GARAM_REVISION)
-
-.PHONY: garam-e2e
-garam-e2e: $(GARAM_DIR)/garam ## Copy garam, its test-principal fixture and its migrations at GARAM_REVISION out of garam's test image.
-
-# Copied into a scratch directory that takes GARAM_DIR's name only once every
-# file is in, so an interrupted copy never leaves the target looking made.
-$(GARAM_DIR)/garam:
-	@if [ -z "$(GARAM_TEST_REPOSITORY)" ] || [ -z "$(GARAM_TEST_IMAGE_DIGEST)" ]; then \
-		echo "garam-e2e: GARAM_TEST_REPOSITORY or GARAM_TEST_IMAGE_DIGEST is empty: set both, or run make garam-e2e-from-source" >&2; exit 1; \
-	fi; \
-	ref="$(GARAM_TEST_REGISTRY)/$(GARAM_TEST_REPOSITORY)@$(GARAM_TEST_IMAGE_DIGEST)"; \
-	$(CONTAINER_TOOL) pull --quiet "$$ref" >/dev/null || { echo "garam-e2e: could not pull $$ref: log in to $(GARAM_TEST_REGISTRY) with pull access to the repository, or run make garam-e2e-from-source" >&2; exit 1; }; \
-	revision=$$($(CONTAINER_TOOL) image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$$ref"); \
-	if [ "$$revision" != "$(GARAM_REVISION)" ]; then \
-		echo "garam-e2e: $$ref is labelled revision '$$revision', but GARAM_REVISION is '$(GARAM_REVISION)': move the two together" >&2; exit 1; \
-	fi; \
-	rm -rf "$(GARAM_DIR)" "$(GARAM_DIR).partial" && mkdir -p "$(GARAM_DIR).partial"; \
-	container=$$($(CONTAINER_TOOL) create "$$ref" /garam) || exit 1; \
-	status=0; \
-	for pair in /garam:garam /testprincipal:testprincipal /migrations:_migrations; do \
-		$(CONTAINER_TOOL) cp "$$container:$${pair%%:*}" "$(GARAM_DIR).partial/$${pair#*:}" || status=1; \
-	done; \
-	$(CONTAINER_TOOL) rm "$$container" >/dev/null; \
-	[ "$$status" -eq 0 ] || { echo "garam-e2e: could not copy garam's files out of $$ref" >&2; exit 1; }; \
-	echo "image $$ref" > "$(GARAM_DIR).partial/provenance"; \
-	mv "$(GARAM_DIR).partial" "$(GARAM_DIR)"; \
-	echo "garam-e2e: garam, testprincipal and _migrations/ at $(GARAM_REVISION), from $$ref"
-
-# The fallback for when garam's test image cannot be pulled: the same files built
-# from garamsh/garam's source at GARAM_REVISION, which needs git credentials that
-# can read that private repository. CI does not run it, because its token reads
-# no other private repository (#271). It writes the layout garam-e2e does, so
-# `make garam-e2e-from-source test-e2e-control` runs the suite on it.
-.PHONY: garam-e2e-from-source
-garam-e2e-from-source: ## Build garam, its test-principal fixture and its migrations at GARAM_REVISION from source, where the test image cannot be pulled.
-	rm -rf "$(GARAM_DIR)" "$(GARAM_DIR).partial" && mkdir -p "$(GARAM_DIR).partial/src"
-	git -C "$(GARAM_DIR).partial/src" init --quiet
-	git -C "$(GARAM_DIR).partial/src" fetch --quiet --depth 1 "$(GARAM_REPOSITORY)" $(GARAM_REVISION)
-	git -C "$(GARAM_DIR).partial/src" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
-	cd "$(GARAM_DIR).partial/src/platform" && go build -o ../../testprincipal ./tests/testprincipal && go build -o ../../garam ./cmd/garam
-	cp -R "$(GARAM_DIR).partial/src/platform/migrations" "$(GARAM_DIR).partial/_migrations"
-	echo "source $(GARAM_REPOSITORY)@$(GARAM_REVISION)" > "$(GARAM_DIR).partial/provenance"
-	mv "$(GARAM_DIR).partial" "$(GARAM_DIR)"
 
 ## Tool Binaries
 # kubectl is not pinned the way the tools below are: k8s.io/kubernetes carries
