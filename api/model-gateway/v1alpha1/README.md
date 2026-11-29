@@ -61,19 +61,19 @@ The normative specification of garam-bot's interface 5, the model gateway, at ve
 |---|---|---|
 | 200 | — | `ModelToken` (ISS-2) |
 | 400 | `invalid` | A body or member the specification refuses (T-3, ISS-2) |
-| 401 | `invalid_credential` | The issuer's credential is missing, does not verify, has expired, names another audience, or lives longer than an hour (ISS-1) |
+| 401 | `invalid_credential` | The issuer's credential is missing, does not verify, has expired, names another audience or more than one, or lives longer than an hour (ISS-1) |
 | 403 | `forbidden` | The credential verifies and names no issuer the gateway serves (ISS-1) |
 | 404 | `not_found` | A path below `PathPrefix` that is no call of this table (ISS-3), or, where the issue surface is served apart, a path not below `PathPrefix` (T-2) |
 | 405 | `invalid` | A method other than `POST` to `model-tokens` (ISS-3) |
 | 429 | `temporarily_unavailable` | The issuer's limit is reached: try again after `Retry-After` (LIMIT-2) |
 | 503 | `temporarily_unavailable` | The gateway cannot answer now: try again after `Retry-After` where it is given |
 
-- **ISS-1.** Every call MUST carry a credential of the place naming its issuer, of the gateway's own audience (T-4).
+- **ISS-1.** Every call MUST carry a credential of the place naming its issuer, of the gateway's own audience alone (T-4): its `aud` is exactly that one audience.
   - **What the gateway refuses.** It MUST answer 401 `invalid_credential` to a credential that:
     - is missing;
     - is not signed by a key the gateway trusts for its place, or has been altered since it was signed;
     - has expired;
-    - names another audience;
+    - names another audience, or names its own with any other;
     - lives longer than an hour.
 
     It MUST answer 403 `forbidden` to one that verifies and names no issuer it is configured to serve.
@@ -173,7 +173,7 @@ The surface is the provider's own API, passed through. This release names one pr
   - widen TOKEN-1's life or reach.
 
   A new version is served at a new path, beside the earlier one while callers move.
-- **A new requirement of the gateway** that no conforming caller relies on, a tightening, is a release. One a caller must act on is a new version.
+- **A new requirement of the gateway** that no conforming caller relies on, a tightening, is a release. One a caller must act on is a new version. Release 0.3.0 is one: the issue surface refuses a credential whose `aud` names the gateway's own audience with another (ISS-1). A Kubernetes TokenRequest asked for the gateway's audience alone gives exactly that, so no conforming connector relies on a credential of several (cdp#605).
 - **A freedom a place gives itself** is a release where every caller is given what it needs by its place, as T-2's issue surface apart from the model surface's base URL is (release 0.2.0). A gateway serving both below one base URL conforms as before, and an issuer calls the base its place gives it.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.

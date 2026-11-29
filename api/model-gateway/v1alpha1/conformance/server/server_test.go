@@ -336,7 +336,7 @@ func withClaims(t *testing.T, jwt string, claims map[string]any) string {
 }
 
 func TestServer(t *testing.T) {
-	t.Run("ISS-1/an issuer's credential that is missing, not signed by a key the place trusts, altered, expired, of another audience or past an hour is refused", func(t *testing.T) {
+	t.Run("ISS-1/an issuer's credential that is missing, not signed by a key the place trusts, altered, expired, of another audience, of its own audience and another, or past an hour is refused", func(t *testing.T) {
 		placeProfile(t)
 		bot := newBot()
 		served := credential(t)
@@ -351,6 +351,7 @@ func TestServer(t *testing.T) {
 			"altered":          withClaims(t, forbidden, altered),
 			"expired":          credential(t, "--expired"),
 			"another audience": credential(t, "--audience", "garam-workspace"),
+			"both audiences":   credential(t, "--also-audience", "garam-workspace"),
 			"past an hour":     credential(t, "--lifetime", "2h"),
 		} {
 			t.Run(name, func(t *testing.T) {

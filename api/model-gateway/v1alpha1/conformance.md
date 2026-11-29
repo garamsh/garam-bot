@@ -25,7 +25,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 
 | Subcommand | Does | Prints |
 |---|---|---|
-| `credential [--issuer <name>] [--audience <a>] [--expired] [--lifetime <duration>] [--foreign]` | Issues the place's credential naming the issuer the gateway serves, or the issuer named. `--expired` is issued and expired since. `--lifetime` sets its life. `--foreign` is signed by a key the gateway does not trust for its place. | `credential`, `issuer` |
+| `credential [--issuer <name>] [--audience <a>] [--also-audience <a>] [--expired] [--lifetime <duration>] [--foreign]` | Issues the place's credential naming the issuer the gateway serves, or the issuer named. `--also-audience` names a second audience beside the first, which is the gateway's own unless `--audience` says otherwise. `--expired` is issued and expired since. `--lifetime` sets its life. `--foreign` is signed by a key the gateway does not trust for its place. | `credential`, `issuer` |
 | `token --namespace <ns> --name <name> --uid <uid> [--foreign]` | A model token for that bot, as the gateway's issuer would obtain it. `--foreign` is well formed and signed by another key. | `token`, `expiresIn` |
 | `provider-key` | The provider's key the gateway is configured with. | `key` |
 | `seen [--redirected]` | Every call the upstream has received, in order, or with `--redirected` every call a redirect's `Location` has. | `seen`: each `method`, `path` as it was sent, `query`, `header`, `body` in base64 up to a MiB, `size` |
@@ -56,7 +56,7 @@ Each test is a subtest of `TestServer`, named `<requirement>/<case>`. The place 
 | T-3 | `ISS-2/a request missing a member, naming one it does not know, naming one twice, not one object, or above the bound is refused` |
 | T-4 | `T-4/the Bearer scheme is taken in any case` |
 | PRO-1, PRO-2 | `make conformance-model-gateway`'s runs of each profile |
-| ISS-1 | `ISS-1/an issuer's credential that is missing, not signed by a key the place trusts, altered, expired, of another audience or past an hour is refused`, `ISS-1/a credential naming no issuer the gateway serves is forbidden` |
+| ISS-1 | `ISS-1/an issuer's credential that is missing, not signed by a key the place trusts, altered, expired, of another audience, of its own audience and another, or past an hour is refused`, `ISS-1/a credential naming no issuer the gateway serves is forbidden` |
 | ISS-2 | `ISS-2/a request missing a member, …` |
 | ISS-3 | `ISS-3/the issue surface refuses its path and method, then the credential, then the issuer, then the body` |
 | TOKEN-1 | `TOKEN-1/a token lives at most an hour and is refused once it expires` |

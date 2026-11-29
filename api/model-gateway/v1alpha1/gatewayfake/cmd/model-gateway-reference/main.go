@@ -56,7 +56,7 @@ const (
 const usage = `usage: model-gateway-reference --dir DIR <subcommand> [arguments]
 
   serve [--base-path PATH] [--issue-apart]
-  credential [--issuer NAME] [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--foreign]
+  credential [--issuer NAME] [--audience AUDIENCE] [--also-audience AUDIENCE] [--expired] [--lifetime DURATION] [--foreign]
   token --namespace NS --name NAME --uid UID [--foreign]
   provider-key
   seen [--redirected]
@@ -97,6 +97,7 @@ func run(args []string, out io.Writer) error {
 	case "credential":
 		sub.Func("issuer", "", func(v string) error { body["issuer"] = v; return nil })
 		sub.Func("audience", "", func(v string) error { body["audience"] = v; return nil })
+		sub.Func("also-audience", "", func(v string) error { body["also-audience"] = v; return nil })
 		sub.Func("lifetime", "", func(v string) error { body["lifetime"] = v; return nil })
 		sub.BoolFunc("expired", "", func(string) error { body["expired"] = "true"; return nil })
 		sub.BoolFunc("foreign", "", func(string) error { body["foreign"] = "true"; return nil })
@@ -282,7 +283,7 @@ func (p *place) control() http.Handler {
 		})
 	}
 	handle("credential", func(a map[string]string) (any, error) {
-		name, o := issuer, gatewayfake.CredentialOptions{Audience: a["audience"]}
+		name, o := issuer, gatewayfake.CredentialOptions{Audience: a["audience"], AlsoAudience: a["also-audience"]}
 		if a["issuer"] != "" {
 			name = a["issuer"]
 		}

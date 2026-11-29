@@ -21,6 +21,8 @@ type Credentials struct {
 type CredentialOptions struct {
 	// Audience is the credential's audience. Empty is v1alpha1.Audience.
 	Audience string
+	// AlsoAudience is a second audience the credential names beside Audience. Empty names none.
+	AlsoAudience string
 	// IssuedAt and Life are when it is issued and how long it lives. Zero is now and ten minutes.
 	IssuedAt time.Time
 	Life     time.Duration
@@ -37,17 +39,21 @@ func (c *Credentials) Issue(issuer string, now time.Time, o CredentialOptions) (
 	if o.Life == 0 {
 		o.Life = 10 * time.Minute
 	}
+	audience := jwt.Audience{o.Audience}
+	if o.AlsoAudience != "" {
+		audience = append(audience, o.AlsoAudience)
+	}
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: c.Key}, (&jose.SignerOptions{}).WithType("JWT"))
 	if err != nil {
 		return "", err
 	}
 	return jwt.Signed(signer).Claims(jwt.Claims{
-		Subject: issuer, Audience: jwt.Audience{o.Audience},
+		Subject: issuer, Audience: audience,
 		IssuedAt: jwt.NewNumericDate(o.IssuedAt), Expiry: jwt.NewNumericDate(o.IssuedAt.Add(o.Life)),
 	}).Serialize()
 }
 
-// Verify answers the issuer credential names, where it verifies, is of v1alpha1.Audience, has not
+// Verify answers the issuer credential names, where it verifies, is of v1alpha1.Audience alone, has not
 // expired and lives at most an hour (ISS-1).
 func (c *Credentials) Verify(credential string, now time.Time) (string, error) {
 	parsed, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256})
@@ -57,6 +63,9 @@ func (c *Credentials) Verify(credential string, now time.Time) (string, error) {
 	var claims jwt.Claims
 	if err := parsed.Claims(&c.Key.PublicKey, &claims); err != nil {
 		return "", errors.New("the credential does not verify")
+	}
+	if len(claims.Audience) != 1 {
+		return "", errors.New("the credential names more than one audience")
 	}
 	// iat and nbf are read with CredentialLeeway, and exp with none (ISS-1).
 	if err := claims.ValidateWithLeeway(jwt.Expected{AnyAudience: jwt.Audience{v1alpha1.Audience}, Time: now}, v1alpha1.CredentialLeeway); err != nil {
