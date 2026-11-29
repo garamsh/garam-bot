@@ -14,6 +14,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - The CustomResourceDefinitions in `crds/` are generated from the Go types by `make generate`, which fails where that moved a committed file.
   - Its two implementations are an API server serving `crds/` and `manifest.Parse`, the file form, which validates against `crds/`'s schemas. `make test` runs the admission suite against both.
   - The operator under `operator/` installs `crds/` and imports the types.
+  - **Availability.** STA-2, the Bot condition `Available` with its reasons, is written for release `0.3.0`, which garam-bot#1351 cuts; `SpecRelease` stays `0.2.0` until then (ADR 0046).
   - **A tool entry names its MCP server and its credential** (release 0.2.0, TOOL-1): a `secretRef` that is one of `permissions.secrets`, a `federated` exchange at the tool's issuer, or neither, the `garam` mode. The place adds the credential at its tool proxy, and it never enters a workspace (ADR 0035 decision 3).
 - **Interface 2, the agent, is `api/agent/v1alpha1/`:** an HTTP protocol that an adapter in the workspace image serves on port 7700, reached through interface 7's dial at the connector, which carries interface 3's `Dial` (ADR 0035, ADR 0043).
   - A session runs one harness. Tasks carry the bot's mailbox inputs, and the events are read by long poll. Each tool is an MCP server outside the workspace with a token file, and the model is interface 5's gateway.
@@ -42,6 +43,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **The file calls exec garam-bot's file helper** (`cmd/workspacefile`, ADR 0034), which an init container copies into a read-only mount of the workspace container, so the workspace's image carries no `cat` for them.
 - **Interface 4, the control connection protocol, is `api/cluster-connection/v1alpha1/` for a cluster:** the HTTPS long-poll protocol between garam's connection service and the connector a user's cluster runs (operator ADR 0092). It came with the operator's move into `operator/` (#1205), its contents unchanged.
   - **Release.** Its package states `SpecRelease`, `0.1.0` (VER-1), as the other interfaces' packages do.
+  - **Availability.** REP-10, the server's one read of a report's `status`, a Bot's `Available` condition, and REP-11, the client's `connector.contactInterval` with garam's staleness rule, are written for release `0.2.0`, which garam-bot#1351 cuts (ADR 0046).
   - Its implementations are the reference server in `reference/`, the server suite's own client, and the connector, `operator/cmd/connector`. garam's connection service is not built yet.
   - Its server and client suites sit behind the build tag `conformance`, so `make test` leaves them out. `make -C operator conformance-server` runs the server suite against the reference server, and `make -C operator conformance-client` the client suite against the connector.
   - It is the first interface whose requirements reach past the Kubernetes libraries: its reference server and suites require go-jose, one of the signs ADR 0032 names.
@@ -94,6 +96,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - ADR 0043: why a bot's process reaches its workspace through its connector rather than by linking a provider, and why the calls are cut to what interface 2's caller needs.
 - ADR 0044: why the model gateway issues its own token at the place, why it holds the organization's own key alone in v1, and why it is a program apart from the connector.
 - ADR 0045: why the tool proxy is an interface of its own beside the model gateway, why its token names a bot and a tool, and why a federated tool's subject is the bot's own token.
+- ADR 0046: why a bot's availability is a condition of interface 1 rather than an interface of its own, and why interface 4 lets the server read that one condition.
 
 ## Open questions
 
