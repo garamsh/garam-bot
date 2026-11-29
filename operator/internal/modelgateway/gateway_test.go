@@ -492,6 +492,32 @@ func TestIssue_ReadsACredentialsExpWithNoLeeway(t *testing.T) {
 	}
 }
 
+func TestIssue_RefusesACredentialNamingItsAudienceWithAnother(t *testing.T) {
+	key := newKey(t)
+	r := newRig(t, &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key}})
+	now := r.clock()
+	signed := func(audience jwt.Audience) string {
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
+			(&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), "k"))
+		require.NoError(t, err)
+		raw, err := jwt.Signed(signer).Claims(jwt.Claims{
+			Issuer: apiIssuer, Subject: connectorSub, Audience: audience,
+			IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(10 * time.Minute)),
+		}).Claims(boundTo(connectorSub, connectorPod, connectorPodUID)).Serialize()
+		require.NoError(t, err)
+		return raw
+	}
+	status, _ := r.issue(t, signed(jwt.Audience{gateway.Audience}))
+	require.Equal(t, http.StatusOK, status, "control: a credential of the gateway's audience alone")
+	for name, audience := range map[string]jwt.Audience{
+		"before another": {gateway.Audience, "garam-workspace"},
+		"after another":  {"garam-workspace", gateway.Audience},
+	} {
+		status, _ := r.issue(t, signed(audience))
+		assert.Equal(t, http.StatusUnauthorized, status, "a credential naming the gateway's audience %s", name)
+	}
+}
+
 func TestIssue_StopsTakingAKeyTheAPIServerDroppedOnceItsKeysAreFresh(t *testing.T) {
 	key := newKey(t)
 	api := &apiServer{keys: map[string]*ecdsa.PrivateKey{"k": key, "other": newKey(t)}}

@@ -116,6 +116,9 @@ func (c *credentials) check(ctx context.Context, raw string) (verified, error) {
 		return verified{}, errors.New("its signature does not verify")
 	}
 	now := c.now()
+	if len(claims.Audience) != 1 {
+		return verified{}, errors.New("it names more than one audience")
+	}
 	expected := jwt.Expected{Issuer: issuer.URL, AnyAudience: jwt.Audience{gateway.Audience}, Time: now}
 	if err := claims.ValidateWithLeeway(expected, leeway); err != nil {
 		return verified{}, err
