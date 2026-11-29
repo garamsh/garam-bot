@@ -7,11 +7,11 @@ The tests an implementation of `README.md`'s daemon must pass, and the tests its
 The suite reaches a daemon only through its socket and the fixture below, never through its internals. It is built under `conformance/server/` beside this file, as a Go test behind the build tag `conformance`.
 
 - `CONFORMANCE_SOCKET` is the path of the daemon's socket, and `CONFORMANCE_FIXTURE` the fixture command, split on white space. The suite runs as an account the daemon admits (T-4).
-- `go test -tags=conformance ./daemon/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-daemon`, from the repository root and a stage of `make ci`, runs it against the reference daemon in `reference/`, which serves a place in memory from a directory of its own.
+- `go test -tags=conformance ./daemon/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-daemon`, from the repository root and a stage of `make ci`, runs it twice: against the reference daemon in `reference/`, which serves a place in memory from a directory of its own, and against `garam-bot daemon`, `internal/daemon/` served by the fixture below.
 
 ### The fixture
 
-Each subcommand exits 0 and prints its answer as one JSON object, or exits non-zero and prints why. `reference/cmd/daemon-reference` is the reference daemon's fixture, run as `daemon-reference --dir DIR <subcommand>` against the daemon serving from `DIR`.
+Each subcommand exits 0 and prints its answer as one JSON object, or exits non-zero and prints why. `reference/cmd/daemon-reference` is the reference daemon's fixture, run as `daemon-reference --dir DIR <subcommand>` against the daemon serving from `DIR`. `garam-bot daemon`'s fixture is the `daemon-fixture` verb of `cmd/garam-bot/`'s test binary (`cmd/garam-bot/daemon_fixture_test.go`), which takes the same subcommands and serves `internal/daemon/` from `DIR`.
 
 | Subcommand | Does | Prints |
 |---|---|---|
@@ -66,8 +66,8 @@ Every test that refuses carries its control, the same call that is answered, in 
 What the suite does not hold, and why:
 
 - T-1, T-2 and T-5 name how the daemon is started and what it does not serve, which a suite at one socket does not see. The client suite holds T-2's environment variable.
-- STOP-3's removal from the host child's assignment, and DMN-1 to DMN-3, need a host child; the reference daemon runs none. DMN-5 and DMN-6 need a declarations directory and a log. They are held by the daemon's own tests (goal 5.4).
-- DMN-4 is held across the fixture's `restart`, not across a new process: the reference daemon keeps its place in memory.
+- STOP-3's removal from the host child's assignment, DMN-2 and DMN-3, and DMN-1's `observedGeneration` on the conditions they write, need a host child; neither daemon runs one yet (goal 5.4). DMN-1's generation, DMN-5 and DMN-6 are held by `internal/daemon/`'s own tests.
+- DMN-4 is held across the fixture's `restart`, not across a new process: the reference daemon keeps its place in memory, and `garam-bot daemon`'s fixture builds a new service over the same state directory. `internal/daemon/`'s own tests hold it across a new service too.
 - REG-3's hour and REG-6's 24 hours are not waited out.
 - WATCH-6 is held only as far as the tests wait. WATCH-7's 429 past the daemon's bound is not held: the bound is the daemon's own, and a daemon with none passes.
 - CRED-4 binds the server that verifies a credential, not the daemon. VER-3 to VER-5 bind the client.
