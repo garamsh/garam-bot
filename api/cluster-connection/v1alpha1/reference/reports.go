@@ -22,6 +22,8 @@ type Report struct {
 	Connector    ReportConnector      `json:"connector"`
 	Declarations []DeclarationOutcome `json:"declarations"`
 	Objects      []ReportedObject     `json:"objects"`
+	// ObjectsOmitted is REP-6's degraded form: how many own objects a report over 4 MiB leaves out.
+	ObjectsOmitted *int `json:"objectsOmitted,omitempty"`
 }
 
 // ReportConnector is a report's connector member.
@@ -83,11 +85,10 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if c.report == nil || report.ObservedAt.After(c.report.ObservedAt) {
-		kept := s.placedOn(c.grn, report)
-		c.report = &kept
-		s.resendTombstones(c, kept)
-	}
+	// REP-5: the last report accepted is kept, whatever its observedAt.
+	kept := s.placedOn(c.grn, report)
+	c.report = &kept
+	s.resendTombstones(c, kept)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -106,6 +107,8 @@ func checkReport(report Report) error {
 	case report.Connector.ContactInterval != nil &&
 		(*report.Connector.ContactInterval < minContactInterval || *report.Connector.ContactInterval > maxContactInterval):
 		return invalid("REP-11: connector.contactInterval is not from %d to %d seconds", minContactInterval, maxContactInterval)
+	case report.ObjectsOmitted != nil && (*report.ObjectsOmitted < 1 || len(report.Objects) > 0):
+		return invalid("REP-6: objectsOmitted is 1 or more, and a report that carries it carries no object")
 	case report.Connector.Namespaces == nil || report.Declarations == nil || report.Objects == nil:
 		return invalid("connector.namespaces, declarations or objects is missing")
 	}

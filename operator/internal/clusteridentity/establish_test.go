@@ -130,6 +130,19 @@ func TestEstablish_DoesNotPresentTheAttemptedTokenAfterARestart(t *testing.T) {
 }
 
 func TestEstablish_PresentsTheTokenAgainAfter429(t *testing.T) {
+	for _, tc := range []struct {
+		name, retryAfter string
+		wait             time.Duration
+	}{
+		{"waits Retry-After", "7", 7 * time.Second},
+		{"waits at most 60 s", "3600", time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) { presentsTheTokenAgainAfter429(t, tc.retryAfter, tc.wait) })
+	}
+}
+
+func presentsTheTokenAgainAfter429(t *testing.T, retryAfter string, wait time.Duration) {
+	t.Helper()
 	h := newHarness(t)
 	h.mint()
 	first := true
@@ -138,7 +151,7 @@ func TestEstablish_PresentsTheTokenAgainAfter429(t *testing.T) {
 			return false
 		}
 		first = false
-		w.Header().Set("Retry-After", "7")
+		w.Header().Set("Retry-After", retryAfter)
 		w.WriteHeader(http.StatusTooManyRequests)
 		return true
 	})
@@ -149,7 +162,7 @@ func TestEstablish_PresentsTheTokenAgainAfter429(t *testing.T) {
 	registrations := h.sent(regPath)
 	require.Len(t, registrations, 2)
 	assert.Equal(t, registrationToken(t, registrations[0].body), registrationToken(t, registrations[1].body))
-	assert.Equal(t, 7*time.Second, h.sleeps[0], "T-6: at least the Retry-After it was sent")
+	assert.Equal(t, wait, h.sleeps[0], "T-6: at least the Retry-After it was sent")
 	assert.Equal(t, http.StatusOK, poll(t, connection.Client(), h.base))
 }
 

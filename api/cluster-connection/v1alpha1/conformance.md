@@ -91,7 +91,8 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `server/declarations/refuses-secret-value` | DECL-8 |
 | `server/declarations/refuses-image` | DECL-9 |
 | `server/reports/accepts-report` | REP-1, REP-5 |
-| `server/reports/keeps-latest-observed` | REP-5 |
+| `server/reports/keeps-last-received` | REP-5 |
+| `server/reports/accepts-degraded-report` | REP-6 |
 | `server/reports/records-last-contact` | REP-5 |
 | `server/reports/resends-tombstone-for-orphan` | DECL-16 |
 | `server/reports/resends-no-tombstone-for-orphan-never-deleted` | DECL-16 |
@@ -151,7 +152,9 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `client/reports/goes-on-after-413` | REP-6 |
 | `client/reports/backs-off-on-5xx` | T-6, REP-4 |
 | `client/reports/waits-retry-after` | T-6, REP-4 |
-| `client/reports/after-restart` | REP-1, REP-5 |
+| `client/reports/waits-retry-after-up-to-60s` | T-6 |
+| `client/reports/sends-degraded-form-over-4mib` | REP-6 |
+| `client/reports/after-restart` | REP-1 |
 | `client/transport/never-listens` | T-1 |
 | VER-1 | `SpecRelease` in this package, read by review |
 

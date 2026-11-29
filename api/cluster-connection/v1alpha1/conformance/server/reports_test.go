@@ -89,22 +89,42 @@ func acceptsReport(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "made-here"}, names(t, kept, "objects", "name"))
 }
 
-func keepsLatestObserved(t *testing.T) {
+// keepsLastReceived requires the report accepted last to be kept, whatever its observedAt, so that a
+// replacement Pod whose clock is behind is not ignored.
+func keepsLastReceived(t *testing.T) {
 	record, bearer := target.Connect(t)
 	now := time.Now()
 	post := func(at time.Time, name string) int {
 		return target.Post(t, reportsPath, bearer,
 			report(at, nil, []map[string]any{clusterObject("bot.garam.sh/v1alpha1", "Bot", name)})).Status
 	}
-	require.Equal(t, http.StatusNoContent, post(now, "newer"))
+	require.Equal(t, http.StatusNoContent, post(now, "first"))
 
-	older := post(now.Add(-time.Second), "older")
+	behind := post(now.Add(-time.Hour), "behind")
 
-	assert.Equal(t, http.StatusNoContent, older, "REP-5: an older report is answered 204 and ignored")
-	assert.Equal(t, []string{"newer"}, names(t, latest(t, record.Cluster), "objects", "name"))
-	require.Equal(t, http.StatusNoContent, post(now.Add(time.Second), "latest"))
-	assert.Equal(t, []string{"latest"}, names(t, latest(t, record.Cluster), "objects", "name"),
-		"control: a later one replaces it")
+	assert.Equal(t, http.StatusNoContent, behind)
+	assert.Equal(t, []string{"behind"}, names(t, latest(t, record.Cluster), "objects", "name"),
+		"REP-5: the report accepted last is kept, whatever its observedAt")
+}
+
+// acceptsDegradedReport requires a degraded report (REP-6) to be accepted and its count kept, and one that
+// carries both objectsOmitted and an object, or a count under 1, to be refused.
+func acceptsDegradedReport(t *testing.T) {
+	record, bearer := target.Connect(t)
+	post := func(omitted int, objects ...map[string]any) wire.Answer {
+		body := report(time.Now(), nil, objects)
+		body["objectsOmitted"] = omitted
+		return target.Post(t, reportsPath, bearer, body)
+	}
+
+	taken := post(3)
+	withObject := post(3, clusterObject("bot.garam.sh/v1alpha1", "Bot", "named"))
+	none := post(0)
+
+	assert.Equal(t, http.StatusNoContent, taken.Status, string(taken.Body))
+	assert.EqualValues(t, 3, latest(t, record.Cluster)["objectsOmitted"], "REP-6: the count is kept")
+	assert.Equal(t, http.StatusBadRequest, withObject.Status, "REP-6: objectsOmitted with an object")
+	assert.Equal(t, http.StatusBadRequest, none.Status, "REP-6: objectsOmitted under 1")
 }
 
 // recordsLastContact allows the server's clock to stand up to a minute from the suite's.
