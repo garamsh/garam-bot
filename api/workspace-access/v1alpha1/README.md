@@ -199,11 +199,11 @@ Interface 3's errors reach the client so:
       - carries `exp` and `iat`, has not expired, and lives at most `MaxCredentialLife`, an hour;
       - is at most `MaxSubjectBytes`, 16 KiB.
 
-      At a cluster the server checks it by a TokenReview of the tool's audience, so the API server verifies its signature, its audience and the Pod it is bound to.
+      At a cluster the server checks it by a TokenReview of the tool's audience, so the API server verifies its signature, its audience and the Pod it is bound to. A TokenReview admits a token naming the tool's audience among others, and answers no `exp` or `iat`, so the server then also reads the JWT's `aud`, `exp` and `iat` itself, as it reads the call's credential for CRED-2, and refuses one that names more than one audience or that the bullets above refuse.
     - **What is refused.** A subject for a tool the answer does not name `federated`, or one the server does not take, MUST be answered 400 `invalid`, and no token is issued.
     - **A federated tool with no subject.** The call MUST be answered 503 `waiting_for_gateway`, and no token is issued, the model's among them. A client of an earlier release sends none, and its bot waits as a bot with no issuer does.
     - **Keeping them.** The server MUST NOT keep a subject past its answer. A subject is a token, so SEC-1 binds it.
-  - **The place's own audiences.** The place MUST NOT issue a subject for an audience any service of its own accepts, and MUST hold such a tool unavailable (WS-1). At a cluster those are `garam-workspace` (this interface), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8). Otherwise a Bot could name one of them and have its own credential for that service sent to the tool's issuer.
+  - **The place's own audiences.** The place MUST NOT issue a subject for an audience any service of its own accepts, and MUST hold such a tool unavailable (WS-1). At a cluster those are `garam-workspace` (this interface), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8), and the Kubernetes API server's own audiences, its `--api-audiences`, which default to its service account issuer. Otherwise a Bot could name one of them and have its own credential for that service sent to the tool's issuer.
   - **The order.** A call is refused in this order, the first that applies answering:
     1. the body and its subjects, 400 `invalid`;
     2. a workspace not acquired, 404 `not_found`;

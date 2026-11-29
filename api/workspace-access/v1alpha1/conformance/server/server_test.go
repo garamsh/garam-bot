@@ -460,6 +460,32 @@ func subjectForOneOfTwo(t *testing.T) {
 	assert.Equal(t, http.StatusOK, both.status, "control: a subject for each: %s", both.raw)
 }
 
+// The markers each refused subject that is no place JWT begins with, so a refusal that echoes any
+// part of one is caught, not only one that echoes it whole.
+const (
+	longSubjectMarker = "conformance-long-subject-"
+	notJWTMarker      = "conformance-not-a-jwt-"
+)
+
+// subjectParts is what of a subject a refusal must not carry: the subject itself, the marker it
+// begins with, and, of a JWT, its signature segment, which no other token shares.
+func subjectParts(subject string) []string {
+	if subject == "" {
+		return nil
+	}
+	parts := []string{subject}
+	for _, marker := range []string{longSubjectMarker, notJWTMarker} {
+		if strings.HasPrefix(subject, marker) {
+			parts = append(parts, marker)
+		}
+	}
+	if segments := strings.Split(subject, "."); len(segments) == 3 {
+		parts = append(parts, segments[2])
+	}
+
+	return parts
+}
+
 func subjectRefused(t *testing.T) {
 	b := newBot(t, "--tool", "github", "--federated-tool", "deploy=sts.example.com")
 	other := newBot(t, "--federated-tool", "deploy=sts.example.com")
@@ -470,8 +496,8 @@ func subjectRefused(t *testing.T) {
 		"another tool's subject":          {"github", b.subjectOf(t, "sts.example.com")},
 		"an unknown tool's":               {"absent", b.subjectOf(t, "sts.example.com")},
 		"an empty subject":                {"deploy", ""},
-		"a subject above MaxSubjectBytes": {"deploy", "conformance-long-subject-" + strings.Repeat("s", v1alpha1.MaxSubjectBytes)},
-		"a subject that is no JWT":        {"deploy", "conformance-not-a-jwt-" + rand.Text()},
+		"a subject above MaxSubjectBytes": {"deploy", longSubjectMarker + strings.Repeat("s", v1alpha1.MaxSubjectBytes)},
+		"a subject that is no JWT":        {"deploy", notJWTMarker + rand.Text()},
 		"a subject of another audience":   {"deploy", b.subjectOf(t, "other.example.com")},
 		"a subject of two audiences":      {"deploy", b.subjectOf(t, "sts.example.com,other.example.com")},
 		"a subject that lives too long":   {"deploy", b.subjectOf(t, "sts.example.com", "--lifetime", "2h")},
@@ -485,8 +511,8 @@ func subjectRefused(t *testing.T) {
 		refused := b.call(t, http.MethodPost, tokens, body)
 		assert.Equal(t, http.StatusBadRequest, refused.status, name)
 		assert.Equal(t, v1alpha1.CodeInvalid, refused.code, name)
-		if refusedSubject.subject != "" {
-			assert.NotContains(t, refused.raw, refusedSubject.subject, "%s: the refusal carries the subject", name)
+		for _, part := range subjectParts(refusedSubject.subject) {
+			assert.NotContains(t, refused.raw, part, "%s: the refusal carries a part of the subject", name)
 		}
 	}
 	control := b.call(t, http.MethodPost, tokens, subjectFor("deploy", good))
