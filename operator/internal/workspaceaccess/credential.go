@@ -112,6 +112,9 @@ func (c *credentials) check(ctx context.Context, raw string) (bound, error) {
 	if err := claims.ValidateWithLeeway(expected, leeway); err != nil {
 		return bound{}, err
 	}
+	if len(claims.Audience) != 1 {
+		return bound{}, errors.New("it names more than one audience")
+	}
 	switch {
 	case claims.Expiry == nil || claims.IssuedAt == nil:
 		return bound{}, errors.New("it carries no exp or no iat")

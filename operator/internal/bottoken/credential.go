@@ -146,6 +146,9 @@ func (c *credentials) verify(ctx context.Context, raw string) (claim, error) {
 	if err := claims.ValidateWithLeeway(expected, leeway); err != nil {
 		return claim{}, err
 	}
+	if len(claims.Audience) != 1 {
+		return claim{}, errors.New("it names more than one audience")
+	}
 	switch {
 	case claims.Expiry == nil || claims.IssuedAt == nil:
 		return claim{}, errors.New("it carries no exp or no iat")
