@@ -82,3 +82,16 @@ func TestEncode_WritesASecretRefToolWithNoCredentialAsNone(t *testing.T) {
 	assert.Equal(t, bot, read, "the tool is still the Bot's")
 	assert.Empty(t, credentials, "with no credential, so its calls are answered 503")
 }
+
+func TestDecode_AnswersACredentialTrimmedAndNoneOfWhiteSpaceAlone(t *testing.T) {
+	data, err := toolsecret.Encode(bot, map[string]string{githubTool: githubToken})
+	require.NoError(t, err)
+	data["credential-github"] = []byte(" " + githubToken + "\n")
+	_, credentials, err := toolsecret.Decode(data)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{githubTool: githubToken}, credentials, "a credential copied with its line's end")
+	data["credential-github"] = []byte(" \n")
+	_, credentials, err = toolsecret.Decode(data)
+	require.NoError(t, err)
+	assert.Empty(t, credentials, "a credential of white space alone is none, so the tool's calls are answered 503")
+}
