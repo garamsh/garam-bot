@@ -22,7 +22,7 @@
 ## Consequences
 
 - The connector and the PC daemon link the same providers, and a WorkspaceClass's `spec.provider` names one.
-- An implementation outside this repository is a Go package. A provider in another language needs a wire of its own, which this version does not define.
+- An implementation outside this repository is a Go package that a build of the caller links, or a program in any language that serves interface 3's wire at an endpoint the place is configured with (ADR 0052).
 - The interface is no larger than the Machine API: exec and file calls are whole, and the caller reads status by `Get`, which an implementation answers from its backend's events. Streams and a caller's watch are additions.
 - `Dial` on naru waits on naru-proxy, and until naru adds a route open to the caller alone, a Machine's port is guarded by the adapter's hourly token only.
 - A workspace reaches the place's own services by egress, so on a naru host they run off the host, which drops connections from a Machine to its own addresses.
