@@ -12,12 +12,12 @@ import (
 	"github.com/garamsh/garam-bot/api/declaration/v1alpha1/manifest"
 )
 
-// Service runs one Bot.
+// Service runs one Bot, or hosts several of one namespace, each in a part of its own (ADR 0047).
 type Service interface {
 	// Run reads the Bot, then runs the Bot until ctx ends, obtaining its garam token where a connector
 	// and a credential file are configured, and driving its first attachment's workspace where a
 	// connector and a workspace credential file are, its adapter's session with it. It returns nil when ctx ends, and an error wrapping ErrBotInvalid for a Bot file that
-	// failed the start.
+	// failed the start. Given BotsDir, it hosts the Bots there instead, a part each, as host.go says.
 	Run(ctx context.Context) error
 }
 
@@ -25,6 +25,13 @@ type Service interface {
 type Options struct {
 	// BotFile is the path of the file holding the one Bot to run.
 	BotFile string
+	// BotsDir, given in place of BotFile, makes the process a host of several Bots: one per file there,
+	// in interface 1's file form, read again every BotsInterval (ADR 0047 decision 1).
+	BotsDir string
+	// Namespace is the one namespace a host of several runs Bots of. A Bot naming none is of it.
+	Namespace string
+	// BotsInterval is how often a host of several reads BotsDir again.
+	BotsInterval time.Duration
 	// ConnectorURL is the base URL of the place's connector, which answers the bot's garam token
 	// (interface 6). Empty runs the bot with no garam identity.
 	ConnectorURL string
@@ -64,6 +71,9 @@ type Options struct {
 
 type service struct {
 	options Options
+	// started, where set, is called once the Bot runs and its status is first written: a host's part
+	// is then running.
+	started func()
 }
 
 // NewService returns a Service running on options.
@@ -78,10 +88,20 @@ func (s *service) Run(ctx context.Context) error {
 	if o.HeartbeatInterval <= 0 {
 		return fmt.Errorf("heartbeat interval %s: want a positive duration", o.HeartbeatInterval)
 	}
+	if o.BotsDir != "" {
+		return s.host(ctx)
+	}
 	bot, err := readBot(o.BotFile)
 	if err != nil {
 		return err
 	}
+
+	return s.runBot(ctx, bot)
+}
+
+// runBot runs bot until ctx ends.
+func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
+	o := s.options
 	var stops []func()
 	token, space, err := s.placeClients(bot)
 	if err != nil {
@@ -153,6 +173,9 @@ func (s *service) Run(ctx context.Context) error {
 	}
 	if err := write(StateRunning); err != nil {
 		return err
+	}
+	if s.started != nil {
+		s.started()
 	}
 	o.Logger.Info("bot running", "namespace", ref.Namespace, "name", ref.Name, "generation", ref.Generation,
 		"harness", bot.Spec.Agent.Harness, "garamIdentity", token != nil, "workspace", space != nil)

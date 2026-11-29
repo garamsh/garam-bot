@@ -60,7 +60,12 @@ var ErrNotRunning = errors.New("the bot is not running")
 
 // WriteStatus replaces the status file at path, by a rename, so a reader never sees a partial one.
 func WriteStatus(path string, status Status) error {
-	data, err := json.Marshal(status)
+	return writeJSON(path, status)
+}
+
+// writeJSON replaces the file at path with value's JSON, by a rename.
+func writeJSON(path string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}

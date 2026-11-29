@@ -1,6 +1,6 @@
 # Runtime
 
-Governs the runtime that runs one Bot, and the host of several Bots it is decided to become: what `garam-bot run` reads, the status contract a manager reads to learn the bot's process runs, and what the runtime image asks of the Pod that runs it. What a Bot is, is interface 1's (`api/declaration/v1alpha1/README.md`).
+Governs the runtime that runs one Bot or hosts several: what `garam-bot run` reads, the status contract a manager reads to learn the bot's process runs, and what the runtime image asks of the Pod that runs it. What a Bot is, is interface 1's (`api/declaration/v1alpha1/README.md`).
 
 ## Current decisions
 
@@ -74,7 +74,7 @@ Governs the runtime that runs one Bot, and the host of several Bots it is decide
   - `availability`: whether the bot can take a message now (`available`), why not (`reason`) and the process's time of its last change of either (`since`), for every bot with or without a workspace or a garam identity (ADR 0046 decision 2).
   - `session`: the session's `state`, the `reason` no task runs where none can (`waitingForWorkspace`, `harnessMismatch`, `adapterUnavailable` or `messageSourceUnavailable`), the last task's `id` and `outcome` (`lastTask`), and how many messages were `completed`, `failed`, `stopped` and `rejected`. It is absent for a bot with no workspace.
 - **`garam-bot status`** prints the status file as it holds it, with `--status-file` as `run` has it, and fails where there is none. The image holds no shell to read the file with, so `kubectl exec <pod> -- /garam-bot status` is how it is read from outside the Pod (garam-bot-operator ADR 0104).
-- **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's liveness probe and, until the host of several Bots is built, its readiness probe, which `garam-bot probe --hosting` then becomes (ADR 0047 decision 3). The kubelet reports the answer on the Pod, and nothing dials the container.
+- **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's liveness probe and, for a host of one, its readiness probe; a host of several's readiness probe is `garam-bot probe --hosting` (ADR 0047 decision 3, below). The kubelet reports the answer on the Pod, and nothing dials the container.
 - **A failed start** exits 1 and writes `<Reason>: <message>` to `--termination-log`, `/dev/termination-log` by default, which the kubelet reports as the container's termination message. `Reason` is `BotInvalid` or `Failed`, the second for a start the first does not name, such as a `--connector-url` without its files.
 - **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from the host's interface 9 reports (ADR 0046 decision 3, ADR 0047 decision 4).
 - **Availability (ADR 0046 decision 2).** `reason` is one of interface 1's STA-2 reasons the process can know, the first that holds in this order:
@@ -85,29 +85,34 @@ Governs the runtime that runs one Bot, and the host of several Bots it is decide
   - `Starting`, while the session has no state yet;
   - `Available`, while the session is open and no reason is set, working on a task included.
 
-  `garam-bot probe --available` exits 0 only while `available` is true and the heartbeat is at most 30 seconds old, and prints the reason otherwise, a status that states none included. `garam-bot probe` keeps its meaning and stays the Pod's liveness probe. This is the form for a host of one bot, at `--status-file`; the host of several bots writes each bot's `availability` in its own status file and takes `--bot NAME` (ADR 0047 decision 3), which garam-bot#1355 builds.
+  `garam-bot probe --available` exits 0 only while `available` is true and the heartbeat is at most 30 seconds old, and prints the reason otherwise, a status that states none included. `garam-bot probe` keeps its meaning and stays the Pod's liveness probe. This is the form for a host of one bot, at `--status-file`; a host of several writes each bot's `availability` in its own status file and takes `--bot NAME` (ADR 0047 decision 3, below).
 
 ### A host of several Bots
 
-Decided, not built: ADR 0047, garam-bot#1355, with interface 9 and the releases of interfaces 6 and 7 in garam-bot#1356.
+ADR 0047. `--bots-dir` is built (garam-bot#1355); `--hosting-url`, interface 9's reports and the `Garam-Bot` header of interfaces 6 and 7 are decided, not built (garam-bot#1356).
 
-- **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as now, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. A Bot of another namespace is not started.
-- **A part per Bot.** Each part makes its own key and holds its own token, workspace, driver, message source and status:
-  - its inbox is `<--inbox-dir>/<name>`, and `garam-bot send --bot NAME ID` gives it a message;
-  - each request to its connector names it in `Garam-Bot`, beside the host's credential;
-  - an added Bot starts a part, and a removed one stops it;
-  - a changed generation restarts the part with a new key;
-  - a part that cannot start stays `BotInvalid` or `Failed` while the others run.
+- **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving `--bot-file` and `--bots-dir` together, or neither, fails the start.
+  - `--bots-dir` needs `--namespace`, a DNS label: the one namespace the host runs Bots of. A Bot that states no namespace is of the host's; one of another namespace is not started.
+  - Each regular file of the directory is one Bot, read with `manifest.Parse`, following links and skipping a name starting with `.`, so a writer can rename a file into place.
+  - Two files of one Bot name: the file whose name sorts first runs it, and the other is not started.
+  - A directory that cannot be read at start fails the start; one that cannot be read later leaves every part as it is.
+  - `--mailbox-url` and its flags, and `--tool-subject-dir`, name one bot's mailbox and tool subjects, so they fail the start of a host of several. A Bot with a federated tool, or that garam declared, runs in a host of one until interface 11 gives each part its own (garam-bot#1365).
+- **A part per Bot.** Each part makes its own key and holds its own token, workspace, driver, message source and status, with every other flag as the host was given it:
+  - its inbox is `<--inbox-dir>/<name>`, made by the part, and `garam-bot send --bot NAME ID` gives it a message;
+  - each request to its connector is to name it in `Garam-Bot`, beside the host's credential (garam-bot#1356); until then every part presents the host's credential alone;
+  - an added Bot starts a part, and a removed one stops it, as SIGTERM stops a host of one;
+  - a changed Bot, its generation or anything else it states, restarts the part with a new key, and a part whose Bot is unchanged runs on;
+  - a part that cannot start stays `BotInvalid` or `Failed` while the others run, and is started again only once its file changes.
 
   A fault the runtime cannot catch ends the host and every part.
 - **Status.**
-  - `/run/garam-bot/status.json` holds the host's `state`, `heartbeat` and its bots.
-  - Each bot's status, in the format above, is `/run/garam-bot/bots/<name>/status.json`, and `garam-bot status --bot NAME` prints it.
-  - Each part reports its `availability` to its connector by interface 9, on each change and at least every 30 seconds.
+  - `--status-file` holds the host's `state` and `heartbeat`, its `namespace`, and its `bots`: each file read, with the `name` and `generation` of its Bot, the `state` of its part, `Starting`, `Running`, `Stopped` or the reason it could not start, its `message`, and `since`, when it entered that state. It is written every 5 seconds, replacing it by a rename.
+  - Each bot's status, in the format above, is `bots/<name>/status.json` beside it, `/run/garam-bot/bots/<name>/status.json` by default, and `garam-bot status --bot NAME` prints it.
+  - Each part is to report its `availability` to its connector by interface 9, on each change and at least every 30 seconds (garam-bot#1356).
 - **Probes.**
   - `garam-bot probe` is liveness: the host runs, with a heartbeat at most 30 seconds old.
-  - `garam-bot probe --hosting` is readiness: a part also runs for every Bot assigned.
-  - `garam-bot probe --available --bot NAME` answers one bot.
+  - `garam-bot probe --hosting` is readiness: a part also runs for every Bot file, so a file that cannot start keeps the host unready and is named. A host of one runs its one part while it runs.
+  - `garam-bot probe --available --bot NAME` answers one bot from its status file. A host of several refuses `--available` without `--bot`, and a host of one refuses a `--bot` other than its own. `--bot` without `--available`, or `--available` with `--hosting`, is refused.
 
   One unavailable bot changes neither the liveness nor the readiness probe, and only its own condition goes `False`.
 - **Results** (ADR 0049, garam-bot#1359, after goal ④). For every task, the host writes `/run/garam-bot/bots/<name>/results/<task>.json`: the task's state, its outcome and reason, the text of its `message` events, and when it was taken and done. It removes a result seven days after its task is done. For a mailbox message it also sends the result to garam with the bot's token (garam#2131). `garam-bot a2a` serves a host's bots by A2A from their inboxes and these results (interface 10).

@@ -10,8 +10,8 @@ import (
 	"os"
 )
 
-// NewKey makes the process's ES256 key, which both interface 6's token and interface 7's proofs are
-// bound to (KEY-1). It is held in memory alone, never written or sent.
+// NewKey makes a bot's ES256 key, the process's for a host of one and each part's for a host of
+// several, which both interface 6's token and interface 7's proofs are bound to (KEY-1). It is held in memory alone, never written or sent.
 func NewKey() (*ecdsa.PrivateKey, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
