@@ -73,7 +73,7 @@ Governs the runtime that runs one Bot, and the host of several Bots it is decide
   - `workspace`: the `attachment`, its `phase` and `reason` as the connector last answered, `waitingForGateway`, when the session's tokens were last written (`tokensWrittenAt`), and the code of the latest refusal (`refusal`). It is absent for a bot with no workspace.
   - `session`: the session's `state`, the `reason` no task runs where none can (`waitingForWorkspace`, `harnessMismatch`, `adapterUnavailable` or `messageSourceUnavailable`), the last task's `id` and `outcome` (`lastTask`), and how many messages were `completed`, `failed`, `stopped` and `rejected`. It is absent for a bot with no workspace.
 - **`garam-bot status`** prints the status file as it holds it, with `--status-file` as `run` has it, and fails where there is none. The image holds no shell to read the file with, so `kubectl exec <pod> -- /garam-bot status` is how it is read from outside the Pod (garam-bot-operator ADR 0104).
-- **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's readiness probe and liveness probe, so the kubelet reports the answer on the Pod, and nothing dials the container.
+- **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's liveness probe and, until the host of several Bots is built, its readiness probe, which `garam-bot probe --hosting` then becomes (ADR 0047 decision 3). The kubelet reports the answer on the Pod, and nothing dials the container.
 - **A failed start** exits 1 and writes `<Reason>: <message>` to `--termination-log`, `/dev/termination-log` by default, which the kubelet reports as the container's termination message. `Reason` is `BotInvalid` or `Failed`, the second for a start the first does not name, such as a `--connector-url` without its files.
 - **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from the host's interface 9 reports (ADR 0046 decision 3, ADR 0047 decision 4).
 - **Availability (ADR 0046, garam-bot#1350, not built yet).** `run` will write `availability` in the status file: `available`, the `reason` it cannot take a message, one of interface 1's STA-2 reasons, and `since`, the process's time of its last change. `garam-bot probe --available` will exit 0 only while it is available and the heartbeat is at most 30 seconds old, for a manager outside garam-bot. `garam-bot probe` stays the Pod's liveness probe.
@@ -101,6 +101,7 @@ Decided, not built: ADR 0047, garam-bot#1355, with interface 9 and the releases 
   - `garam-bot probe --available --bot NAME` answers one bot.
 
   One unavailable bot changes neither the liveness nor the readiness probe, and only its own condition goes `False`.
+- **Results** (ADR 0049, garam-bot#1359, after goal ④). For every task, the host writes `/run/garam-bot/bots/<name>/results/<task>.json`: the task's state, its outcome and reason, the text of its `message` events, and when it was taken and done. It removes a result seven days after its task is done. For a mailbox message it also sends the result to garam with the bot's token (garam#2131). `garam-bot a2a` serves a host's bots by A2A from their inboxes and these results (interface 10).
 
 ### What the image asks of the Pod
 
@@ -113,12 +114,13 @@ Decided, not built: ADR 0047, garam-bot#1355, with interface 9 and the releases 
 
 ## Rationale
 
+- ADR 0032: the file form it reads.
 - ADR 0033: why a separate binary, why an exec probe over an endpoint, and the image's shape.
 - ADR 0042: why the process holds the key its token is bound to, and obtains the token from its connector rather than from a file.
-- ADR 0032: the file form it reads.
 - ADR 0043: why it reaches its workspace through its connector, and how it drives interface 2.
-- ADR 0047: why one process hosts several Bots of one namespace in parts of their own, and why readiness means hosting while each bot's availability is reported.
 - ADR 0046: why the process states its availability in the status file, and why liveness means running.
+- ADR 0047: why one process hosts several Bots of one namespace in parts of their own, and why readiness means hosting while each bot's availability is reported.
+- ADR 0049: why the host records each task's result, and why `garam-bot a2a` serves a host's bots by A2A from their inboxes and results.
 
 ## Open questions
 

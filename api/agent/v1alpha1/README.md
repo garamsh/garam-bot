@@ -26,7 +26,7 @@ The package's types are the schema, as `garamsh/naru`'s `lib/machineapi` holds i
 |---|---|---|
 | `agentfake` | none: it echoes a task's input and calls no model | the reference implementation, built, passing the suite |
 | claude-code | Claude Code | first production implementation, `internal/claudeadapter/`, built; passes the suite against its image with `make test-claude-code` |
-| codex | Codex | second production implementation; to build |
+| codex | Codex, through `agentclientprotocol/codex-acp` | second production implementation: the ACP bridge, `internal/acpadapter/`, which drives any ACP agent as its harness (garam-bot ADR 0048); to build |
 
 The first two implementations the suite runs against are `agentfake` and the claude-code adapter.
 
@@ -107,4 +107,4 @@ The first two implementations the suite runs against are `agentfake` and the cla
 - **Density.** How many workspaces, and so how many harnesses, an execution place runs at once is not measured. The PC daemon's and the cluster's targets wait for a measurement.
 - **Several sessions in one adapter.** This version holds one. A workspace shared by bots (interface 1's `SharedRead`) does not need more, since each bot has its own workspace for its harness.
 - **Events past a session.** The events live as long as the session. A bound on how many it keeps, with 410 for a cursor before it, is an addition.
-- **Approvals.** A harness that asks before a tool call is answered by the session's permissions, which the bot's process enforces at its tool proxy. An event that asks the bot's process to approve a call is an addition.
+- **Approvals.** A harness that asks before a tool call is answered by the session's permissions, which the bot's process enforces at its tool proxy. The ACP bridge answers an ACP agent's permission request with `allow_once` for the same reason (garam-bot ADR 0048). An event that asks the bot's process to approve a call is an addition.
