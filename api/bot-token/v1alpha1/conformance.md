@@ -15,7 +15,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 
 | Subcommand | Does | Prints |
 |---|---|---|
-| `credential <namespace> <name> [--audience <audience>] [--expired] [--lifetime <duration>] [--before-start]` | Issues the place's credential naming the bot `<namespace>/<name>`, as the place issues it to that bot's process. `--audience` names another audience than the server's; `--expired` issues one already expired; `--lifetime` issues one whose `exp` - `iat` is that Go duration; `--before-start` issues one whose `iat` is before the server started, alive for 10 minutes from now. | `credential` |
+| `credential <namespace> <name> [--audience <audience>] [--expired] [--lifetime <duration>] [--before-start]` | Issues the place's credential naming the bot `<namespace>/<name>`, as the place issues it to that bot's process. `--audience` names another audience than the server's; `--also-audience` names a second audience beside the first; `--expired` issues one already expired; `--lifetime` issues one whose `exp` - `iat` is that Go duration; `--before-start` issues one whose `iat` is before the server started, alive for 10 minutes from now. | `credential` |
 | `bot <namespace> <name> --owner garam\|cluster` | Places the bot at the place, declared in garam (`garam`, and placed on the place's record by a live declaration) or declared at the place (`cluster`). | `namespace`, `name`, `owner` |
 | `binding <access-token>` | Reads garam's record of a token the server answered. | `jkt`, the RFC 7638 thumbprint of the key it is bound to |
 
