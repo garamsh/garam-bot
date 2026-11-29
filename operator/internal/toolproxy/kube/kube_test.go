@@ -77,6 +77,13 @@ func TestToolSecrets_AnswersUnknownForNoSecretAnotherBotsOrOneOfAnotherForm(t *t
 	for name, secret := range map[string]*corev1.Secret{
 		"no Secret":                              nil,
 		"a Secret of the UID naming another Bot": toolSecret(t, other, map[string]string{githubTool: githubToken}),
+		"a Secret of the UID naming the Bot's name under another UID": func() *corev1.Secret {
+			recreated := held
+			recreated.UID = "uid-2"
+			s := toolSecret(t, recreated, map[string]string{githubTool: githubToken})
+			s.Name = toolsecret.Name(bot.UID)
+			return s
+		}(),
 		"a Secret of another form": {
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: toolsecret.Name(bot.UID)},
 			Data:       map[string][]byte{"tls.crt": []byte("not a tool Secret")},
