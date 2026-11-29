@@ -85,6 +85,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0043` — A bot's process drives its workspace through its place's connector by interface 7, and is interface 2's caller
 - `0044` — Interface 5 is a model gateway at the place that issues its own token and holds the organization's own key
 - `0045` — Interface 8 is a tool proxy at the place that issues its own token per tool and adds each tool's own credential
+- `0046` — A bot's availability is one condition of interface 1 that its place writes and reports, and garam ages by its own clock
 
 ### Modules
 

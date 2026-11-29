@@ -112,7 +112,18 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **REP-6.** A body over 4 MiB MAY be answered 413 `report_too_large`. The client then reports the error and goes on applying declarations.
 - **REP-7.** A report is untrusted input. The server MUST refuse, with 400 `invalid_request`, a report carrying an object of a kind that is not declared, or a Secret or ConfigMap.
 - **REP-8.** The server MUST ignore an outcome or an object that names a declaration identifier not placed on the reporting record. It records nothing of either.
-- **REP-9.** The server MUST treat a cluster-owned object's `spec` and every `status` and `message` as display data. It never acts on them as a declaration, and it renders them only as text.
+- **REP-9.** The server MUST treat a cluster-owned object's `spec` and every `status` and `message` as display data. It never acts on them as a declaration, and it renders them only as text. REP-10 is the one exception.
+
+REP-10 and REP-11 are written for release 0.2.0, which is not released yet: `SpecRelease` is still 0.1.0 until garam-bot#1351 cuts it (garam-bot ADR 0046).
+
+- **REP-10.** A Bot object's `Available` condition (interface 1 STA-2) in a report is the client's statement of whether that bot can take a message. The server MAY read the condition's `status`, `reason` and `observedGeneration` to answer the bot's availability, and MUST NOT read them for anything else. It MUST take only the values STA-2 names, and acts on the `status` alone for a reason it does not know. The condition's `message` stays display data.
+- **REP-11.** A client MAY send `connector.contactInterval`, a whole number of seconds from 30 to 300. A client that sends it MUST make an authenticated request at least that often while it runs. A server that answers availability MUST derive it from its own clock alone, in this order:
+  - `Unknown`, reason `PlaceUnreachable`, once its clock is past `lastContactAt` (REP-5) by more than `contactInterval` plus 60 seconds, with a `contactInterval` of 300 seconds where the latest report sent none;
+  - `Unknown`, reason `ReportStale`, once its clock is past the latest report's arrival by more than 360 seconds;
+  - `Unknown`, reason `NotReported`, where the latest report holds no `Available` condition for the bot;
+  - otherwise the reported condition's `status` and `reason`.
+
+  A report's `observedAt` and a condition's `lastTransitionTime` are the client's clock. The server MUST NOT compare them with its own.
 
 ## Compatibility
 

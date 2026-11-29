@@ -75,7 +75,8 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
 - **`garam-bot status`** prints the status file as it holds it, with `--status-file` as `run` has it, and fails where there is none. The image holds no shell to read the file with, so `kubectl exec <pod> -- /garam-bot status` is how it is read from outside the Pod (garam-bot-operator ADR 0104).
 - **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's readiness probe and liveness probe, so the kubelet reports the answer on the Pod, and nothing dials the container.
 - **A failed start** exits 1 and writes `<Reason>: <message>` to `--termination-log`, `/dev/termination-log` by default, which the kubelet reports as the container's termination message. `Reason` is `BotInvalid` or `Failed`, the second for a start the first does not name, such as a `--connector-url` without its files.
-- **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's.
+- **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from its readiness (ADR 0046).
+- **Availability (ADR 0046, garam-bot#1350, not built yet).** `run` will write `availability` in the status file: `available`, the `reason` it cannot take a message, one of interface 1's STA-2 reasons, and `since`, the process's time of its last change. `garam-bot probe --available` will exit 0 only while it is available and the heartbeat is at most 30 seconds old, and becomes the Pod's readiness probe, while `garam-bot probe` stays its liveness probe.
 
 ### What the image asks of the Pod
 
@@ -92,6 +93,7 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
 - ADR 0042: why the process holds the key its token is bound to, and obtains the token from its connector rather than from a file.
 - ADR 0032: the file form it reads.
 - ADR 0043: why it reaches its workspace through its connector, and how it drives interface 2.
+- ADR 0046: why the process states its availability in the status file, and why readiness means available while liveness means running.
 
 ## Open questions
 
