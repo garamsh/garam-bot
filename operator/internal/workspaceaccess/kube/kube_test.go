@@ -228,9 +228,9 @@ func TestLiveBots_AnswersTheBotsUIDAndAnAbsentBotAsAbsent(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestGatewayRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testing.T) {
+func TestPublishedRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testing.T) {
 	apiServer := kubefake.NewClientset(&corev1.ConfigMap{Namespace: releaseNamespace, Name: gatewayTrust})
-	roots := kube.GatewayRoots{Kube: apiServer, Namespace: releaseNamespace, Name: gatewayTrust, Key: trustKey}
+	roots := kube.PublishedRoots{Kube: apiServer, Namespace: releaseNamespace, Name: gatewayTrust, Key: trustKey}
 	read, err := roots.Roots(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, read, "the ConfigMap the chart creates empty holds no root")
@@ -243,7 +243,7 @@ func TestGatewayRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "the roots", read)
 
-	_, err = kube.GatewayRoots{Kube: kubefake.NewClientset(), Namespace: releaseNamespace, Name: "absent", Key: trustKey}.
+	_, err = kube.PublishedRoots{Kube: kubefake.NewClientset(), Namespace: releaseNamespace, Name: "absent", Key: trustKey}.
 		Roots(context.Background())
 	assert.Error(t, err, "a ConfigMap that does not exist is no absent root")
 }

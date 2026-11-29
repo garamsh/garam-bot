@@ -196,7 +196,7 @@ func placesOf(
 		}
 		issuer, err := gatewayissuer.New(gatewayissuer.Config{
 			BaseURL: o.podIssueURL, CredentialFile: o.gatewayCredentialFile, Log: env.log,
-			Roots: workspacekube.GatewayRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
+			Roots: workspacekube.PublishedRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("the Pod place's issuer: %w", err)

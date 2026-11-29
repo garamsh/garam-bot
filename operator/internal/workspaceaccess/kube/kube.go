@@ -183,18 +183,18 @@ func (l LiveBots) UID(ctx context.Context, bot workspaceaccess.Bot) (string, boo
 	return string(read.UID), true, nil
 }
 
-// GatewayRoots is the ConfigMap Name in Namespace, under Key, the place's model gateway publishes its
-// roots to (garam-bot-operator ADR 0100). The connector only gets it.
-type GatewayRoots struct {
+// PublishedRoots is the ConfigMap Name in Namespace, under Key, the place's model gateway or tool proxy
+// publishes its roots to (garam-bot-operator ADRs 0100 and 0101). The connector only gets it.
+type PublishedRoots struct {
 	Kube      kubernetes.Interface
 	Namespace string
 	Name      string
 	Key       string
 }
 
-var _ gatewayissuer.Roots = GatewayRoots{}
+var _ gatewayissuer.Roots = PublishedRoots{}
 
-func (g GatewayRoots) Roots(ctx context.Context) (string, error) {
+func (g PublishedRoots) Roots(ctx context.Context) (string, error) {
 	held, err := g.Kube.CoreV1().ConfigMaps(g.Namespace).Get(ctx, g.Name, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("read the ConfigMap %s/%s: %w", g.Namespace, g.Name, err)
