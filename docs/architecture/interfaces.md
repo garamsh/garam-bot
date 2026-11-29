@@ -4,7 +4,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 
 ## Current decisions
 
-- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are seven: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token and workspace access.
+- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are eight: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access and the tool proxy.
 - **The interfaces are the Go module `github.com/garamsh/garam-bot/api`,** apart from the root module the binary ships from, so a consumer imports an interface and not garam-bot (ADR 0032). It imports nothing from the root module, and the root module requires a published version of it, as any consumer does.
 - **Each interface version is a directory, `api/<interface>/<version>/`,** holding:
   - `README.md`, the normative specification, with numbered requirements, its compatibility rules and its open questions;
@@ -40,6 +40,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **`Capabilities.Egress` is the place's setting,** because the Kubernetes API cannot say whether the network plugin enforces a NetworkPolicy; **`Capabilities.Snapshot` is read from the cluster,** true when it serves `snapshot.storage.k8s.io/v1`; `Capabilities.Stdin` is true, because the `exec` subresource carries stdin. A kind cluster enforces egress through kindnet and serves no snapshots, so the run skips the snapshot cases.
   - **The file calls exec garam-bot's file helper** (`cmd/workspacefile`, ADR 0034), which an init container copies into a read-only mount of the workspace container, so the workspace's image carries no `cat` for them.
 - **Interface 4, the control connection protocol, is `api/cluster-connection/v1alpha1/` for a cluster:** the HTTPS long-poll protocol between garam's connection service and the connector a user's cluster runs (operator ADR 0092). It came with the operator's move into `operator/` (#1205), its contents unchanged.
+  - **Release.** Its package states `SpecRelease`, `0.1.0` (VER-1), as the other interfaces' packages do.
   - Its implementations are the reference server in `reference/`, the server suite's own client, and the connector, `operator/cmd/connector`. garam's connection service is not built yet.
   - Its server and client suites sit behind the build tag `conformance`, so `make test` leaves them out. `make -C operator conformance-server` runs the server suite against the reference server, and `make -C operator conformance-client` the client suite against the connector.
   - It is the first interface whose requirements reach past the Kubernetes libraries: its reference server and suites require go-jose, one of the signs ADR 0032 names.
@@ -76,6 +77,8 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **Its suite** is the package `conformance/`, which an implementation's test runs with `conformance.Run`, as interface 2's is. The suite runs each case's tool servers and federated issuer itself. `toolproxyfake`'s and `pkg/toolproxy`'s tests run it in `make test`.
 
 - **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
+
+- **The audiences `garam-workspace`, `garam-connector`, `garam-model-gateway` and `garam-tool-proxy`, and the path `/run/garam-bot/`, are fixed protocol names of garam-bot, the product family, not of the garam service.** A place without garam uses them as they are. They change only by a new version of the interface that names them.
 
 ## Rationale
 
