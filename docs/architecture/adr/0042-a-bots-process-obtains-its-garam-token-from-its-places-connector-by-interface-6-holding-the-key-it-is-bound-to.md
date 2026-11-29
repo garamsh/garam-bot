@@ -3,7 +3,7 @@
 > Status: accepted
 > Date: 2026-11-28
 
-A record states one current decision and is kept current: update the body when the decision evolves; delete the record when the decision stops carrying meaning. Numbering stays continuous — a deletion or insertion renumbers the log, and references in other records are updated in the same PR. History lives in git, not in the log.
+A record states one current decision and is kept current: update the body when the decision evolves; delete the record when the decision stops carrying meaning. A number is never reused or changed: a record keeps its number and file name, and a deleted record's number stays unused and is listed in the index as removed (`README.md` §Rules 3). History lives in git, not in the log.
 
 ## Context
 
