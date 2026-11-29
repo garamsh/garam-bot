@@ -45,6 +45,8 @@ func serveTools(t *testing.T, mux *http.ServeMux, change func(*toolproxy.Config)
 	certificate, roots := localhost(t)
 	server := httptest.NewUnstartedServer(mux)
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	// HTTP/2, as the transport attempts it with every server that offers it.
+	server.EnableHTTP2 = true
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	base := "https://localhost:" + strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
