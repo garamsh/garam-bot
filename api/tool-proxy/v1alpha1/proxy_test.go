@@ -1,6 +1,7 @@
 package v1alpha1_test
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -74,9 +75,36 @@ func TestCheckToolURL_RefusesWhatDECL2HoldsUnavailable(t *testing.T) {
 	for _, raw := range []string{
 		"http://mcp.example.com/mcp", "https://10.0.0.7/mcp", "https://[::1]:8443/mcp", "https://169.254.169.254/",
 		"mcp.example.com/mcp", "https://", "://bad",
+		"https://2130706433/mcp", "https://127.1/mcp", "https://0x7f000001/mcp", "https://mcp.example.com./mcp",
+		"https://mcp.example.123/mcp",
 	} {
 		assert.Error(t, v1alpha1.CheckToolURL(raw), raw)
 	}
+}
+
+func TestCheckDialAddress_RefusesThePlacesOwnNetwork(t *testing.T) {
+	own := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	allowed := []netip.Prefix{netip.MustParsePrefix("127.0.0.2/32")}
+	for _, address := range []string{
+		"127.0.0.1", "127.255.0.9", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1",
+		"169.254.169.254", "224.0.0.1", "255.255.255.255", "198.51.100.7",
+		"::", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "fc00::1", "ff02::1",
+		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1",
+	} {
+		assert.Error(t, v1alpha1.CheckDialAddress(netip.MustParseAddr(address), own, allowed), address)
+	}
+	for _, address := range []string{"93.184.215.14", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "127.0.0.2", "::ffff:127.0.0.2"} {
+		assert.NoError(t, v1alpha1.CheckDialAddress(netip.MustParseAddr(address), own, allowed), address)
+	}
+	assert.Error(t, v1alpha1.CheckDialAddress(netip.Addr{}, nil, nil), "the zero address")
+}
+
+func TestDialControl_ChecksTheAddressDialed(t *testing.T) {
+	control := v1alpha1.DialControl(nil, nil)
+	assert.Error(t, control("tcp", "127.0.0.1:443", nil))
+	assert.Error(t, control("tcp", "[::ffff:10.0.0.1]:443", nil))
+	assert.Error(t, control("tcp", "localhost:443", nil), "a name, not an address")
+	assert.NoError(t, control("tcp", "93.184.215.14:443", nil))
 }
 
 func TestBearerToken_TakesTheSchemeInAnyCase(t *testing.T) {

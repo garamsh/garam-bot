@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -152,18 +154,81 @@ func IsToolName(name string) bool {
 }
 
 // CheckToolURL refuses a tool's server or token URL that DECL-2 holds unavailable: one that is not
-// an https URL, or whose host is an IP literal.
+// an https URL, whose host is an IP literal, or whose host's last label does not begin with a letter.
 func CheckToolURL(raw string) error {
 	u, err := url.Parse(raw)
-	switch {
-	case err != nil:
+	if err != nil {
 		return errors.New("the URL does not parse")
+	}
+	host := u.Hostname()
+	last := host[strings.LastIndex(host, ".")+1:]
+	switch {
 	case u.Scheme != "https" || u.Host == "":
 		return errors.New("the URL is not https")
-	case net.ParseIP(u.Hostname()) != nil:
+	case net.ParseIP(host) != nil:
 		return errors.New("the URL's host is an IP literal")
+	case last == "" || !isLetter(last[0]):
+		return errors.New("the URL's host does not end in a label beginning with a letter")
 	}
 	return nil
+}
+
+// isLetter reports whether c is an ASCII letter.
+func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
+// RefusedPrefixes are the fixed ranges SEC-4 refuses a connection to: loopback, unspecified,
+// link-local, private, multicast and broadcast addresses.
+var RefusedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+// CheckDialAddress refuses an address SEC-4 refuses a connection to: one of RefusedPrefixes or of own,
+// the place's own ranges, unless allowed holds it. An IPv4 address mapped into IPv6 is read as the
+// IPv4 address it maps, and a zone is ignored.
+func CheckDialAddress(address netip.Addr, own, allowed []netip.Prefix) error {
+	address = address.WithZone("").Unmap()
+	if !address.IsValid() {
+		return errors.New("the address is not an IP address")
+	}
+	for _, prefix := range allowed {
+		if prefix.Contains(address) {
+			return nil
+		}
+	}
+	for _, refused := range [][]netip.Prefix{RefusedPrefixes, own} {
+		for _, prefix := range refused {
+			if prefix.Contains(address) {
+				return errors.New("the address is one of the place's own network")
+			}
+		}
+	}
+	return nil
+}
+
+// DialControl is a net.Dialer's Control that refuses each connection CheckDialAddress refuses. It
+// is called with the address the dialer is about to connect to, after the name is resolved, so it
+// holds against a name resolved again to another address (SEC-4).
+func DialControl(own, allowed []netip.Prefix) func(network, address string, c syscall.RawConn) error {
+	return func(_, address string, _ syscall.RawConn) error {
+		addrPort, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return errors.New("the dialed address is not an IP address and port")
+		}
+		return CheckDialAddress(addrPort.Addr(), own, allowed)
+	}
 }
 
 // BearerToken is the token of an Authorization header's value, whose scheme is Bearer in any case

@@ -12,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -46,6 +48,9 @@ type Config struct {
 	// issuer's on the issue surface (LIMIT-1, LIMIT-2). Zero is 60 calls, one back a second.
 	BotBurst, IssuerBurst int
 	BotEvery, IssuerEvery time.Duration
+	// Own are the place's own ranges SEC-4 refuses beside v1alpha1.RefusedPrefixes, and Allowed the
+	// addresses it lets the proxy connect to despite them.
+	Own, Allowed []netip.Prefix
 }
 
 // Proxy serves both surfaces of interface 8.
@@ -84,7 +89,11 @@ func New(cfg Config) (*Proxy, error) {
 	if cfg.IssuerBurst <= 0 {
 		cfg.IssuerBurst, cfg.IssuerEvery = 60, time.Second
 	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: v1alpha1.DialControl(cfg.Own, cfg.Allowed)}
 	transport := &http.Transport{
+		// No HTTP proxy, so the address SEC-4 checks is the one reached.
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
 		TLSClientConfig:       &tls.Config{RootCAs: cfg.Roots, MinVersion: tls.VersionTLS12},
 		ResponseHeaderTimeout: v1alpha1.UpstreamHeaderTimeout,
 		// The answer's body passes on as the server encoded it.

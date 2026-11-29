@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -51,9 +52,12 @@ type Bot struct {
 }
 
 // Place is what the suite gives the proxy it starts: the roots its tool servers' and issuers'
-// certificates chain to, which the proxy trusts for its upstreams.
+// certificates chain to, which the proxy trusts for its upstreams, and the addresses the place lets
+// the proxy connect to despite SEC-4, which are the loopback addresses the suite's servers listen on.
+// A SEC-4 case gives none.
 type Place struct {
-	Roots *x509.CertPool
+	Roots   *x509.CertPool
+	Allowed []netip.Prefix
 }
 
 // CredentialOptions shape an issuer's credential, so ISS-1's refusals can be shown.
@@ -106,7 +110,7 @@ type Subject struct {
 // Run runs every case against subject, one after another.
 func Run(t *testing.T, subject Subject) {
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) { c.run(t, newEnv(t, subject)) })
+		t.Run(c.name, func(t *testing.T) { c.run(t, newEnv(t, subject, true)) })
 	}
 }
 
@@ -120,15 +124,22 @@ type env struct {
 	*Proxy
 	tools  *servers
 	issuer *issuer
+	// subject started the proxy, so a case can start another under another place.
+	subject Subject
 }
 
-func newEnv(t *testing.T, subject Subject) *env {
+// newEnv starts a proxy for one case with the suite's servers, allowing it to connect to their
+// loopback addresses where allow is set.
+func newEnv(t *testing.T, subject Subject, allow bool) *env {
 	certificate, roots := localhost(t)
+	var allowed []netip.Prefix
 	serve := func(h http.Handler) string {
 		server := httptest.NewUnstartedServer(h)
 		server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 		server.StartTLS()
 		t.Cleanup(server.Close)
+		listening := server.Listener.Addr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+		allowed = append(allowed, netip.PrefixFrom(listening, listening.BitLen()))
 		// The suite's servers are named, not numbered, as DECL-2 asks of every tool's.
 		return "https://localhost:" + strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
 	}
@@ -136,7 +147,11 @@ func newEnv(t *testing.T, subject Subject) *env {
 	tools.base = serve(tools)
 	exchange := &issuer{}
 	exchange.base = serve(exchange)
-	proxy := subject.Start(t, Place{Roots: roots})
+	place := Place{Roots: roots}
+	if allow {
+		place.Allowed = allowed
+	}
+	proxy := subject.Start(t, place)
 	require.NotNil(t, proxy)
 	toolBase, err := url.Parse(proxy.ToolBase)
 	require.NoError(t, err)
@@ -145,7 +160,7 @@ func newEnv(t *testing.T, subject Subject) *env {
 	require.Equal(t, "https", toolBase.Scheme, "T-2: the tool surface is not https")
 	require.Equal(t, "https", issueBase.Scheme, "T-2: the issue surface is not https")
 	require.NotEqual(t, toolBase.Host, issueBase.Host, "T-2: the two surfaces share a host and a port")
-	return &env{Proxy: proxy, tools: tools, issuer: exchange}
+	return &env{Proxy: proxy, tools: tools, issuer: exchange, subject: subject}
 }
 
 // localhost is a certificate of localhost the suite's servers serve, and the roots that verify it.

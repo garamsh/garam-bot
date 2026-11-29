@@ -34,12 +34,13 @@ A record states one current decision and is kept current: update the body when t
    - A call with another tool's token, or for a bot or tool the place no longer holds, is forbidden (CALL-2). So a Bot made again under its name, which has a new uid, reaches none of the earlier one's tools.
    - A `secretRef` tool's token outlives the proxy's restart (TOKEN-2), as the model token does.
 4. **The proxy is a deputy that workspaces call, so it acts only where the place's declaration lets it** (SEC-3).
-   - It refuses a tool whose `server` or `tokenURL` is not https or is an IP literal.
-   - A `secretRef` reaches it only from a Secret that opts in for the tool's server (interface 1's TOOL-2).
+   - It refuses a tool whose `server` or `tokenURL` is not https or names its host by number.
+   - It connects to no loopback, link-local, private or place-own address, checked on the address it dials after each lookup, so a name rebound to such an address reaches nothing (SEC-4). A place may allow addresses it serves tools on by intent. The proxy's own check and the place's egress policy are two layers. The check does not depend on how the place is deployed, and the policy holds even where an implementation's check fails.
+   - A `secretRef` reaches it only from a Secret that opts in for the tool's server and its bot (interface 1's TOOL-2).
    - Its egress, a NetworkPolicy that keeps it from loopback, link-local addresses and the API server, is the place's: g4's operator ADR.
 5. **The proxy adds the tool's own credential and forwards nothing of the workspace's** (CALL-3). The only headers forwarded are MCP's transport headers, beside the credential. A redirect is neither followed nor passed on (CALL-4), so the credential reaches the tool's `server` alone (SEC-2).
    - **`secretRef`.** The proxy reads the credential the place holds at each call, so a credential the place changes is sent next, and one it removes is answered 503.
-6. **A federated tool's subject is the bot's own token, issued for the tool's audience** (decision 4, F-b).
+6. **A federated tool's subject is the bot's own token, issued for the tool's audience**, as the design's decision 4 (F-b, garam-bot#1213) has it.
    - The bot's process sends it in interface 7's session tokens call, and the connector passes it in the issue call.
    - Interface 7's server takes it only as a JWT of exactly the tool's audience, of the calling bot's workload, living at most an hour (its TOK-1), and passes it on.
    - The proxy exchanges it at the tool's `tokenURL` before it answers (FED-1). It holds the exchanged token for the life of the tool token it issued with it (FED-2), and keeps the subject no longer than the exchange.

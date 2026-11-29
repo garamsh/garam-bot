@@ -32,7 +32,7 @@ var cases = []testCase{
 	{"ISS-2/a garam tool is unsupported", garamUnsupported},
 	{"ISS-2/a subject for a tool that is not federated, or none for one that is, is refused", subjectRules},
 	{"ISS-3/the issue surface refuses its path and method, then the credential, the issuer, the limit, the body, the tool, the subject and the exchange", issueOrder},
-	{"DECL-2/a tool whose server or token URL is not https or is an IP literal is unsupported, and sent nothing", toolURLRefused},
+	{"DECL-2/a tool whose server or token URL is not https or names its host by number is unsupported, and sent nothing", toolURLRefused},
 	{"TOKEN-1/a token lives at most an hour and is refused once it expires", tokenLife},
 	{"TOKEN-2/a secretRef tool's token issued before a restart is taken after it", tokenAcrossRestart},
 	{"FED-1/a federated tool's subject is exchanged as RFC 8693 states, and the exchanged token is the tool's credential", federatedExchange},
@@ -55,6 +55,7 @@ var cases = []testCase{
 	{"LIMIT-1/a bot past its limit is answered 429 alone, and sent nowhere", limitBot},
 	{"LIMIT-2/an issuer past its limit is answered 429", limitIssuer},
 	{"SEC-1/no answer of the proxy's own carries a credential, a token or a subject", secretsNotAnswered},
+	{"SEC-4/a server or token URL whose name resolves to a loopback address the place does not allow is answered 502 and sent nothing", dialRefused},
 }
 
 // The names the suite gives the tools of each bot it places.
@@ -299,6 +300,11 @@ func issueOrder(t *testing.T, e *env) {
 	refused(t, e.issue(t, good, request(bot, federatedTool, subjectOf(bot.UID))), http.StatusBadGateway, v1alpha1.CodeExchangeFailed,
 		"the exchange last")
 	assert.Len(t, e.issuer.taken(), 1, "a call refused before its exchange reached the issuer")
+	var forbidden answer
+	for range e.Limits.IssuerBurst + 1 {
+		forbidden = e.issue(t, other, notABody)
+	}
+	refused(t, forbidden, http.StatusForbidden, v1alpha1.CodeForbidden, "the issuer before the limit")
 	for range e.Limits.IssuerBurst {
 		e.issue(t, good, request(bot, secretTool, ""))
 	}
@@ -561,6 +567,8 @@ func toolURLRefused(t *testing.T, e *env) {
 	bot := e.place(t, "urls")
 	token := e.token(t, bot, secretTool, "").Token
 	numbered := strings.Replace(e.tools.server(secretTool), "localhost", "127.0.0.1", 1)
+	// Hosts that no resolver should take as a name, and some read as 127.0.0.1.
+	byNumber := map[string]string{"decimal": "2130706433", "short": "127.1", "hexadecimal": "0x7f000001"}
 	held := Bot{Namespace: bot.Namespace, Name: bot.Name, UID: bot.UID, Tools: []Tool{
 		{Name: secretTool, Server: numbered, Secret: secretOf(bot.UID, secretTool)},
 		{Name: otherTool, Server: strings.Replace(e.tools.server(otherTool), "https://", "http://", 1), Secret: secretOf(bot.UID, otherTool)},
@@ -568,13 +576,20 @@ func toolURLRefused(t *testing.T, e *env) {
 			TokenURL: strings.Replace(e.issuer.tokenURL(), "localhost", "[::1]", 1), Audience: "conformance.example.com",
 		}},
 	}}
-	e.SetBot(held)
-	credential := e.credential(t, CredentialOptions{})
-	for name, r := range map[string]v1alpha1.TokenRequest{
+	requests := map[string]v1alpha1.TokenRequest{
 		"a server at an IP literal":    request(bot, secretTool, ""),
 		"a server that is not https":   request(bot, otherTool, ""),
 		"a token URL at an IP literal": request(bot, federatedTool, subjectOf(bot.UID)),
-	} {
+	}
+	for name, host := range byNumber {
+		held.Tools = append(held.Tools, Tool{
+			Name: name, Server: strings.Replace(e.tools.server(name), "localhost", host, 1), Secret: secretOf(bot.UID, name),
+		})
+		requests["a server at "+host] = request(bot, name, "")
+	}
+	e.SetBot(held)
+	credential := e.credential(t, CredentialOptions{})
+	for name, r := range requests {
 		refused(t, e.issue(t, credential, r), http.StatusUnprocessableEntity, v1alpha1.CodeUnsupported, name)
 	}
 	assert.Empty(t, e.issuer.taken(), "an issuer at an IP literal is sent the subject")
@@ -767,4 +782,20 @@ func secretsNotAnswered(t *testing.T, e *env) {
 			assert.NotContains(t, text, mark, "refusal %d (%d %s) carries a secret", i, a.status, a.code)
 		}
 	}
+}
+
+// dialRefused starts a proxy whose place allows none of the suite's loopback servers, so each name
+// the suite gives resolves to an address SEC-4 refuses.
+func dialRefused(t *testing.T, allowed *env) {
+	bot := allowed.place(t, "dial")
+	assert.Equal(t, http.StatusOK, allowed.call(t, secretTool, allowed.token(t, bot, secretTool, "").Token).status,
+		"control: a server the place allows is reached")
+	e := newEnv(t, allowed.subject, false)
+	bot = e.place(t, "dial")
+	refused(t, e.call(t, secretTool, e.token(t, bot, secretTool, "").Token), http.StatusBadGateway, v1alpha1.CodeBadGateway,
+		"a server at a loopback address")
+	e.sentNothing(t, 0, "a server at a loopback address")
+	refused(t, e.issue(t, e.credential(t, CredentialOptions{}), request(bot, federatedTool, subjectOf(bot.UID))),
+		http.StatusBadGateway, v1alpha1.CodeExchangeFailed, "an issuer at a loopback address")
+	assert.Empty(t, e.issuer.taken(), "an issuer at a loopback address is sent the subject")
 }

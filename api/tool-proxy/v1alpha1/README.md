@@ -49,8 +49,8 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - `secretRef`: a bearer token the place holds, which is the tool's credential;
     - `federated`: `{tokenURL, audience, scope}`, an exchange at the tool's issuer (FED-1);
     - `garam`: neither. A later release serves it (interface 1's TOOL-1).
-- **DECL-2.** The proxy MUST hold a tool unavailable where its `server` or its `tokenURL` is not an `https` URL, or names an IP literal as its host. Interface 1 admits neither, so a place's declaration never names one, and a proxy that meets one is fed by a place that broke its rules.
-- **A tool the place holds unavailable** is absent from interface 7's WS-1 answer, so its issuer never asks for it. Among them are a `garam` tool until B6, a `secretRef` tool whose Secret does not opt in for its server (interface 1's TOOL-2), and a `federated` tool of an audience a service of the place's own accepts.
+- **DECL-2.** The proxy MUST hold a tool unavailable where its `server` or its `tokenURL` is not an `https` URL, or names as its host an IP literal or a name whose last label does not begin with a letter, as `2130706433`, `127.1` and `0x7f000001` do, which some resolvers read as addresses. `CheckToolURL` is the check. Interface 1 admits none of them, so a place's declaration never names one, and a proxy that meets one is fed by a place that broke its rules.
+- **A tool the place holds unavailable** is absent from interface 7's WS-1 answer, so its issuer never asks for it. Among them are a `garam` tool until B6, a `secretRef` tool whose Secret does not opt in for its server and its bot (interface 1's TOOL-2), and a `federated` tool of an audience a service of the place's own accepts.
 - **How a place holds them** is the place's own. At a cluster, g4's operator ADR (garam-bot#1213) decides it. The proxy reads a `secretRef` tool's credential at the place for each call, so a credential the place changes is the one sent next.
 
 ## The issue surface
@@ -157,7 +157,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - those its HTTP transport sets, `Host`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding` and `User-Agent`.
 
     So the tool token, cookies, proxy and forwarding headers reach no server, and the proxy adds no header of its own, a caller's address among them;
-  - SHOULD send its own `User-Agent` and `Accept-Encoding`, never the call's, so a harness's own header reaches no server;
+  - send its own `User-Agent` and `Accept-Encoding`, or none, never the call's, so a harness's own header reaches no server;
   - answer with the server's status, body and headers, its 202 and its 404 among them, except `Set-Cookie`, `WWW-Authenticate` and the hop-by-hop headers, so `Mcp-Session-Id` reaches the harness. A server's `WWW-Authenticate` is dropped so that no harness starts an OAuth discovery at the tool's server, which the proxy, not the workspace, authenticates to;
   - pass a streamed answer (`text/event-stream`) on as each part arrives, unbuffered.
 
@@ -184,9 +184,23 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 - **SEC-1.** Neither side may write a tool's credential, a tool token, a subject, an exchanged token, an issuer's credential or a call's content to a log, a metric, an event, a status or a refusal: each MUST NOT. A refusal names its reason, never the token or the credential.
 - **SEC-2.** The proxy MUST send a tool's credential to that tool's `server` alone, and a subject to that tool's `tokenURL` alone.
 - **SEC-3, the confused deputy.** Workspaces, which run code the place does not trust, call the proxy, and the proxy holds credentials they must not. So it acts only where the place's declaration lets it:
-  - it holds a tool unavailable whose `server` or `tokenURL` is not https or is an IP literal (DECL-2), so a declaration cannot aim it at an address of the place's own network by number;
-  - a `secretRef`'s credential reaches it only from a Secret that opts in for that tool's server (interface 1's TOOL-2), so a Bot cannot have another Secret of its namespace sent to a server of its choosing;
+  - it holds a tool unavailable whose `server` or `tokenURL` is not https or names its host by number (DECL-2), so a declaration cannot aim it at an address of the place's own network by number;
+  - it connects to no address of the place's own network by name either (SEC-4);
+  - a `secretRef`'s credential reaches it only from a Secret that opts in for that tool's server and that bot (interface 1's TOOL-2), so a Bot cannot have another Secret of its namespace sent to a server of its choosing, nor use one meant for another Bot;
   - its egress is limited by its place to the tools' servers and issuers, with no loopback, no link-local address and not the API server. At a cluster that is a NetworkPolicy, which g4's operator ADR (garam-bot#1213) decides.
+- **SEC-4, the address it dials.** The proxy MUST NOT connect to a tool's `server` or `tokenURL` at an address that is:
+  - loopback, `127.0.0.0/8` and `::1`;
+  - unspecified, `0.0.0.0/8` and `::`;
+  - link-local, `169.254.0.0/16` and `fe80::/10`, the cloud metadata services among them;
+  - private, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`;
+  - multicast or broadcast;
+  - one of the ranges the place gives it as its own, at a cluster its Service range and its Pod range.
+
+  An IPv4 address mapped into IPv6 is read as the IPv4 address it maps. `RefusedPrefixes` lists the fixed ranges and `CheckDialAddress` is the check.
+  - **It checks the address it dials.** The check is made on each connection, on the address the proxy is about to connect to after the name has been resolved, never on the name or on an earlier lookup. So a name that resolves to such an address, at the first lookup or after a DNS rebinding, reaches nothing.
+  - **No HTTP proxy.** The proxy connects to the tools' servers and issuers directly, through no HTTP proxy, so the address it checks is the one it reaches.
+  - **The answer.** A call refused this way is answered as CALL-4 answers a server that cannot be reached, 502 `bad_gateway`, and an exchange as FED-1 answers an issuer that cannot be reached, 502 `exchange_failed`. Nothing is sent.
+  - **An allow-list.** A place MAY configure addresses the proxy connects to despite this, for a tool it serves on its own network on purpose. The suite configures the reference to allow its own loopback servers (`conformance.md`).
 
 ## Versioning and compatibility
 
