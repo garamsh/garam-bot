@@ -34,10 +34,10 @@ github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S
 github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
 github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
 github.com/fxamacker/cbor/v2 v2.9.0/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/garamsh/garam-bot v0.11.2-0.20261129024958-a379e4100ebb h1:yQY9Z0ESru8zd1YHlOP5dvjmq3drPo00pl3tZhKO1E4=
-github.com/garamsh/garam-bot v0.11.2-0.20261129024958-a379e4100ebb/go.mod h1:1aDsdSstQU0po3fuh8ZQGzKCBzO/mu2/NDxoIoRG6Kk=
-github.com/garamsh/garam-bot/api v0.7.0 h1:XgbNgQlGa+1LLBa4TXYS5r9IBF0fhyZDV4GucLdY9ls=
-github.com/garamsh/garam-bot/api v0.7.0/go.mod h1:Qxkz05MhRDNUYaZ7mYiVb0UxQ7/s1XDvXTYVa82IR+0=
+github.com/garamsh/garam-bot v0.11.2-0.20261129130800-4fdb853dd6ed h1:QD8wVSsD58Edt/WSd2/OKLUINAvHe59mHOlFlGHCspU=
+github.com/garamsh/garam-bot v0.11.2-0.20261129130800-4fdb853dd6ed/go.mod h1:wvG6kM7zPOswtpMhHYJo+6ZPfrHjx3xJilSTcQIkB1Q=
+github.com/garamsh/garam-bot/api v0.8.0 h1:ZWKKC980hkJSJpfBhzxP3Vhn/DBDhqQZ07t4RS572W0=
+github.com/garamsh/garam-bot/api v0.8.0/go.mod h1:Qxkz05MhRDNUYaZ7mYiVb0UxQ7/s1XDvXTYVa82IR+0=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a h1:6xlR0aek8OYE6mEWO8CtbRWfssbOjZuDQxVnTVd34WE=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a/go.mod h1:weQo9k6m2qn5apvT7JKHyWnZmTzvjJh3DJmQur7C4sM=
 github.com/gkampitakis/ciinfo v0.3.2 h1:JcuOPk8ZU7nZQjdUhctuhQofk7BGHuIy0c9Ez8BNhXs=
