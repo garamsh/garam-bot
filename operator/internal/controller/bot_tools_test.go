@@ -350,6 +350,40 @@ var _ = Describe("Bot tools", func() {
 		Expect(absentIn(toolCredentialsNS, toolcatalog.Name(string(bot.UID)), &corev1.ConfigMap{})).To(BeTrue())
 	})
 
+	It("removes a Bot's tools, its catalog first, once its namespace is no longer claimed for its release", func() {
+		namespace := newBotNamespace(botRelease, nil)
+		bot := createToolBot(namespace, toolBotName, nil, federatedTool(docsTool, "https://docs.example"))
+		written := &toolWrites{}
+		r := withTools(newBotReconciler(), written)
+		reconcileBot(r, bot)
+		Expect(absentIn(toolCredentialsNS, toolsecret.Name(string(bot.UID)), &corev1.Secret{})).To(BeFalse(),
+			"control: the claimed Bot's tools are copied")
+		written.take()
+
+		claimNamespace(namespace, "other/release")
+		reconcileBot(r, bot)
+		Expect(absentIn(toolCredentialsNS, toolsecret.Name(string(bot.UID)), &corev1.Secret{})).To(BeTrue())
+		Expect(absentIn(toolCredentialsNS, toolcatalog.Name(string(bot.UID)), &corev1.ConfigMap{})).To(BeTrue())
+		name := []string{toolsecret.Name(string(bot.UID))}
+		Expect(written.take()).To(Equal([]toolWrite{
+			{kind: "delete *v1.ConfigMap", tools: name}, {kind: "delete *v1.Secret", tools: name},
+		}))
+		reconcileBot(r, bot) // nothing left to remove is no failure
+	})
+
+	It("reads no credential of a secretRef the Bot does not list in permissions.secrets", func() {
+		// The Bot CRD refuses such a Bot, so this is the copy's own check, read against an in-memory Bot.
+		namespace := newBotNamespace(botRelease, nil)
+		createToolSecret(namespace, trackerTool, toolServer, toolBotName)
+		r := withTools(newBotReconciler(), &toolWrites{})
+		bot := &botv1.Bot{ObjectMeta: metav1.ObjectMeta{Name: toolBotName, Namespace: namespace}}
+		tool := secretRefTool(trackerTool, trackerRef)
+		Expect(r.credentialOf(ctx, bot, tool)).To(BeEmpty())
+
+		bot.Spec.Permissions.Secrets = []botv1.SecretKeyRef{trackerRef}
+		Expect(r.credentialOf(ctx, bot, tool)).To(Equal(toolCredential), "control: listed, it is read")
+	})
+
 	It("logs no credential, and puts none in an error, where its write fails", func() {
 		namespace := newBotNamespace(botRelease, nil)
 		createToolSecret(namespace, trackerTool, toolServer, toolBotName)

@@ -136,6 +136,25 @@ var _ = Describe("Tool sweep", func() {
 		Expect(present(unread)).To(Equal([]bool{true, true}))
 	})
 
+	It("sweeps the other removed Bots where one's delete fails, and returns that failure", func() {
+		namespace := newBotNamespace(botRelease, nil)
+		stuck, freed := copied(namespace, toolBotName), copied(namespace, "kai")
+		Expect(k8sClient.Delete(ctx, stuck)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, freed)).To(Succeed())
+		sweep.Writer = &refusingDelete{Writer: k8sClient, name: toolcatalog.Name(string(stuck.UID))}
+
+		Expect(sweep.Sweep(ctx)).To(Succeed())
+		now = now.Add(toolSweepGrace)
+		err := sweep.Sweep(ctx)
+		Expect(err).To(MatchError(ContainSubstring(toolcatalog.Name(string(stuck.UID)))))
+		Expect(present(freed)).To(Equal([]bool{false, false}), "the other removed Bot is swept in the same pass")
+		Expect(present(stuck)).To(Equal([]bool{true, true}))
+
+		sweep.Writer = k8sClient
+		Expect(sweep.Sweep(ctx)).To(Succeed())
+		Expect(present(stuck)).To(Equal([]bool{false, false}), "the finding stands, so the next pass deletes it")
+	})
+
 	It("deletes no live Bot's tools on the word of an object not of its naming", func() {
 		namespace := newBotNamespace(botRelease, nil)
 		live := copied(namespace, toolBotName)
@@ -179,4 +198,17 @@ func (r *refusing) Get(ctx context.Context, key client.ObjectKey, object client.
 		return apierrors.NewForbidden(botv1.GroupVersion.WithResource("bots").GroupResource(), key.Name, nil)
 	}
 	return r.Reader.Get(ctx, key, object, options...)
+}
+
+// refusingDelete refuses every delete of the object name, and writes through the others.
+type refusingDelete struct {
+	client.Writer
+	name string
+}
+
+func (r *refusingDelete) Delete(ctx context.Context, object client.Object, options ...client.DeleteOption) error {
+	if object.GetName() == r.name {
+		return apierrors.NewServiceUnavailable("an admission webhook is away")
+	}
+	return r.Writer.Delete(ctx, object, options...)
 }

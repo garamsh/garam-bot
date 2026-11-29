@@ -103,12 +103,17 @@ type botMailbox struct {
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;create;update;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch
+//
+// The tool copy's rights on Secrets carry no marker: config/ binds the generated ClusterRole
+// cluster-wide, and a manager there runs with the tool proxy off, which holds no Secret right (operator
+// ADR 0101 decision 3). They are in config/rbac/tool_role.yaml, which nothing in config/ binds and the
+// chart narrows to Roles where the proxy is on (ADR 0105).
 
 // Reconcile builds a Bot's ServiceAccount, Bot file, trust copy and StatefulSet, each owned by the Bot,
-// copies its tools where Tools is set, and writes its Running condition from its Pod.
+// copies its tools where Tools is set, and writes its Running condition from its Pod. Of a Bot whose
+// namespace is not claimed for this release it builds nothing, and removes its tools where Tools is set.
 func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	bot := &botv1.Bot{}
 	if err := r.Get(ctx, req.NamespacedName, bot); err != nil {
@@ -126,6 +131,13 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if _, logged := r.unclaimed.LoadOrStore(bot.UID, true); !logged {
 			logf.FromContext(ctx).Info("Building nothing for the Bot: its namespace is not claimed for this release",
 				"release", r.Release, "claim", holder)
+		}
+		if r.Tools != nil {
+			// A copy made while the namespace was claimed for this release is refreshed by nothing now, so
+			// a revoked opt-in would never reach it: it goes (operator ADR 0105).
+			if err := removeTools(ctx, r.Client, r.Tools.Namespace, bot.UID); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		return ctrl.Result{}, nil
 	}

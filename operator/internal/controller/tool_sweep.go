@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -69,7 +70,8 @@ type toolBot struct {
 }
 
 // Sweep is one pass over the tool credentials' namespace. It reads the tool Secrets' and catalogs'
-// metadata alone, never a value.
+// metadata alone, never a value. A failed delete is logged and the pass goes on to the other Bots; Sweep
+// returns every such failure, joined.
 func (s *ToolSweep) Sweep(ctx context.Context) error {
 	bots := map[types.UID]toolBot{}
 	for _, kind := range []string{"Secret", "ConfigMap"} {
@@ -99,6 +101,7 @@ func (s *ToolSweep) Sweep(ctx context.Context) error {
 			delete(s.found, uid)
 		}
 	}
+	var failed []error
 	for uid, bot := range bots {
 		gone, err := s.gone(ctx, bot)
 		if err != nil {
@@ -118,14 +121,18 @@ func (s *ToolSweep) Sweep(ctx context.Context) error {
 		if s.now().Sub(first) < toolSweepGrace {
 			continue
 		}
-		if err := s.remove(ctx, bot); err != nil {
-			return err
+		if err := removeTools(ctx, s.Writer, s.Namespace, bot.uid); err != nil {
+			// The finding stands, so the next pass deletes it again, and the other Bots are swept.
+			logf.FromContext(ctx).Error(err, "Deleting the tool Secret and catalog of a removed Bot failed",
+				"namespace", bot.namespace, "name", bot.name, "uid", bot.uid)
+			failed = append(failed, err)
+			continue
 		}
 		delete(s.found, uid)
 		logf.FromContext(ctx).Info("Deleted the tool Secret and catalog of a removed Bot",
 			"namespace", bot.namespace, "name", bot.name, "uid", bot.uid)
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // gone reports whether a live read of bot answers it removed: NotFound, or a Bot of another UID. A Bot
@@ -146,15 +153,15 @@ func (s *ToolSweep) gone(ctx context.Context, bot toolBot) (bool, error) {
 	return live.UID != bot.uid, nil
 }
 
-// remove deletes bot's tool catalog, then its tool Secret, so a catalog never names a tool its Secret
-// does not hold.
-func (s *ToolSweep) remove(ctx context.Context, bot toolBot) error {
-	meta := metav1.ObjectMeta{Name: toolcatalog.Name(string(bot.uid)), Namespace: s.Namespace}
-	if err := s.Writer.Delete(ctx, &corev1.ConfigMap{ObjectMeta: meta}); client.IgnoreNotFound(err) != nil {
+// removeTools deletes the tool catalog of the Bot of uid in namespace, then its tool Secret, so a
+// catalog never names a tool its Secret does not hold. Either absent already counts as deleted.
+func removeTools(ctx context.Context, writer client.Writer, namespace string, uid types.UID) error {
+	meta := metav1.ObjectMeta{Name: toolcatalog.Name(string(uid)), Namespace: namespace}
+	if err := writer.Delete(ctx, &corev1.ConfigMap{ObjectMeta: meta}); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete the tool catalog %s: %w", meta.Name, err)
 	}
-	meta.Name = toolsecret.Name(string(bot.uid))
-	if err := s.Writer.Delete(ctx, &corev1.Secret{ObjectMeta: meta}); client.IgnoreNotFound(err) != nil {
+	meta.Name = toolsecret.Name(string(uid))
+	if err := writer.Delete(ctx, &corev1.Secret{ObjectMeta: meta}); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete the tool Secret %s: %w", meta.Name, err)
 	}
 	return nil
