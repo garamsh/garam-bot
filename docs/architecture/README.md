@@ -89,6 +89,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0047` — One bot's process hosts several Bots of one namespace, each with its own key, workspace, status and availability
 - `0048` — Interface 2 stays the workspace boundary, and an adapter in the workspace bridges any ACP agent to it
 - `0049` — A bot is an A2A agent that garam serves for its bots and `garam-bot a2a` serves without garam
+- `0050` — A Workspace is served on its own, without a Bot, and agent-sandbox is a provider of interface 3, not its kind
 
 ### Modules
 

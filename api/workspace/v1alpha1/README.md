@@ -28,6 +28,7 @@ The interface is the Go interface `Provider` in this package, a driver API: an i
 | Pod | the Kubernetes API | a cluster | built (`pkg/podworkspace`), passing the suite against a kind cluster |
 | container | a container engine's API: Docker or Podman, or Apple's container framework | a Linux PC, a Mac | to build |
 | mvmd | mvmd's runtime API `v1alpha2` | a Linux PC | to build |
+| agent-sandbox | `kubernetes-sigs/agent-sandbox`'s `Sandbox`, `agents.x-k8s.io/v1beta1` | a cluster that runs agent-sandbox | to build (`pkg/sandboxworkspace`, garam-bot#1362); its mapping is ADR 0050 decision 6 |
 
 The first two implementations the suite runs against are `workspacefake` and the naru Machine provider. The suite drives each through `Provider` alone.
 
