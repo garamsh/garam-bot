@@ -37,6 +37,7 @@ const usage = `usage: cluster-connection-reference --dir DIR <subcommand> [argum
   tombstone ID
   latest-report GRN
   revoke-keys GRN
+  revoke-key GRN KID
   delete-cluster GRN
   expire-cursors GRN
 `
@@ -241,6 +242,11 @@ func fixtureRequest(name string, args []string) (FixtureRequest, error) {
 			return FixtureRequest{}, usageError("mint-token takes only --cluster and --expired")
 		}
 		return FixtureRequest{Cluster: GRN(*grn), Expired: *expired}, nil
+	case name == "revoke-key":
+		if len(args) != 2 {
+			return FixtureRequest{}, usageError("revoke-key takes a cluster and a kid")
+		}
+		return FixtureRequest{Cluster: GRN(strings.TrimSpace(args[0])), KID: strings.TrimSpace(args[1])}, nil
 	case len(args) != 1:
 		return FixtureRequest{}, usageError(fmt.Sprintf("%s takes one argument", name))
 	case name == "declare":

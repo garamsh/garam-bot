@@ -92,11 +92,14 @@ func (s *Server) rotateKey(w http.ResponseWriter, r *http.Request) error {
 	if len(live) >= 2 {
 		return refuse(http.StatusConflict, codeTooManyKeys, "the record already holds two live keys")
 	}
+	// ROT-3: a predecessor that already retires sooner, because an earlier rotation set a deadline and its
+	// successor was revoked, keeps that deadline, and the answer is the deadline the predecessor has.
 	retires := now.Add(rolloverPeriod).UTC()
 	for _, k := range live {
 		if k.retiresAt.IsZero() || k.retiresAt.After(retires) {
 			k.retiresAt = retires
 		}
+		retires = k.retiresAt
 	}
 	answer := &KeyRotation{KID: successor.id, PredecessorRetiresAt: retires}
 	c.keys[successor.id] = &recordKey{public: successor, rotation: answer}

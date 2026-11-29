@@ -14,12 +14,13 @@ var errNoCluster = refuse(http.StatusNotFound, codeNotFound, "no such cluster re
 // FixtureRequest is the body of every fixture action; each reads the members it names.
 type FixtureRequest struct {
 	Cluster GRN             `json:"cluster,omitempty"`
+	KID     string          `json:"kid,omitempty"`
 	Expired bool            `json:"expired,omitempty"`
 	ID      string          `json:"id,omitempty"`
 	Object  json.RawMessage `json:"object,omitempty"`
 }
 
-// ClusterChanged is the fixture's answer to revoke-keys and delete-cluster.
+// ClusterChanged is the fixture's answer to revoke-keys, revoke-key and delete-cluster.
 type ClusterChanged struct {
 	Cluster GRN `json:"cluster"`
 }
@@ -35,6 +36,7 @@ func (s *Server) Fixture() http.Handler {
 			return s.latestReport(q.Cluster)
 		},
 		"revoke-keys":    func(q FixtureRequest) (any, error) { return s.revokeKeys(q.Cluster) },
+		"revoke-key":     func(q FixtureRequest) (any, error) { return s.revokeKey(q.Cluster, keyID(q.KID)) },
 		"delete-cluster": func(q FixtureRequest) (any, error) { return s.deleteCluster(q.Cluster) },
 		"expire-cursors": func(q FixtureRequest) (any, error) { return s.expireCursors(q.Cluster) },
 	}
@@ -65,6 +67,23 @@ func (s *Server) revokeKeys(grn GRN) (ClusterChanged, error) {
 		return ClusterChanged{}, errNoCluster
 	}
 	c.keys = map[keyID]*recordKey{}
+	c.notify()
+	return ClusterChanged{Cluster: grn}, nil
+}
+
+// revokeKey withdraws one key of a record (AUTH-2). The record still holds it, so ROT-4 refuses it as a
+// successor again.
+func (s *Server) revokeKey(grn GRN, kid keyID) (ClusterChanged, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.clusters[grn]
+	if !ok {
+		return ClusterChanged{}, errNoCluster
+	}
+	if _, live := c.keys[kid]; !live {
+		return ClusterChanged{}, refuse(http.StatusNotFound, codeNotFound, "no live key %s on the record", kid)
+	}
+	delete(c.keys, kid)
 	c.notify()
 	return ClusterChanged{Cluster: grn}, nil
 }
