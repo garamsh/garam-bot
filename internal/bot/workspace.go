@@ -13,10 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,6 +56,9 @@ type WorkspaceConfig struct {
 	// CredentialFile holds the place's credential of interface 7's audience, read again for each
 	// request (CRED-1).
 	CredentialFile string
+	// SubjectDir holds the bot's own token for each federated tool, a file named by the tool, read
+	// again for each session tokens call (TOK-1). Empty, the call carries no subject.
+	SubjectDir string
 	// Attachment is the Bot's attachment whose workspace is driven.
 	Attachment string
 	// Key is the process's key, which every proof is signed with (KEY-1).
@@ -379,7 +384,11 @@ func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
 	w.mu.Lock()
 	w.answer = space
 	w.mu.Unlock()
-	answer, _, err := w.call(ctx, http.MethodPost, access.TokensSuffix, nil)
+	body, err := w.subjects(space.Tools)
+	if err != nil {
+		return 0, err
+	}
+	answer, _, err := w.call(ctx, http.MethodPost, access.TokensSuffix, body)
 	var refused *refusal7
 	waiting := errors.As(err, &refused) && refused.Code == access.CodeWaitingForGateway
 	w.mu.Lock()
@@ -400,6 +409,55 @@ func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	return stand, nil
+}
+
+// subjects are the session tokens call's body: for each tool the workspace names federated, the bot's
+// own token for its audience, read from SubjectDir under the tool's name (TOK-1). A tool whose file is
+// absent or empty has no subject, and the connector answers it waiting. With none, the call carries no
+// body. A subject reaches no error.
+func (w *Workspace) subjects(tools []access.Tool) ([]byte, error) {
+	if w.cfg.SubjectDir == "" {
+		return nil, nil
+	}
+	subjects := map[string]string{}
+	for _, tool := range tools {
+		if tool.Federated == nil || !filepath.IsLocal(tool.Name) || filepath.Base(tool.Name) != tool.Name {
+			continue
+		}
+		subject, err := readSubject(filepath.Join(w.cfg.SubjectDir, tool.Name))
+		if err != nil {
+			return nil, fmt.Errorf("read the subject of the tool %q: %w", tool.Name, err)
+		}
+		if subject != "" {
+			subjects[tool.Name] = subject
+		}
+	}
+	if len(subjects) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(access.TokensRequest{Subjects: subjects})
+}
+
+// readSubject reads one subject, trimmed, and none where its file is absent. One over TOK-1's bound is
+// refused.
+func readSubject(name string) (string, error) {
+	file, err := os.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, access.MaxSubjectBytes+1))
+	if err != nil {
+		return "", err
+	}
+	subject := strings.TrimSpace(string(raw))
+	if len(subject) > access.MaxSubjectBytes {
+		return "", fmt.Errorf("it holds more than %d bytes", access.MaxSubjectBytes)
+	}
+	return subject, nil
 }
 
 // tokenFiles are one write of the workspace's tokens: a fresh adapter token, at least 128 random bits
