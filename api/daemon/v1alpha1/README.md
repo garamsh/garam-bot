@@ -2,7 +2,7 @@
 
 The local API of `garam-bot daemon`, interface 12: how a program on the same computer reads and drives the daemon's place. Clients include the PC app, a controller's connector, the CLI and a third party's own tool. Decided in ADR 0053. Its context is set by ADR 0039 (the daemon), ADR 0046 and ADR 0047 (availability and the host child), ADR 0050 (a Workspace on its own) and ADR 0051 (controllers and their bindings).
 
-The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. Each requirement carries an identifier for the server suite and the client suite to cite. Those suites, their `conformance.md` and the Go types of the schemas below come in a second change (garam-bot#1234). Until then, this document's tables are the schema.
+The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. Each requirement carries an identifier for the server suite and the client suite to cite; `conformance.md` maps each test to the requirements it holds. The Go types of the schemas below are in `types.go` beside this file.
 
 ## Status and tier
 
@@ -12,9 +12,9 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | Side | Production | Reference |
   |---|---|---|
   | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
-  | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | The server suite's own client |
+  | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | `ReferenceClient` in `conformance/client/`, the client suite's own control |
 
-  None of them is built.
+  The two references are built and pass their suites. No production implementation is built.
 
 - **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
 

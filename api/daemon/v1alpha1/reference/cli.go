@@ -1,0 +1,303 @@
+package reference
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
+)
+
+const usage = `usage: daemon-reference --dir DIR <subcommand> [arguments]
+
+  serve [--namespace NAMESPACE]
+  file-object FILE
+  file-binding FILE
+  workspace put FILE
+  workspace delete NAME
+  restart
+  credential AUDIENCE [--lifetime DURATION]
+  denied-socket
+`
+
+// The paths under --dir that serve creates.
+const (
+	// SocketFile is the API's socket, in a directory of its own.
+	SocketFile = "run/api.sock"
+	// DeniedSocketFile is a socket serving the same place to no peer at all (T-4).
+	DeniedSocketFile = "denied/api.sock"
+	// ControlFile is the socket the fixture subcommands reach the serving process at.
+	ControlFile = "control.sock"
+)
+
+// Main runs one subcommand: serve, or a fixture subcommand printing its answer as JSON. It answers the
+// process's exit status.
+func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	global := flag.NewFlagSet("daemon-reference", flag.ContinueOnError)
+	global.SetOutput(stderr)
+	dir := global.String("dir", "", "the directory serve and the fixture subcommands share")
+	if err := global.Parse(args); err != nil || *dir == "" || global.NArg() == 0 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return 2
+	}
+	name, rest := global.Arg(0), global.Args()[1:]
+	var answer any
+	var err error
+	switch name {
+	case "serve":
+		err = serve(ctx, *dir, rest, stdout, stderr)
+	case "file-object":
+		answer, err = sendFile(ctx, *dir, rest, http.MethodPost, "/file-object")
+	case "file-binding":
+		answer, err = sendFile(ctx, *dir, rest, http.MethodPost, "/file-binding")
+	case "workspace":
+		answer, err = workspace(ctx, *dir, rest)
+	case "restart":
+		answer, err = noArguments(ctx, *dir, rest, "restart")
+	case "credential":
+		answer, err = credential(ctx, *dir, rest)
+	case "denied-socket":
+		if len(rest) > 0 {
+			err = usageError("denied-socket takes no arguments")
+		} else {
+			answer = Socket{Socket: filepath.Join(*dir, DeniedSocketFile)}
+		}
+	default:
+		err = usageError(fmt.Sprintf("unknown subcommand %q", name))
+	}
+	var usageErr usageError
+	switch {
+	case errors.As(err, &usageErr):
+		_, _ = fmt.Fprintf(stderr, "%s\n%s", usageErr, usage)
+		return 2
+	case err != nil:
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	case answer != nil:
+		_ = json.NewEncoder(stdout).Encode(answer)
+	}
+	return 0
+}
+
+// usageError is a command line Main cannot run.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+// Socket is serve's ready line, and the denied-socket subcommand's answer.
+type Socket struct {
+	Socket string `json:"socket"`
+}
+
+// Done is the answer of a fixture subcommand that changes the place.
+type Done struct {
+	Done bool `json:"done"`
+}
+
+// CredentialAnswer is what the credential subcommand prints.
+type CredentialAnswer struct {
+	Credential string `json:"credential"`
+}
+
+func serve(ctx context.Context, dir string, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	namespace := flags.String("namespace", "default", "the one namespace the place holds")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		return usageError("serve takes only --namespace")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	server := New(Options{Namespace: *namespace, Admitted: []int{os.Getuid()}})
+	var listeners []net.Listener
+	defer func() {
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+	}()
+	for _, file := range []string{SocketFile, DeniedSocketFile} {
+		l, err := v1alpha1.Listen(filepath.Join(dir, file), -1)
+		if err != nil {
+			return err
+		}
+		listeners = append(listeners, l)
+	}
+	control, err := v1alpha1.Listen(filepath.Join(dir, ControlFile), -1)
+	if err != nil {
+		return err
+	}
+	listeners = append(listeners, control)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	failed := make(chan error, 3)
+	for i, h := range []http.Handler{server.Handler(), server.handler(nil), server.control()} {
+		go func() { failed <- Serve(ctx, listeners[i], h) }()
+	}
+	if err := json.NewEncoder(stdout).Encode(Socket{Socket: filepath.Join(dir, SocketFile)}); err != nil {
+		return fmt.Errorf("print the ready line: %w", err)
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-failed:
+		return err
+	}
+}
+
+// control serves the fixture subcommands, to the serving account alone.
+func (s *Server) control() http.Handler {
+	mux := http.NewServeMux()
+	done := func(w http.ResponseWriter, err error) {
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		answer(w, http.StatusOK, Done{Done: true})
+	}
+	mux.HandleFunc("POST /file-object", func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err == nil {
+			err = s.AddFile(data)
+		}
+		done(w, err)
+	})
+	mux.HandleFunc("POST /file-binding", func(w http.ResponseWriter, r *http.Request) {
+		var b v1alpha1.Binding
+		err := json.NewDecoder(r.Body).Decode(&b)
+		if err == nil {
+			err = s.AddFileBinding(b)
+		}
+		done(w, err)
+	})
+	mux.HandleFunc("PUT /workspace", func(w http.ResponseWriter, r *http.Request) {
+		var ws v1alpha1.Workspace
+		err := json.NewDecoder(r.Body).Decode(&ws)
+		if err == nil {
+			err = s.PutWorkspace(ws)
+		}
+		done(w, err)
+	})
+	mux.HandleFunc("DELETE /workspace/{name}", func(w http.ResponseWriter, r *http.Request) {
+		s.DeleteWorkspace(r.PathValue("name"))
+		done(w, nil)
+	})
+	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, _ *http.Request) {
+		s.Restart()
+		done(w, nil)
+	})
+	mux.HandleFunc("POST /credential", func(w http.ResponseWriter, r *http.Request) {
+		life, err := time.ParseDuration(r.URL.Query().Get("lifetime"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		credential, err := s.Credential(r.URL.Query().Get("audience"), life)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		answer(w, http.StatusOK, CredentialAnswer{Credential: credential})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !v1alpha1.Admitted(r.Context(), []int{os.Getuid()}) {
+			http.Error(w, "the peer's uid is not admitted", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// call sends one request to the serving process's control socket and decodes its answer into v.
+func call(ctx context.Context, dir, method, path string, body []byte, v any) error {
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(dir, ControlFile))
+		},
+	}}
+	request, err := http.NewRequestWithContext(ctx, method, "http://control"+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("reach the serving process: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(data)))
+	}
+	return json.Unmarshal(data, v)
+}
+
+func sendFile(ctx context.Context, dir string, args []string, method, path string) (any, error) {
+	if len(args) != 1 {
+		return nil, usageError(strings.TrimPrefix(path, "/") + " takes FILE")
+	}
+	data, err := os.ReadFile(args[0])
+	if err != nil {
+		return nil, err
+	}
+	var answer Done
+	err = call(ctx, dir, method, path, data, &answer)
+	return answer, err
+}
+
+func workspace(ctx context.Context, dir string, args []string) (any, error) {
+	switch {
+	case len(args) == 2 && args[0] == "put":
+		return sendFile(ctx, dir, args[1:], http.MethodPut, "/workspace")
+	case len(args) == 2 && args[0] == "delete":
+		var answer Done
+		err := call(ctx, dir, http.MethodDelete, "/workspace/"+url.PathEscape(args[1]), nil, &answer)
+		return answer, err
+	}
+	return nil, usageError("workspace takes put FILE or delete NAME")
+}
+
+func noArguments(ctx context.Context, dir string, args []string, name string) (any, error) {
+	if len(args) > 0 {
+		return nil, usageError(name + " takes no arguments")
+	}
+	var answer Done
+	err := call(ctx, dir, http.MethodPost, "/"+name, nil, &answer)
+	return answer, err
+}
+
+func credential(ctx context.Context, dir string, args []string) (any, error) {
+	flags := flag.NewFlagSet("credential", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	lifetime := flags.Duration("lifetime", 10*time.Minute, "")
+	var positional []string
+	for len(args) > 0 {
+		if err := flags.Parse(args); err != nil {
+			return nil, usageError("credential takes AUDIENCE and --lifetime")
+		}
+		if args = flags.Args(); len(args) > 0 {
+			positional, args = append(positional, args[0]), args[1:]
+		}
+	}
+	if len(positional) != 1 {
+		return nil, usageError("credential takes AUDIENCE and --lifetime")
+	}
+	query := url.Values{"audience": {positional[0]}, "lifetime": {lifetime.String()}}
+	var answer CredentialAnswer
+	err := call(ctx, dir, http.MethodPost, "/credential?"+query.Encode(), nil, &answer)
+	return answer, err
+}
