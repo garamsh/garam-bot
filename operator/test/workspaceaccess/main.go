@@ -316,12 +316,30 @@ func (p *place) ModelToken(context.Context, workspaceaccess.Bot, string) (access
 
 func (p *place) Trust(context.Context) (string, error) { return p.trust, nil }
 
+// Tools answers each tool the Bot declares as one the place holds available, none of them federated.
+func (p *place) Tools(_ context.Context, bot workspaceaccess.Bot, _ string) ([]workspaceaccess.PlaceTool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held, ok := p.bots[bot]
+	if !ok {
+		return nil, nil
+	}
+	tools := make([]workspaceaccess.PlaceTool, 0, len(held.tools))
+	for _, name := range held.tools {
+		tools = append(tools, workspaceaccess.PlaceTool{Name: name})
+	}
+	return tools, nil
+}
+
+// ToolTrust answers none: the harness's tools are verified against the workspace's system roots.
+func (*place) ToolTrust(context.Context) (string, error) { return "", nil }
+
 func (p *place) ToolTokens(
-	_ context.Context, _ workspaceaccess.Bot, _ string, tools []string,
+	_ context.Context, _ workspaceaccess.Bot, _ string, tools []workspaceaccess.PlaceTool, _ map[string]string,
 ) (map[string]access.Token, error) {
 	answer := map[string]access.Token{}
 	for _, tool := range tools {
-		answer[tool] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
+		answer[tool.Name] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
 	}
 	return answer, nil
 }

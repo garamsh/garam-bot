@@ -47,6 +47,11 @@ type Config struct {
 	Namespaces []string
 	// Audience is the audience a credential names for this server, DefaultAudience when empty.
 	Audience string
+	// PlaceAudiences are the audiences the place's other services accept: at a cluster, interface 6's,
+	// 5's and 8's, and the API server's --api-audiences. A federated tool of one of them, of Audience,
+	// or of the API server's issuer is held unavailable, so no Bot has its own credential for one of
+	// them sent to a tool's issuer (TOK-1).
+	PlaceAudiences []string
 	// Origins are the https://host[:port] the processes reach the server at, which a proof's htu names.
 	Origins []string
 	Keys    Keys

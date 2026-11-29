@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,6 +251,11 @@ type issuer struct {
 	unavailable bool
 	empty       bool
 	refusal     error
+	// catalog is the tools the place holds available for every Bot, toolTrust the tool proxy's roots,
+	// and subjects the subjects its last ToolTokens was given.
+	catalog   []workspaceaccess.PlaceTool
+	toolTrust string
+	subjects  map[string]string
 }
 
 func (i *issuer) Available(context.Context) bool {
@@ -279,13 +285,28 @@ func (i *issuer) Trust(context.Context) (string, error) {
 	return i.trust, nil
 }
 
-func (i *issuer) ToolTokens(_ context.Context, _ workspaceaccess.Bot, _ string, tools []string) (map[string]access.Token, error) {
+func (i *issuer) Tools(context.Context, workspaceaccess.Bot, string) ([]workspaceaccess.PlaceTool, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	return slices.Clone(i.catalog), nil
+}
+
+func (i *issuer) ToolTrust(context.Context) (string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.toolTrust, nil
+}
+
+func (i *issuer) ToolTokens(
+	_ context.Context, _ workspaceaccess.Bot, _ string, tools []workspaceaccess.PlaceTool, subjects map[string]string,
+) (map[string]access.Token, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.subjects = subjects
 	answer := map[string]access.Token{}
 	for _, tool := range tools {
-		answer[tool] = access.Token{Token: "tool_" + rand.Text(), ExpiresIn: 3600}
-		i.issued = append(i.issued, answer[tool].Token)
+		answer[tool.Name] = access.Token{Token: "tool_" + rand.Text(), ExpiresIn: 3600}
+		i.issued = append(i.issued, answer[tool.Name].Token)
 	}
 	return answer, nil
 }
@@ -325,9 +346,11 @@ type harness struct {
 type options struct {
 	// noToolIssuer gives the place no tool issuer.
 	noToolIssuer bool
-	maxDials     int
-	bindingFresh time.Duration
-	dialTimeout  time.Duration
+	// placeAudiences are the audiences of the place's other services.
+	placeAudiences []string
+	maxDials       int
+	bindingFresh   time.Duration
+	dialTimeout    time.Duration
 }
 
 // advance moves the service's clock by d. Proofs are signed by the wall clock, so a test that
@@ -346,7 +369,7 @@ func newHarness(t *testing.T, o options) *harness {
 			Provider: workspacefake.New(workspace.Capabilities{Labels: true}), failWith: map[string]error{},
 			calls: map[string]int{},
 		},
-		issuer: &issuer{},
+		issuer: &issuer{catalog: []workspaceaccess.PlaceTool{{Name: "github"}}},
 		log:    &syncBuffer{},
 	}
 	place := workspaceaccess.Place{
@@ -366,7 +389,7 @@ func newHarness(t *testing.T, o options) *harness {
 		Release:    workspaceaccess.Release{Namespace: "garam-system", Name: "garam"},
 		Namespaces: []string{watched}, Origins: []string{h.server.URL},
 		Keys: h.api, Pods: h.api, Bots: h.namespaces, LiveBots: h.namespaces,
-		Places:   map[string]workspaceaccess.Place{podProvider: place},
+		Places: map[string]workspaceaccess.Place{podProvider: place}, PlaceAudiences: o.placeAudiences,
 		Images:   map[string]string{harnessName: image},
 		MaxDials: o.maxDials, BindingFresh: o.bindingFresh, Recheck: 20 * time.Millisecond, DialTimeout: o.dialTimeout,
 		Now: func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) },
