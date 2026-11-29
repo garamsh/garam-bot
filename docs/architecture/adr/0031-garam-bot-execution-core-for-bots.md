@@ -20,7 +20,7 @@ Owner decision recorded at https://github.com/garamsh/discussions/discussions/6#
 - **Control (garam) is optional.** garam-bot is an open-source execution core that works without garam, from files or Kubernetes CRDs. The four deployments — local single, cloud with your own garam-bot, your own Kubernetes, garam cloud — share one configuration shape.
 - **Five interfaces:** declaration spec (Bot, Workspace, WorkspaceClass, BotPool); agent; workspace provider; control connection protocol; model gateway.
 - **The agent runs inside the workspace; the bot process runs outside.** The workspace holds only short-lived gateway tokens, not the agent's real credentials.
-- **One pod is one PC:** one organization's bots, a process per bot. Organizations are not mixed.
+- **One pod is one PC:** one organization's bots, a process per bot. Organizations are not mixed. sauce later asked for one process to serve several bots (comment 19996127), which ADR 0047 decides: one host process per pod, for Bots of one namespace.
 - **Interface-first principle:** every component boundary is a versioned public interface with conformance tests; each accepts more than one implementation from the start.
 
 The previous direction — an **in-house agent loop** (gateway, reasoning loop, memory, mouth, tool client) shipped as `sherlock` (the previous name of this repository's binary) — was designed for execution on gaon (garam's cloud platform). It was not an open-source execution framework operating without garam, and garam-bot requires that.

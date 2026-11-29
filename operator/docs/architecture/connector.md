@@ -268,6 +268,6 @@ These are obligations on `garamsh/garam`, for that repository to decide and buil
 
 - **A cluster-owned bot's garam identity.** Does it get a GRN and tokens, and on whose authority?
 - **Adoption.** An explicit action that moves an object between `garam` and the cluster as owner.
-- **Several bots in one pod.** The 11-21 decision's one pod per organization, with a process per bot, waits for a garam-bot runtime that runs several bots. This goal runs one Bot per StatefulSet.
+- **Several bots in one pod.** The 11-21 decision's one pod per organization, with a process per bot, waits for a garam-bot runtime that runs several bots. This goal runs one Bot per StatefulSet. garam-bot ADR 0047 decides that runtime: one host process per pod for Bots of one namespace, a BotPool's Pods as such hosts, and the connector binding a Pod's credential to the Bots assigned there and serving interface 9. The connector's side, with an operator ADR, is garam-bot#1357.
 - **Sealed static keys.** The owner's decision of 2026-11-21, item 5, deferred past the first goal on 2026-11-24.
 - **Where users pull the chart and the images from.** Today's repositories are private ECR (`delivery.md`), which a user's cluster cannot pull from.

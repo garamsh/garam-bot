@@ -1,6 +1,6 @@
 # Runtime
 
-Governs the runtime that runs one Bot: what `garam-bot run` reads, the status contract a manager reads to learn the bot's process runs, and what the runtime image asks of the Pod that runs it. What a Bot is, is interface 1's (`api/declaration/v1alpha1/README.md`).
+Governs the runtime that runs one Bot, and the host of several Bots it is decided to become: what `garam-bot run` reads, the status contract a manager reads to learn the bot's process runs, and what the runtime image asks of the Pod that runs it. What a Bot is, is interface 1's (`api/declaration/v1alpha1/README.md`).
 
 ## Current decisions
 
@@ -75,8 +75,32 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
 - **`garam-bot status`** prints the status file as it holds it, with `--status-file` as `run` has it, and fails where there is none. The image holds no shell to read the file with, so `kubectl exec <pod> -- /garam-bot status` is how it is read from outside the Pod (garam-bot-operator ADR 0104).
 - **`garam-bot probe`** exits 0 only while the file says `Running` and its heartbeat is at most 30 seconds old. Otherwise it exits 1 and prints why. The Pod declares it as the container's readiness probe and liveness probe, so the kubelet reports the answer on the Pod, and nothing dials the container.
 - **A failed start** exits 1 and writes `<Reason>: <message>` to `--termination-log`, `/dev/termination-log` by default, which the kubelet reports as the container's termination message. `Reason` is `BotInvalid` or `Failed`, the second for a start the first does not name, such as a `--connector-url` without its files.
-- **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from its readiness (ADR 0046).
-- **Availability (ADR 0046, garam-bot#1350, not built yet).** `run` will write `availability` in the status file: `available`, the `reason` it cannot take a message, one of interface 1's STA-2 reasons, and `since`, the process's time of its last change. `garam-bot probe --available` will exit 0 only while it is available and the heartbeat is at most 30 seconds old, and becomes the Pod's readiness probe, while `garam-bot probe` stays its liveness probe.
+- **How a manager reads it.** A Bot's `Running` condition (interface 1 STA-1) is `True` while the container is ready and `False` otherwise. While the container is not ready, the condition's reason is the termination message's reason where the container last terminated, and `Starting` otherwise. Writing the condition is the manager's. garam-bot#1352 changes this at a cluster: `Running` from the container running, and interface 1's `Available` (STA-2) from the host's interface 9 reports (ADR 0046 decision 3, ADR 0047 decision 4).
+- **Availability (ADR 0046, garam-bot#1350, not built yet).** `run` will write `availability` in the status file: `available`, the `reason` it cannot take a message, one of interface 1's STA-2 reasons, and `since`, the process's time of its last change. `garam-bot probe --available` will exit 0 only while it is available and the heartbeat is at most 30 seconds old, for a manager outside garam-bot. `garam-bot probe` stays the Pod's liveness probe.
+
+### A host of several Bots
+
+Decided, not built: ADR 0047, garam-bot#1355, with interface 9 and the releases of interfaces 6 and 7 in garam-bot#1356.
+
+- **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as now, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. A Bot of another namespace is not started.
+- **A part per Bot.** Each part makes its own key and holds its own token, workspace, driver, message source and status:
+  - its inbox is `<--inbox-dir>/<name>`, and `garam-bot send --bot NAME ID` gives it a message;
+  - each request to its connector names it in `Garam-Bot`, beside the host's credential;
+  - an added Bot starts a part, and a removed one stops it;
+  - a changed generation restarts the part with a new key;
+  - a part that cannot start stays `BotInvalid` or `Failed` while the others run.
+
+  A fault the runtime cannot catch ends the host and every part.
+- **Status.**
+  - `/run/garam-bot/status.json` holds the host's `state`, `heartbeat` and its bots.
+  - Each bot's status, in the format above, is `/run/garam-bot/bots/<name>/status.json`, and `garam-bot status --bot NAME` prints it.
+  - Each part reports its `availability` to its connector by interface 9, on each change and at least every 30 seconds.
+- **Probes.**
+  - `garam-bot probe` is liveness: the host runs, with a heartbeat at most 30 seconds old.
+  - `garam-bot probe --hosting` is readiness: a part also runs for every Bot assigned.
+  - `garam-bot probe --available --bot NAME` answers one bot.
+
+  One unavailable bot changes neither the liveness nor the readiness probe, and only its own condition goes `False`.
 
 ### What the image asks of the Pod
 
@@ -93,9 +117,9 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
 - ADR 0042: why the process holds the key its token is bound to, and obtains the token from its connector rather than from a file.
 - ADR 0032: the file form it reads.
 - ADR 0043: why it reaches its workspace through its connector, and how it drives interface 2.
-- ADR 0046: why the process states its availability in the status file, and why readiness means available while liveness means running.
+- ADR 0047: why one process hosts several Bots of one namespace in parts of their own, and why readiness means hosting while each bot's availability is reported.
+- ADR 0046: why the process states its availability in the status file, and why liveness means running.
 
 ## Open questions
 
-- **Several bots in one process** (one pod one PC, ADR 0031), which waits for a runtime that runs them.
 - **A stale or expiring token as its own condition**, rather than only in the status file.

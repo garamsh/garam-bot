@@ -21,7 +21,7 @@
 1. **`garam-bot daemon` is one long-running process per place, in the root module's `garam-bot` binary.** It is the connector of a PC and of a naru-host place. It:
    - registers the place once (ADR 0036);
    - long-polls its declarations, and reads the place's own from a directory of files;
-   - runs each Bot as a child `garam-bot run`;
+   - runs its Bots in one host child `garam-bot run`, serving it interfaces 6, 7 and 9 (ADR 0047 decision 8);
    - makes and reaches each Bot's workspaces through the providers it is configured with;
    - exchanges the token of each Bot garam declared and placed on it (ADR 0037); a Bot declared in a file runs with no garam token (ADR 0036);
    - reports to garam.
