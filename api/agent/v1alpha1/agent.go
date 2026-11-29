@@ -3,7 +3,7 @@ package v1alpha1
 import "encoding/json"
 
 // SpecRelease is the release of v1alpha1's specification this package states.
-const SpecRelease = "0.2.0"
+const SpecRelease = "0.3.0"
 
 // Version is the version of the protocol these types speak.
 const Version = "agent/v1alpha1"
@@ -72,6 +72,10 @@ type Tool struct {
 	URL  string `json:"url"`
 	// TokenFile is the workspace file holding the short-lived bearer token the server takes.
 	TokenFile string `json:"tokenFile"`
+	// TrustFile is the workspace file holding the PEM roots the server's certificate is verified
+	// against, alone, read again when it changes. Empty, the system's roots verify it (TOOL-2).
+	// Added in release 0.3.0.
+	TrustFile string `json:"trustFile,omitempty"`
 }
 
 // SessionState is where a session is.

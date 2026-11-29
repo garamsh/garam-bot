@@ -25,13 +25,8 @@ func CheckSession(id string, spec SessionSpec) error {
 	if err := checkEndpoint("model", spec.Model.BaseURL, spec.Model.TokenFile); err != nil {
 		return err
 	}
-	if trust := spec.Model.TrustFile; trust != "" {
-		if !absolute(trust) {
-			return fmt.Errorf("model trustFile %q is not an absolute, clean path", trust)
-		}
-		if u, _ := url.Parse(spec.Model.BaseURL); u.Scheme != "https" {
-			return fmt.Errorf("model trustFile is given for %q, which is not an https URL", spec.Model.BaseURL)
-		}
+	if err := checkTrust("model", spec.Model.BaseURL, spec.Model.TrustFile); err != nil {
+		return err
 	}
 	names := map[string]bool{}
 	for _, t := range spec.Tools {
@@ -40,6 +35,9 @@ func CheckSession(id string, spec SessionSpec) error {
 		}
 		names[t.Name] = true
 		if err := checkEndpoint("tool "+t.Name, t.URL, t.TokenFile); err != nil {
+			return err
+		}
+		if err := checkTrust("tool "+t.Name, t.URL, t.TrustFile); err != nil {
 			return err
 		}
 	}
@@ -69,6 +67,22 @@ func checkEndpoint(what, rawURL, tokenFile string) error {
 	}
 	if !absolute(tokenFile) {
 		return fmt.Errorf("%s tokenFile %q is not an absolute, clean path", what, tokenFile)
+	}
+
+	return nil
+}
+
+// checkTrust refuses a trust file that is not an absolute, clean path, or is given for a URL that is
+// not https (MODEL-2, TOOL-2).
+func checkTrust(what, rawURL, trustFile string) error {
+	if trustFile == "" {
+		return nil
+	}
+	if !absolute(trustFile) {
+		return fmt.Errorf("%s trustFile %q is not an absolute, clean path", what, trustFile)
+	}
+	if u, _ := url.Parse(rawURL); u.Scheme != "https" {
+		return fmt.Errorf("%s trustFile is given for %q, which is not an https URL", what, rawURL)
 	}
 
 	return nil

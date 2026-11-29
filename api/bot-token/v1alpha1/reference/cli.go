@@ -31,7 +31,7 @@ import (
 const usage = `usage: bot-token-reference --dir DIR <subcommand> [arguments]
 
   serve [--listen ADDR]
-  credential NAMESPACE NAME [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start]
+  credential NAMESPACE NAME [--audience AUDIENCE] [--also-audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start]
   bot NAMESPACE NAME --owner garam|cluster
   binding ACCESS_TOKEN
 `
@@ -181,12 +181,13 @@ func credential(dir string, args []string) (any, error) {
 	flags := flag.NewFlagSet("credential", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	audience := flags.String("audience", Audience, "")
+	alsoAudience := flags.String("also-audience", "", "")
 	expired := flags.Bool("expired", false, "")
 	lifetime := flags.Duration("lifetime", 10*time.Minute, "")
 	beforeStart := flags.Bool("before-start", false, "")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil || len(positional) != 2 {
-		return nil, usageError("credential takes NAMESPACE NAME, --audience, --expired, --lifetime and --before-start")
+		return nil, usageError("credential takes NAMESPACE NAME, --audience, --also-audience, --expired, --lifetime and --before-start")
 	}
 	read, err := os.ReadFile(filepath.Join(dir, CredentialKeyFile))
 	if err != nil {
@@ -205,6 +206,10 @@ func credential(dir string, args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	audiences := jwt.Audience{*audience}
+	if *alsoAudience != "" {
+		audiences = append(audiences, *alsoAudience)
+	}
 	now := time.Now()
 	expiry := now.Add(*lifetime)
 	switch {
@@ -219,7 +224,7 @@ func credential(dir string, args []string) (any, error) {
 		now, expiry = started.Add(-time.Second), time.Now().Add(10*time.Minute)
 	}
 	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: issuer, Subject: positional[0] + "/" + positional[1], Audience: jwt.Audience{*audience},
+		Issuer: issuer, Subject: positional[0] + "/" + positional[1], Audience: audiences,
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(expiry),
 		ID: rand.Text(),
 	}).Serialize()

@@ -128,12 +128,13 @@ func tokenAsksForANonce(t *testing.T) {
 func credentialRefusesUnverifiable(t *testing.T) {
 	namespace, name := garamBot(t)
 	for label, credential := range map[string]string{
-		"missing":              "",
-		"not a credential":     "garbage",
-		"for another audience": runCredential(t, namespace, name, "--audience", "another-audience"),
-		"expired":              runCredential(t, namespace, name, "--expired"),
-		"living over an hour":  runCredential(t, namespace, name, "--lifetime", "61m"),
-		"issued before start":  runCredential(t, namespace, name, "--before-start"),
+		"missing":                 "",
+		"not a credential":        "garbage",
+		"for another audience":    runCredential(t, namespace, name, "--audience", "another-audience"),
+		"for its own and another": runCredential(t, namespace, name, "--also-audience", "another-audience"),
+		"expired":                 runCredential(t, namespace, name, "--expired"),
+		"living over an hour":     runCredential(t, namespace, name, "--lifetime", "61m"),
+		"issued before start":     runCredential(t, namespace, name, "--before-start"),
 	} {
 		refused := call(t, credential, "")
 		assert.Equal(t, http.StatusUnauthorized, refused.status, label)

@@ -1,6 +1,8 @@
 // Package agentfake is the in-memory adapter of the agent interface, v1alpha1: the reference
 // implementation the conformance suite runs against while the version is below v1. Its harness calls
-// no model unless WithModel is given, when each task first makes one model call (MODEL-1). It answers
+// no model unless WithModel is given, when each task first makes one model call (MODEL-1), and no
+// tool unless WithTools is given, when each task then initializes each of the session's MCP servers
+// once (TOOL-1). It answers
 // a task with one message echoing its input and completes it, except a task whose input is HoldText,
 // which it holds until the task is stopped.
 package agentfake
@@ -32,7 +34,8 @@ const Harness = "agentfake"
 // Adapter is an http.Handler serving agent/v1alpha1 for one workspace.
 type Adapter struct {
 	token func() ([]byte, error)
-	model *model
+	model *caller
+	tools *caller
 
 	mu      sync.Mutex
 	session *session
@@ -48,9 +51,9 @@ type session struct {
 	events  []v1alpha1.Event
 }
 
-// model is how the harness reaches the session's model: the workspace's files read by readFile, and
-// the gateway reached by client.
-type model struct {
+// caller is how the harness reaches the session's model or its tools: the workspace's files read by
+// readFile, and the server reached by client.
+type caller struct {
 	readFile func(path string) ([]byte, error)
 	client   *http.Client
 }
@@ -64,12 +67,54 @@ func (a *Adapter) WithModel(readFile func(path string) ([]byte, error), client *
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	a.model = &model{readFile: readFile, client: client}
+	a.model = &caller{readFile: readFile, client: client}
 	return a
 }
 
+// WithTools has each task, after its model call where WithModel is given, initialize each of the
+// session's MCP servers once, with the token of its tokenFile read now (TOOL-1), and verify it against
+// its trustFile's roots alone where it gives one (TOOL-2); client is used otherwise. A call that fails
+// fails its task.
+func (a *Adapter) WithTools(readFile func(path string) ([]byte, error), client *http.Client) *Adapter {
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	a.tools = &caller{readFile: readFile, client: client}
+	return a
+}
+
+// initialize sends tool's server an MCP initialize request (TOOL-1).
+func (m *caller) initialize(tool v1alpha1.Tool) error {
+	token, err := m.readFile(tool.TokenFile)
+	if err != nil {
+		return err
+	}
+	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
+		`"capabilities":{},"clientInfo":{"name":"agentfake","version":"0"}}}`)
+	request, err := http.NewRequest(http.MethodPost, tool.URL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	client, err := m.clientFor(tool.TrustFile)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("tool %s answered %d", tool.Name, response.StatusCode)
+	}
+	return nil
+}
+
 // call makes a task's one model call (MODEL-1).
-func (m *model) call(spec v1alpha1.Model) error {
+func (m *caller) call(spec v1alpha1.Model) error {
 	token, err := m.readFile(spec.TokenFile)
 	if err != nil {
 		return err
@@ -82,7 +127,7 @@ func (m *model) call(spec v1alpha1.Model) error {
 	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Anthropic-Version", "2023-06-01")
-	client, err := m.clientFor(spec)
+	client, err := m.clientFor(spec.TrustFile)
 	if err != nil {
 		return err
 	}
@@ -97,13 +142,13 @@ func (m *model) call(spec v1alpha1.Model) error {
 	return nil
 }
 
-// clientFor is the client of a call under spec: one that trusts model.trustFile's roots alone where it
-// is given, read now (MODEL-2), and m.client otherwise.
-func (m *model) clientFor(spec v1alpha1.Model) (*http.Client, error) {
-	if spec.TrustFile == "" {
+// clientFor is the client of a call: one that trusts trustFile's roots alone where it is given, read
+// now (MODEL-2, TOOL-2), and m.client otherwise.
+func (m *caller) clientFor(trustFile string) (*http.Client, error) {
+	if trustFile == "" {
 		return m.client, nil
 	}
-	trust, err := m.readFile(spec.TrustFile)
+	trust, err := m.readFile(trustFile)
 	if err != nil {
 		return nil, err
 	}
@@ -235,10 +280,10 @@ func (a *Adapter) postTask(w http.ResponseWriter, r *http.Request, id string) {
 		texts = append(texts, in.Text)
 	}
 	text := strings.Join(texts, "\n")
-	if a.model != nil && text != HoldText {
-		// The task runs while its model call is made, outside the lock, as a harness's turn does.
+	if (a.model != nil || a.tools != nil) && text != HoldText {
+		// The task runs while its calls are made, outside the lock, as a harness's turn does.
 		s.running = task.ID
-		go a.callModel(s, task.ID, text)
+		go a.work(s, task.ID, text)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -251,10 +296,18 @@ func (a *Adapter) postTask(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// callModel makes task's model call, then ends the task, unless it was stopped or its session ended
-// meanwhile.
-func (a *Adapter) callModel(s *session, task, text string) {
-	err := a.model.call(s.spec.Model)
+// work makes task's model call and its tool calls, then ends the task, unless it was stopped or its
+// session ended meanwhile.
+func (a *Adapter) work(s *session, task, text string) {
+	var err error
+	if a.model != nil {
+		err = a.model.call(s.spec.Model)
+	}
+	for _, tool := range s.spec.Tools {
+		if err == nil && a.tools != nil {
+			err = a.tools.initialize(tool)
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.session != s || s.running != task {

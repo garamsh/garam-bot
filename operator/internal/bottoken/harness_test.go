@@ -63,9 +63,10 @@ func (a *apiServer) Keys(context.Context) (bottoken.Issuer, error) {
 
 // credential is how a credential is signed and what it claims.
 type credential struct {
-	key      *rsa.PrivateKey
-	issuer   string
-	subject  string
+	key     *rsa.PrivateKey
+	issuer  string
+	subject string
+	// audience is the credential's aud, several separated by commas.
 	audience string
 	// issuedAt defaults to now, and expiry to 10 minutes after issuedAt.
 	issuedAt time.Time
@@ -129,7 +130,7 @@ func (a *apiServer) sign(t *testing.T, c credential) string {
 		private["kubernetes.io"] = c.bound
 	}
 	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: c.issuer, Subject: c.subject, Audience: jwt.Audience{c.audience},
+		Issuer: c.issuer, Subject: c.subject, Audience: jwt.Audience(strings.Split(c.audience, ",")),
 		IssuedAt: jwt.NewNumericDate(c.issuedAt), NotBefore: jwt.NewNumericDate(c.issuedAt),
 		Expiry: jwt.NewNumericDate(c.expiry), ID: rand.Text(),
 	}).Claims(private).Serialize()

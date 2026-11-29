@@ -190,6 +190,8 @@ func (s *server) verify(credential string) (string, error) {
 		return "", err
 	}
 	switch {
+	case len(claims.Audience) != 1:
+		return "", errors.New("the credential names more than one audience")
 	case claims.Expiry == nil || claims.IssuedAt == nil || !strings.Contains(claims.Subject, "/"):
 		return "", errors.New("the credential names no bot, or no exp or iat")
 	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > maxCredentialLife:

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/garamsh/garam-bot/api/agent/v1alpha1"
+	"github.com/garamsh/garam-bot/api/agent/v1alpha1/mcpfake"
 	gateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	"github.com/garamsh/garam-bot/api/model-gateway/v1alpha1/gatewayfake"
 )
@@ -45,6 +46,16 @@ type Subject struct {
 	// GatewayTrust back before each case ends.
 	GatewayTrust    []byte
 	WriteModelTrust func(roots []byte) error
+	// Tools, where set, is the MCP server stub every tool of Session reaches, each at a path of its
+	// own, and WriteToolToken writes a token to a tool's tokenFile as the bot's process writes it.
+	// TOOL-1 runs only with both, and a Session that names a tool.
+	Tools          *mcpfake.Server
+	WriteToolToken func(tool, token string) error
+	// ToolTrust, where set, is the PEM root Tools's certificate chains to, and WriteToolTrust writes
+	// roots to a tool's trustFile. TOOL-2 runs only with both, TOOL-1's two, and a Session whose
+	// every tool gives a trustFile. The suite writes ToolTrust back before each case ends.
+	ToolTrust      []byte
+	WriteToolTrust func(tool string, roots []byte) error
 }
 
 // Case is one test of the suite.

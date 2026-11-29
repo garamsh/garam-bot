@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,11 @@ func Cases() []Case {
 		},
 		{
 			Requirement: "TOOL-1", Name: "the harness reaches only the session's MCP servers, with their token files' tokens",
-			Pending: "needs an MCP server stub that records calls, and a harness that a task can make call it",
+			run: toolCalls,
+		},
+		{
+			Requirement: "TOOL-2", Name: "tool requests verify each server against its trust file's roots alone, read again when it changes",
+			run: toolTrust,
 		},
 	}
 }
@@ -120,6 +126,94 @@ func modelTrust(t *testing.T, s *Subject) {
 	s.until(t, "trust", 0, doneOf("trusted"))
 	if len(s.Gateway.Requests()) == before {
 		t.Fatal("no model request reached the gateway once the trust file held its root: the file was not read again")
+	}
+}
+
+// toolCalls runs two tasks, every tool's token file rewritten between them, and checks each request
+// the stub took: it reached one of the session's servers, with that server's token as its file held it.
+func toolCalls(t *testing.T, s *Subject) {
+	if s.Tools == nil || s.WriteToolToken == nil || len(s.Session.Tools) == 0 {
+		t.Skip("the subject gives no MCP server stub, no way to write a tool's token file, or no tool")
+	}
+	paths := map[string]string{}
+	for _, tool := range s.Session.Tools {
+		u, err := url.Parse(tool.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths[u.Path] = tool.Name
+	}
+	s.session(t, "tools")
+	for round := range 2 {
+		tokens := map[string]string{}
+		for _, tool := range s.Session.Tools {
+			tokens[tool.Name] = fmt.Sprintf("conformance-%s-%d-%s", tool.Name, round, rand.Text())
+			if err := s.WriteToolToken(tool.Name, tokens[tool.Name]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(s.Tools.Requests())
+		task := fmt.Sprintf("tools-%d", round)
+		s.task(t, "tools", task, "Call the echo tool of each MCP server you have, with the text ready.")
+		s.until(t, "tools", 0, doneOf(task))
+		reached := map[string]bool{}
+		for _, c := range s.Tools.Requests()[before:] {
+			name, ok := paths[c.Path]
+			if !ok {
+				t.Fatalf("task %s reached %s, which is no server of the session", task, c.Path)
+			}
+			if c.Token != tokens[name] {
+				t.Fatalf("a request of task %s to %s carried another token than its token file held", task, name)
+			}
+			reached[name] = true
+		}
+		for _, tool := range s.Session.Tools {
+			if !reached[tool.Name] {
+				t.Fatalf("task %s made no request to %s", task, tool.Name)
+			}
+		}
+	}
+}
+
+// toolTrust runs two tasks: the first with every tool's trust file holding a root the stub's
+// certificate does not chain to, so no request of it may reach the stub, and the second with the
+// files rewritten to the stub's root, so a harness that read a file once, or trusts the system's roots
+// as well, is told apart from one that trusts the file alone and reads it again.
+func toolTrust(t *testing.T, s *Subject) {
+	if s.Tools == nil || s.WriteToolToken == nil || s.WriteToolTrust == nil || len(s.ToolTrust) == 0 ||
+		len(s.Session.Tools) == 0 || slices.ContainsFunc(s.Session.Tools, func(tool v1alpha1.Tool) bool { return tool.TrustFile == "" }) {
+		t.Skip("the subject gives no MCP server stub over TLS with its root, no way to write a trust file, or a tool with none")
+	}
+	write := func(roots []byte) {
+		for _, tool := range s.Session.Tools {
+			if err := s.WriteToolTrust(tool.Name, roots); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() {
+		for _, tool := range s.Session.Tools {
+			_ = s.WriteToolTrust(tool.Name, s.ToolTrust)
+		}
+	})
+	for _, tool := range s.Session.Tools {
+		if err := s.WriteToolToken(tool.Name, "conformance-"+tool.Name+"-"+rand.Text()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(otherRoot(t))
+	s.session(t, "tooltrust")
+	before := len(s.Tools.Requests())
+	s.task(t, "tooltrust", "untrusted", "Call the echo tool of each MCP server you have, with the text ready.")
+	s.until(t, "tooltrust", 0, doneOf("untrusted"))
+	if n := len(s.Tools.Requests()) - before; n > 0 {
+		t.Fatalf("%d tool requests reached a server whose root its trust file does not hold", n)
+	}
+	write(s.ToolTrust)
+	s.task(t, "tooltrust", "trusted", "Call the echo tool of each MCP server you have, with the text ready.")
+	s.until(t, "tooltrust", 0, doneOf("trusted"))
+	if len(s.Tools.Requests()) == before {
+		t.Fatal("no tool request reached a server once its trust file held its root: the file was not read again")
 	}
 }
 

@@ -60,8 +60,8 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 200 | — | `Workspace` (WS-1, WS-2) or `SessionTokens` (TOK-1) |
 | 204 | — | The files are written (FILE-1) |
 | 101 | — | The dial is open (DIAL-1) |
-| 400 | `invalid` | A body, member, path or header the specification refuses, or a path that passes through a link (T-2, FILE-1, DIAL-1) |
-| 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience, lives longer than an hour, was issued before the server started, or is not bound to a running instance of the bot (CRED-2) |
+| 400 | `invalid` | A body, member, path or header the specification refuses, a path that passes through a link, or a subject TOK-1 does not take (T-2, FILE-1, DIAL-1, TOK-1) |
+| 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience or more than one, lives longer than an hour, was issued before the server started, or is not bound to a running instance of the bot (CRED-2) |
 | 401 | `invalid_dpop_proof` | The proof is missing, does not verify, names another method, URL or credential, is outside the clock window, or replays a `jti` (PROOF-1) |
 | 401 | `invalid_key` | The proof's key is not the key pinned to the instance (PIN-1) |
 | 403 | `unknown_bot` | The credential names no bot the place runs: a workload that is not a bot's, or a bot in a namespace the place does not serve (BOT-1) |
@@ -71,7 +71,7 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 413 | `invalid` | The files' content is above 64 KiB (FILE-1) |
 | 422 | `unsupported` | The server cannot serve the attachment as declared: its form, its class or its harness (WS-1) |
 | 429 | `temporarily_unavailable` | A limit of the bot or of its instance is reached: try again after `Retry-After` (LIMIT-1 to LIMIT-3) |
-| 503 | `waiting_for_gateway` | The place has no issuer of session tokens (TOK-1) |
+| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, or the call carries no subject for a tool WS-1's answer names `federated` (TOK-1) |
 | 503 | `temporarily_unavailable` | The server, a provider or an issuer cannot answer now: try again after `Retry-After` where it is given |
 
 Interface 3's errors reach the client so:
@@ -92,7 +92,7 @@ Interface 3's errors reach the client so:
 - **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, a place credential naming the bot, of this interface's own audience. The client MUST read it again for each request. At a cluster it is a projected ServiceAccount token of the audience `garam-workspace`.
 - **CRED-2.** The server MUST answer 401 `invalid_credential` to a credential that:
   - is missing or does not verify;
-  - has expired or names another audience;
+  - has expired, names another audience, or names the server's own with any other: its `aud` is exactly the server's one audience;
   - lives longer than an hour, or carries no `iat`;
   - was issued before the server started;
   - is not bound to a running workload instance of the bot, where the place's credential names one.
@@ -138,9 +138,16 @@ Interface 3's errors reach the client so:
   - `phase`: one of interface 3's phases;
   - `reason`: why it is pending, failed or unknown, and empty otherwise;
   - `model`: `{"baseUrl": <url>, "trust": <PEM>}`, the model gateway this workspace reaches, and the roots its certificate chains to where TRUST-1 asks for them;
-  - `tools`: an array of `{"name": <tool>, "url": <MCP URL>}`, one per tool the bot may use, at the tool proxy this workspace reaches.
+  - `tools`: an array of `{"name": <tool>, "url": <MCP URL>, "trust": <PEM>, "federated": {"audience": <audience>}}`, one per tool the bot may use, at the tool proxy this workspace reaches.
+    - `trust` is the roots the tool proxy's certificate chains to, where TRUST-1 asks for them.
+    - `federated` is present only for a tool whose token the place obtains by an exchange of the bot's own token at the tool's issuer. Its `audience` is the audience that token is issued for, which TOK-1's subject carries.
+  - **A tool the place holds unavailable is absent** from `tools`, so TOK-1 waits on none of them. Among them are:
+    - a `garam` tool, until the broker's B6;
+    - a `secretRef` tool whose Secret does not opt in for its server (interface 1's TOOL-2);
+    - a `federated` tool whose `audience` a service of the place's own accepts (TOK-1).
 - **TRUST-1.** Where the workspace's system roots do not verify the model gateway's certificate, `model.trust` MUST carry the roots it chains to, as `CheckTrust` takes them: one or more PEM `CERTIFICATE` blocks, `MaxTrustBytes`, 16 KiB, at most, and nothing else. Where they do, it MAY be absent. A server MUST NOT answer a root the gateway's chain does not end in.
-  - **A root that replaces another** MUST be answered beside it for `TrustOverlap`, an hour, before the gateway serves a chain ending in it. The root replaced stays in the answer while the gateway still serves a chain ending in it.
+  - **A tool's `trust`** holds to the same rules for the tool proxy's certificate.
+  - **A root that replaces another** MUST be answered beside it for `TrustOverlap`, an hour, before the gateway or the tool proxy serves a chain ending in it. The root replaced stays in the answer while a chain ending in it is still served.
   - **Why an hour.** A client writes the trust with its tokens (TRUST-2), at least every 40 minutes, so a new root reaches the workspace before the gateway's chain ends in it.
 - **WS-3.** While the phase is `pending`, the answer MUST carry `Retry-After`, and the client MUST NOT read again sooner. A client that is given none backs off from 1 second, doubling to 60.
 - **VER-2.** A client MUST read a phase it does not know as `unknown`.
@@ -177,15 +184,37 @@ Interface 3's errors reach the client so:
 
 ## Session tokens
 
-- **TOK-1.** `POST .../session-tokens`, with no body, answers `SessionTokens`:
+- **TOK-1.** `POST .../session-tokens` answers `SessionTokens`:
   - `model`: `{"token": <token>, "expiresIn": <seconds>}`;
   - `tools`: an object keyed by each tool name of WS-1's answer, each `{"token": <token>, "expiresIn": <seconds>}`.
 
   Each token lives at most an hour, and grants nothing outside its own service and this bot's workspace.
   - **The issuers.** The server obtains the tokens from the place's model gateway (interface 5) and tool proxy for the bot, and MUST NOT keep them past its answer.
   - **No issuer.** A server with no issuer configured MUST answer 503 `waiting_for_gateway`.
+  - **The body.** The call carries no body, or `TokensRequest`, `{"subjects": {<tool>: <token>}}`.
+    - **What a subject is.** For each tool WS-1's answer names `federated`, the client sends the bot's own token issued for that tool's `audience`. The server passes it to the tool proxy, which exchanges it at the tool's issuer (interface 8's FED-1).
+    - **What the server takes.** A subject is a JWT the place issued for the calling workload, as it issues the call's credential (CRED-2), and the server MUST check that it:
+      - has an `aud` of exactly one audience, the tool's;
+      - names the calling bot: the claims that name its workload resolve, as BOT-1 resolves the call's credential, to the same bot's namespace, name and uid. At a cluster those claims are `sub`, `system:serviceaccount:<namespace>:<name>`, and `kubernetes.io`'s `namespace` and `pod`, and the bot is the one whose Pod that is;
+      - carries `exp` and `iat`, has not expired, and lives at most `MaxCredentialLife`, an hour;
+      - is at most `MaxSubjectBytes`, 16 KiB.
+
+      At a cluster the server checks it by a TokenReview of the tool's audience, so the API server verifies its signature, its audience and the Pod it is bound to. A TokenReview admits a token naming the tool's audience among others, and answers no `exp` or `iat`, so the server then also reads the JWT's `aud`, `exp` and `iat` itself, as it reads the call's credential for CRED-2, and refuses one that names more than one audience or that the bullets above refuse.
+    - **What is refused.** A subject for a tool the answer does not name `federated`, or one the server does not take, MUST be answered 400 `invalid`, and no token is issued.
+    - **A federated tool with no subject.** The call MUST be answered 503 `waiting_for_gateway`, and no token is issued, the model's among them. A client of an earlier release sends none, and its bot waits as a bot with no issuer does.
+    - **Keeping them.** The server MUST NOT keep a subject past its answer. A subject is a token, so SEC-1 binds it.
+  - **The place's own audiences.** The place MUST NOT issue a subject for an audience any service of its own accepts, and MUST hold such a tool unavailable (WS-1). At a cluster those are `garam-workspace` (this interface), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8), and the Kubernetes API server's own audiences, its `--api-audiences`, which default to its service account issuer. Otherwise a Bot could name one of them and have its own credential for that service sent to the tool's issuer.
+  - **The order.** A call is refused in this order, the first that applies answering:
+    1. the body and its subjects, 400 `invalid`;
+    2. a workspace not acquired, 404 `not_found`;
+    3. no issuer, 503 `waiting_for_gateway`;
+    4. a federated tool with no subject, 503 `waiting_for_gateway`;
+    5. the bot's limit, 429 (LIMIT-1).
+
+    None of them takes from the bot's limit.
 - **TOK-2.** The client MUST write the tokens into the workspace's token files with FILE-1, and MUST obtain and write new ones before two thirds of the shortest `expiresIn` have passed. So none in the workspace is more than an hour old (interface 2's CRED-1).
 - **TRUST-2.** A client that gives its harness `model.trust` MUST write it into one file under `TokenDir` in each of TOK-2's writes, from a read of the workspace (WS-2) made for that write. Where the answer carries no trust, it writes none. A trust `CheckTrust` refuses MUST NOT be written, and the client writes no tokens with it. The trust is no secret, and interface 2's `model.trustFile` names its file to the adapter.
+  - **A tool's trust.** A client that gives its harness a tool's `trust` writes it the same way, one file for each tool, and interface 2's `tools[].trustFile` names it.
 
 ## Limits
 
@@ -218,7 +247,11 @@ Interface 3's errors reach the client so:
   - change what a status means.
 
   A new version is served at a new path, beside the earlier one while clients move.
-- **An added member of an answer** is a release, as `model.trust` is (release 0.3.0). A client of an earlier release ignores it (T-2), and its workspace verifies the gateway against its system roots, as before. TRUST-2 binds only a client that reads it.
+- **An added member of an answer** is a release, as `model.trust` is (release 0.3.0), and a tool's `trust` and `federated` are (release 0.4.0). A client of an earlier release ignores it (T-2), and its workspace verifies the gateway against its system roots, as before. TRUST-2 binds only a client that reads it.
+- **A request body that an added answer member asks for** is a release, as TOK-1's `TokensRequest` is (release 0.4.0).
+  - **No earlier server is sent one.** A client sends it only to a server whose answer names that member.
+  - **No earlier client loses a tool it had.** A tool answers `federated` only where its declaration names a `federated` credential, which no declaration before interface 1's release 0.2.0 does. A bot whose declaration names one waits, the model's token with its tools', until its client sends the subject, as TOK-1 states.
+- **CRED-2's single audience** is a tightening of release 0.4.0: a credential whose `aud` names the server's own audience with another is refused. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.

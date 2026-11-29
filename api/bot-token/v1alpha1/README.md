@@ -39,7 +39,7 @@ The package's constants are the schema's names: the path, the headers and the er
 | 200 | — | `Token`: garam's token, bound to the proof's key |
 | 400 | `use_dpop_nonce` | Sign the proof again with the nonce in `DPoP-Nonce`, for the URL in `htu` (NONCE-1) |
 | 400 | `invalid_dpop_proof` | garam refused the proof |
-| 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience, lives longer than an hour, is not bound to the bot's running workload, was issued before the server started, or was spent (CRED-2, CRED-3) |
+| 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience or more than one, lives longer than an hour, is not bound to the bot's running workload, was issued before the server started, or was spent (CRED-2, CRED-3) |
 | 403 | `unknown_bot` | The credential names no bot the place runs under a garam identity (BOT-1) |
 | 403 | `refused` | garam refused the exchange for this bot (BOT-2) |
 | 429 | `temporarily_unavailable` | The bot's limit, or garam's, is reached: try again after `Retry-After` (LIMIT-1, REN-3) |
@@ -48,7 +48,7 @@ The package's constants are the schema's names: the path, the headers and the er
 ## The place's credential
 
 - **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, where the credential is one the place issues to the bot's process and that names the bot. An `Authorization` header without the `Bearer ` scheme carries no credential. The client MUST read it again for each request, because the place replaces it. At a cluster it is a projected ServiceAccount token (`operator/docs/architecture/connector.md`).
-- **CRED-2.** The server MUST verify the credential before it reads anything else of the request, and answer one that is missing or does not verify, has expired or names another audience than the server's with 401 `invalid_credential`.
+- **CRED-2.** The server MUST verify the credential before it reads anything else of the request, and answer one that is missing or does not verify, has expired, or names another audience than the server's or the server's with any other, with 401 `invalid_credential`. A credential's `aud` is exactly the server's one audience.
   - **Its life.** A credential whose life, `exp` - `iat`, is more than one hour, or that carries no `iat`, MUST be answered the same. The place issues credentials far shorter, so a long one was issued outside the place's course.
   - **Its workload.** Where the place's credential names the workload instance it was issued to, the server MUST answer it the same unless that instance exists as named, runs the bot, and runs under the bot's identity at the place. At a cluster the instance is a Pod, by name and UID, in the bot's namespace: the Pod of the StatefulSet the bot controls, under the bot's ServiceAccount.
 - **CRED-3.** A credential that obtained a token is spent: the server MUST answer every later request carrying it with 401 `invalid_credential`, whatever key signed its proof. A credential is spent only by a 200, and of requests carrying the same credential at once, at most one is answered 200. So a credential read in transit or from a log after its use obtains nothing. A credential taken before its use obtains one token, bound to the taker's key, and its rightful process's next request is refused, which shows the theft.
@@ -92,6 +92,7 @@ The package's constants are the schema's names: the path, the headers and the er
 
 - **A release of `v1alpha1` may add** a member of an answer, an error code, or a header the server reads where it is optional. A client ignores an answer member it does not know (T-2), and acts on the status of a code it does not know (T-3).
 - **A new version is required** to remove or rename anything, change the path, make a request header required, or change what a status means or when a credential is spent. A new version is served at a new path, beside the earlier one while clients move.
+- **A new requirement of the server** that no conforming client relies on, a tightening, is a release. Release 0.2.0 is one: CRED-2 refuses a credential whose `aud` names the server's own audience with another. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite: the cluster connector and the daemon.

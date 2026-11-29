@@ -29,6 +29,11 @@ type bot struct {
 	// attachments maps each declared attachment to why the place cannot serve it, empty where it can.
 	attachments map[string]string
 	tools       []string
+	// federated maps each tool the place obtains by an exchange of the bot's own token to its audience.
+	federated map[string]string
+	// unavailable are tools the bot declares that the place holds unavailable, as a garam tool is
+	// until B6 (WS-1).
+	unavailable []string
 }
 
 func (b *bot) key() string { return b.namespace + "/" + b.name }
@@ -174,5 +179,19 @@ func limiter(limits map[string]*rate.Limiter, key string, every time.Duration, b
 	return l
 }
 
-// sortedTools answers the bot's tools in name order.
-func (b *bot) sortedTools() []string { return slices.Sorted(slices.Values(b.tools)) }
+// sortedTools answers the tools the place serves the bot, in name order: neither one it holds
+// unavailable, nor a federated tool whose audience the place's own server accepts (WS-1, TOK-1).
+func (b *bot) sortedTools() []string {
+	served := slices.DeleteFunc(slices.Clone(b.tools), func(name string) bool {
+		_, ok := b.exchanged(name)
+		return slices.Contains(b.unavailable, name) || b.federated[name] != "" && !ok
+	})
+	return slices.Sorted(slices.Values(served))
+}
+
+// exchanged answers the audience of a federated tool the place serves the bot. A tool of the place's
+// own audience is not served: the place issues no subject a service of its own accepts (TOK-1).
+func (b *bot) exchanged(name string) (string, bool) {
+	audience, ok := b.federated[name]
+	return audience, ok && audience != Audience && !slices.Contains(b.unavailable, name)
+}

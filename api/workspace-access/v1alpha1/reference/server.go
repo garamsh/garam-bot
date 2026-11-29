@@ -214,6 +214,8 @@ func (s *server) verify(credential string) (string, error) {
 		return "", err
 	}
 	switch {
+	case len(claims.Audience) != 1:
+		return "", errors.New("the credential names more than one audience")
 	case claims.Expiry == nil || claims.IssuedAt == nil || claims.Subject == "":
 		return "", errors.New("the credential names no instance, or no exp or iat")
 	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > v1alpha1.MaxCredentialLife:
@@ -316,6 +318,66 @@ func noBody(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// subjectsOf reads the session tokens call's body, empty, {} or a TokensRequest, and refuses with 400
+// invalid a subject for a tool the place does not obtain by exchange for the bot, or one TOK-1 does not
+// take (verifySubject).
+func (s *server) subjectsOf(w http.ResponseWriter, r *http.Request, b *bot) (map[string]string, bool) {
+	read, err := io.ReadAll(io.LimitReader(r.Body, int64(len(b.federated)+1)*(v1alpha1.MaxSubjectBytes+1024)))
+	var body v1alpha1.TokensRequest
+	if err == nil && len(bytes.TrimSpace(read)) > 0 {
+		err = decodeWhole(bytes.NewReader(read), &body)
+	}
+	for name, subject := range body.Subjects {
+		audience, federated := b.exchanged(name)
+		if err == nil && !federated {
+			err = errors.New("a subject for a tool the place does not obtain by exchange")
+		}
+		if err == nil {
+			err = s.verifySubject(subject, audience, b)
+		}
+	}
+	if err != nil {
+		refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "the body is not a session tokens request the bot's tools take")
+		return nil, false
+	}
+	return body.Subjects, true
+}
+
+// verifySubject refuses a subject TOK-1 does not take: one above MaxSubjectBytes, not signed by the
+// place, of another audience than the tool's alone, with no exp or iat, expired, living past
+// MaxCredentialLife, or naming a workload that is not an instance of the calling bot.
+func (s *server) verifySubject(subject, audience string, b *bot) error {
+	if subject == "" || len(subject) > v1alpha1.MaxSubjectBytes {
+		return errors.New("the subject is empty or too long")
+	}
+	token, err := jwt.ParseSigned(subject, []jose.SignatureAlgorithm{jose.ES256})
+	if err != nil {
+		return err
+	}
+	var claims jwt.Claims
+	if err := token.Claims(s.keys, &claims); err != nil {
+		return err
+	}
+	if err := claims.ValidateWithLeeway(jwt.Expected{Issuer: issuer, Time: time.Now()}, 0); err != nil {
+		return err
+	}
+	switch {
+	case len(claims.Audience) != 1 || claims.Audience[0] != audience:
+		return errors.New("the subject is not of the tool's audience alone")
+	case claims.Expiry == nil || claims.IssuedAt == nil:
+		return errors.New("the subject carries no exp or no iat")
+	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > v1alpha1.MaxCredentialLife:
+		return errors.New("the subject lives longer than an hour")
+	}
+	p := s.place
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if inst, ok := p.instances[claims.Subject]; !ok || inst.bot != b.key() || inst.botUID != b.uid {
+		return errors.New("the subject names no workload of the calling bot")
+	}
+	return nil
+}
+
 // decodeWhole decodes one JSON value into into, refusing a member it does not name and anything after
 // the value (T-2).
 func decodeWhole(r io.Reader, into any) error {
@@ -385,7 +447,11 @@ func (s *server) read(w http.ResponseWriter, _ *http.Request, c caller) {
 func (s *server) answer(c caller, sp *space) v1alpha1.Workspace {
 	tools := []v1alpha1.Tool{}
 	for _, name := range c.bot.sortedTools() {
-		tools = append(tools, v1alpha1.Tool{Name: name, URL: toolProxy + name})
+		tool := v1alpha1.Tool{Name: name, URL: toolProxy + name, Trust: s.trust}
+		if audience, ok := c.bot.exchanged(name); ok {
+			tool.Federated = &v1alpha1.Federated{Audience: audience}
+		}
+		tools = append(tools, tool)
 	}
 	return v1alpha1.Workspace{
 		Attachment: c.attachment, Phase: sp.phase, Reason: sp.reason, Tools: tools,
@@ -469,9 +535,11 @@ func (sp *space) linkAbove(path string) string {
 	return ""
 }
 
-// tokens answers the session's tokens (TOK-1).
+// tokens answers the session's tokens (TOK-1), taking a subject for each federated tool, and holding
+// none past the answer.
 func (s *server) tokens(w http.ResponseWriter, r *http.Request, c caller) {
-	if !noBody(w, r) {
+	subjects, ok := s.subjectsOf(w, r, c.bot)
+	if !ok {
 		return
 	}
 	p := s.place
@@ -486,6 +554,13 @@ func (s *server) tokens(w http.ResponseWriter, r *http.Request, c caller) {
 	case !issuer:
 		refuse(w, http.StatusServiceUnavailable, v1alpha1.CodeWaitingForGateway, "the place has no issuer of session tokens")
 		return
+	}
+	for _, name := range c.bot.sortedTools() {
+		if _, federated := c.bot.exchanged(name); federated && subjects[name] == "" {
+			refuse(w, http.StatusServiceUnavailable, v1alpha1.CodeWaitingForGateway,
+				"the call carries no subject for the federated tool "+name)
+			return
+		}
 	}
 	if !s.takeBot(w, c.bot) {
 		return
