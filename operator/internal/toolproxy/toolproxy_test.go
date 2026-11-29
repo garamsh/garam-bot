@@ -32,11 +32,14 @@ type keys struct {
 
 func (k keys) Keys(context.Context) (issuercredential.Issuer, error) { return k.issuer, k.err }
 
-func TestKeys_AnswersTheAPIServersKeysOrItsError(t *testing.T) {
+func TestKeys_AnswersTheAPIServersKeysOrItsErrorAndRefusesADiscoveryOfNoIssuer(t *testing.T) {
 	set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{KeyID: "api-server"}}}
 	read, err := toolproxy.Keys{APIServer: keys{issuer: issuercredential.Issuer{URL: "https://kubernetes.default.svc", Keys: set}}}.Keys(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, set, read)
+	read, err = toolproxy.Keys{APIServer: keys{issuer: issuercredential.Issuer{Keys: set}}}.Keys(context.Background())
+	assert.Error(t, err, "a discovery answer that names no issuer")
+	assert.Empty(t, read.Keys, "its keys are not answered")
 	unreachable := errors.New("the API server is unreachable")
 	_, err = toolproxy.Keys{APIServer: keys{err: unreachable}}.Keys(context.Background())
 	assert.ErrorIs(t, err, unreachable)

@@ -6,6 +6,7 @@ package toolproxy
 
 import (
 	"context"
+	"errors"
 
 	"github.com/go-jose/go-jose/v4"
 
@@ -14,7 +15,10 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
 )
 
-// Keys is pkg/toolproxy's Keys over the API server's ServiceAccount token keys.
+// Keys is pkg/toolproxy's Keys over the API server's ServiceAccount token keys. pkg/toolproxy compares no
+// credential's iss with the issuer: the keys come from this API server's discovery alone, so a
+// credential that verifies under them is that server's. A discovery answer that names no issuer is
+// refused, as it is no API server's.
 type Keys struct {
 	APIServer issuercredential.Keys
 }
@@ -25,6 +29,9 @@ func (k Keys) Keys(ctx context.Context) (jose.JSONWebKeySet, error) {
 	issuer, err := k.APIServer.Keys(ctx)
 	if err != nil {
 		return jose.JSONWebKeySet{}, err
+	}
+	if issuer.URL == "" {
+		return jose.JSONWebKeySet{}, errors.New("the API server's discovery names no issuer")
 	}
 	return issuer.Keys, nil
 }
