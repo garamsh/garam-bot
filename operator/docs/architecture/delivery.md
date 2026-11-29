@@ -4,7 +4,7 @@ What this project publishes, where its output lands in a cluster, and who owns e
 
 ## Current decisions
 
-- This project builds five images and publishes them, the model gateway's and the tool proxy's once their repositories exist (below), each to one ECR repository of its own in AWS account `486152169996`, region `ap-northeast-2`. A repository is named `garam-bot/operator-<image>` and holds that image's release and development images, told apart by tag (ADR 0078, garam-bot ADR 0041). This project publishes no other image and reaches no other registry.
+- This project builds five images and publishes them, each to one ECR repository of its own in AWS account `486152169996`, region `ap-northeast-2`. A repository is named `garam-bot/operator-<image>` and holds that image's release and development images, told apart by tag (ADR 0078, garam-bot ADR 0041). This project publishes no other image and reaches no other registry.
 
 | Image | Entry point | Dockerfile | Repository |
 |---|---|---|---|
@@ -16,14 +16,9 @@ What this project publishes, where its output lands in a cluster, and who owns e
 
 - **The connector's image is built and published like the other two** (ADR 0090, #1253). `make build-images` builds it beside them, and `make docker-build-connector` builds it alone, as `make docker-build-control` builds the control service's. Its repository, `garam-bot/operator-connector`, is `garamsh/aurora`'s to create, and `operator-release.yml` fails on it as on any missing repository until it exists. The workflow takes it as one more name in the loops that verify the reference, push and read back, with no branch of its own.
 
-- **The model gateway's image is built like the connector's, and not yet published** (garam-bot ADR 0044, garam-bot#1211). `make build-images` builds it beside the other three, and `make docker-build-model-gateway` builds it alone.
-  - Its repository, `garam-bot/operator-model-gateway`, is `garamsh/aurora`'s to create.
-  - Its name in `operator-release.yml`'s loops is garam-bot#1305's, a draft until that repository exists.
-  - Until both land, no release pushes it, and the workflow below names three images.
+- **The model gateway's image is built and published like the connector's** (garam-bot ADR 0044, garam-bot#1211). `make build-images` builds it beside the others, and `make docker-build-model-gateway` builds it alone. `operator-release.yml` pushes it to `garam-bot/operator-model-gateway`, which is `garamsh/aurora`'s to create, as one name in its `OPERATOR_IMAGES` list.
 
-- **The tool proxy's image is built like the model gateway's, and not yet published** (garam-bot ADR 0045, [ADR 0101](adr/0101-run-the-tool-proxy-in-the-chart-for-the-pod-workspaces-and-give-it-each-bots-tools-in-one-secret-the-manager-writes.md)). `make build-images` builds it beside the other four, and `make docker-build-tool-proxy` builds it alone.
-  - Its repository, `garam-bot/operator-tool-proxy`, is `garamsh/aurora`'s to create.
-  - `operator-release.yml` names it nowhere yet, and that file is the PM's to change. Until both land, no release pushes it.
+- **The tool proxy's image is built and published like the model gateway's** (garam-bot ADR 0045, [ADR 0101](adr/0101-run-the-tool-proxy-in-the-chart-for-the-pod-workspaces-and-give-it-each-bots-tools-in-one-secret-the-manager-writes.md)). `make build-images` builds it beside the others, and `make docker-build-tool-proxy` builds it alone. `operator-release.yml` pushes it to `garam-bot/operator-tool-proxy` as one name in its `OPERATOR_IMAGES` list. The repository and its push grant were created under `garamsh/aurora#1004`, as Ian reported it; no one here has read them back, and no release has pushed to it yet.
 
 - **The manager's and the control service's repositories are `garamsh/aurora`'s, created under `garamsh/aurora#866` as the PM relayed it; the connector's is created on the same footing and no one here has read it back.** Creating any repository is `garamsh/aurora`'s. This document names where the images go; no one here has read the repositories back, and no release has pushed to them yet. `operator-release.yml` fails on a repository that is missing.
 - **`garamsh/aurora#711` moves what is already published.** It copies each tag by digest, so a pin keeps its tag and digest and changes only its repository, then repoints the references and retires the old repositories under `garam/` and `garam-dev/` with the owner's approval. Those repositories hold every image published so far until the copy is done.
@@ -59,7 +54,7 @@ What this project publishes, where its output lands in a cluster, and who owns e
   - refuses a tag that is not `operator/v0.1.0-dev.N`, `operator/v0.1.0-rc.N` or `operator/v0.1.0`, or whose commit is not on `main`, before any credential, the tag check being `hack/releasetag`, which `hack/releaseversion` decides for it and for `hack/imageref`;
   - builds the images through `make build-images`, which pushes nothing;
   - then assumes the push role;
-  - pushes the manager's, the control service's and the connector's images as the version, the tag without its `v`;
+  - pushes each image `OPERATOR_IMAGES` names, one list the workflow's verify, push and read-back loops all walk, as the version, the tag without its `v`;
   - reads each back from the registry with `aws ecr batch-get-image`, refusing a missing image or an index;
   - prints `repository:<version>@sha256:<digest>` for each to the step summary, which is where a deployment's reference comes from.
 

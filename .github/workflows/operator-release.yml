@@ -2,8 +2,9 @@ name: operator release
 
 # Publishes a release: the manager's image to garam-bot/operator-manager, the
 # control service's to garam-bot/operator-control, the connector's to
-# garam-bot/operator-connector and the model gateway's to
-# garam-bot/operator-model-gateway (garam-bot ADR 0041), each tagged with the version
+# garam-bot/operator-connector, the model gateway's to
+# garam-bot/operator-model-gateway and the tool proxy's to
+# garam-bot/operator-tool-proxy (garam-bot ADR 0041), each tagged with the version
 # its git tag names without the operator/v, from an operator/v0.1.0-dev.N,
 # operator/v0.1.0-rc.N or operator/v0.1.0 tag on main (operator ADR 0051, ADR 0081,
 # operator/docs/architecture/delivery.md). Modelled on sherlock's release
@@ -48,6 +49,13 @@ defaults:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    env:
+      # The images this release publishes, by the name that follows
+      # garam-bot/operator-: the one list the tag-and-verify, push and read-back
+      # steps below walk, so a new image is one more word here. Each name must
+      # also be one `make build-images` builds, since a name with no local image
+      # fails at `docker tag` before anything is pushed.
+      OPERATOR_IMAGES: manager control connector model-gateway tool-proxy
     permissions:
       # A job's block replaces the workflow's rather than adding to it, so the read
       # the checkout needs is written here beside the federated push credential:
@@ -93,14 +101,14 @@ jobs:
             exit 1
           fi
 
-      # All four images are built before any is pushed, through the one entry point
+      # Every image is built before any is pushed, through the one entry point
       # a person also uses (ci.md §One entry point per task); the Makefile owns the
       # commands and pushes nothing. Each is one linux/amd64 manifest, labelled
       # with the commit the tag names.
       - run: make build-images REVISION="$GITHUB_SHA"
 
       # Every step above is reversible, so the credential is obtained after them: a
-      # build that fails, on either image, fails before anything can be pushed.
+      # build that fails, on any image, fails before anything can be pushed.
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: arn:aws:iam::486152169996:role/github-actions-garam-bot-push
@@ -119,11 +127,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          for image in manager control connector model-gateway; do
+          read -ra images <<<"$OPERATOR_IMAGES"
+          for image in "${images[@]}"; do
             make verify-image-ref IMAGE_REF="$REGISTRY/garam-bot/operator-$image:$VERSION"
             docker tag "garam-bot/operator-$image:$GITHUB_SHA" "$REGISTRY/garam-bot/operator-$image:$VERSION"
           done
-          for image in manager control connector model-gateway; do
+          for image in "${images[@]}"; do
             docker push "$REGISTRY/garam-bot/operator-$image:$VERSION"
           done
 
@@ -144,7 +153,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          for image in manager control connector model-gateway; do
+          read -ra images <<<"$OPERATOR_IMAGES"
+          for image in "${images[@]}"; do
             ref="$REGISTRY/garam-bot/operator-$image:$VERSION"
             fields=$(aws ecr batch-get-image \
               --repository-name "garam-bot/operator-$image" \
