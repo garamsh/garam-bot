@@ -8,6 +8,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -157,17 +158,6 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		return fmt.Errorf("load the serving certificate: %w", err)
 	}
 	go serving.Run(ctx)
-	_, account, _ := strings.Cut(o.issuer, "/")
-	served, err := proxy.New(proxy.Config{
-		Place:  toolkube.ToolSecrets{Kube: kube, Namespace: o.credentials},
-		Keys:   toolproxy.Keys{APIServer: apiServerKeys{botkube.Keys{Kube: kube}}},
-		Pods:   toolproxy.Pods{Pods: credentialkube.Pods{Kube: kube}, ServiceAccount: account},
-		Issuer: issuerSubject(o.issuer), SigningKey: key, Own: o.own, Allowed: o.allowed,
-		BotBurst: o.botBurst, BotEvery: o.botEvery, IssuerBurst: o.issuerBurst, IssuerEvery: o.issuerEvery, Log: log,
-	})
-	if err != nil {
-		return err
-	}
 	listener, err := net.Listen("tcp", o.address)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -176,9 +166,59 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen for the issue surface: %w", err)
 	}
-	return serve(ctx, listener, issueListener,
-		toolproxy.WhileTrusted(serving, served.ToolSurface()), toolproxy.WhileTrusted(serving, served.IssueSurface()),
-		serving.GetCertificate, log)
+	built, err := build(o, deps{
+		kube: kube, signingKey: key, serving: serving, listener: listener, issueListener: issueListener, log: log,
+	})
+	if err != nil {
+		return err
+	}
+	return built.serve(ctx)
+}
+
+// deps are what build assembles the proxy over: the cluster, the signing key and serving pair every
+// replica shares, and a listener for each surface.
+type deps struct {
+	kube                    kubernetes.Interface
+	signingKey              *ecdsa.PrivateKey
+	serving                 pair
+	listener, issueListener net.Listener
+	log                     *slog.Logger
+}
+
+// pair is the serving pair every replica shares, as replicaserving.Serving holds it.
+type pair interface {
+	toolproxy.Serving
+	GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
+}
+
+// assembled is the proxy as build assembles it: the config pkg/toolproxy is given, and serve, which
+// serves each surface on its own listener until ctx ends.
+type assembled struct {
+	config proxy.Config
+	serve  func(ctx context.Context) error
+}
+
+// build assembles the proxy under o over d: its Bots from the tool credentials' namespace, its issuer
+// the one ServiceAccount o names, whose Pods are taken as that account's alone, and each surface
+// answered 503 while the serving pair is not yet trusted (T-3).
+func build(o options, d deps) (assembled, error) {
+	_, account, _ := strings.Cut(o.issuer, "/")
+	config := proxy.Config{
+		Place:  toolkube.ToolSecrets{Kube: d.kube, Namespace: o.credentials},
+		Keys:   toolproxy.Keys{APIServer: apiServerKeys{botkube.Keys{Kube: d.kube}}},
+		Pods:   toolproxy.Pods{Pods: credentialkube.Pods{Kube: d.kube}, ServiceAccount: account},
+		Issuer: issuerSubject(o.issuer), SigningKey: d.signingKey, Own: o.own, Allowed: o.allowed,
+		BotBurst: o.botBurst, BotEvery: o.botEvery, IssuerBurst: o.issuerBurst, IssuerEvery: o.issuerEvery, Log: d.log,
+	}
+	served, err := proxy.New(config)
+	if err != nil {
+		return assembled{}, err
+	}
+	tools := toolproxy.WhileTrusted(d.serving, served.ToolSurface())
+	issues := toolproxy.WhileTrusted(d.serving, served.IssueSurface())
+	return assembled{config: config, serve: func(ctx context.Context) error {
+		return serve(ctx, d.listener, d.issueListener, tools, issues, d.serving.GetCertificate, d.log)
+	}}, nil
 }
 
 // check refuses options the proxy cannot serve under.
@@ -192,6 +232,9 @@ func (o options) check() error {
 		return errors.New("--issuer is a ServiceAccount, as <namespace>/<name>")
 	case o.address == "" || o.issueAddress == "" || o.address == o.issueAddress:
 		return errors.New("--listen-address and --issue-address are two addresses: the issue surface is served apart (T-2)")
+	case len(o.own) == 0:
+		return errors.New("--own-ranges is required: the cluster's Service and Pod CIDRs, which the proxy connects to no " +
+			"address of (SEC-4)")
 	}
 	return nil
 }

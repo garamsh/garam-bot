@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"flag"
 	"io"
 	"log/slog"
@@ -18,10 +22,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes/fake"
 
 	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 
 	"github.com/garamsh/garam-bot/operator/internal/certificate"
+	"github.com/garamsh/garam-bot/operator/internal/toolproxy"
+	toolkube "github.com/garamsh/garam-bot/operator/internal/toolproxy/kube"
 )
 
 func parsed(t *testing.T, args ...string) options {
@@ -57,6 +64,7 @@ func TestOptions_RefuseAProxyWithoutWhatItNeedsOrWithItsSurfacesOrNamespacesToge
 		"no namespace":                     without("--namespace"),
 		"no credentials' namespace":        without("--credentials-namespace"),
 		"no issuer":                        without("--issuer"),
+		"no own ranges":                    without("--own-ranges"),
 		"the credentials in its namespace": append(slices.Clone(whole), "--credentials-namespace=garam-tool-proxy"),
 		"an issuer of no account":          append(slices.Clone(whole), "--issuer=garam-connector"),
 		"an issuer ending in /":            append(slices.Clone(whole), "--issuer=garam-system/"),
@@ -84,6 +92,18 @@ func TestIssuerSubject_IsTheSubOfTheServiceAccountsTokens(t *testing.T) {
 	assert.Equal(t, "system:serviceaccount:garam-system:garam-connector", issuerSubject("garam-system/garam-connector"))
 }
 
+// pending is the serving pair for localhost, not yet trusted while pending is set.
+type pending struct {
+	get     func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	pending *atomic.Bool
+}
+
+func (p pending) Pending() (time.Duration, bool) { return time.Second, p.pending.Load() }
+
+func (p pending) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return p.get(hello)
+}
+
 // served is a serving pair for localhost, and a client that trusts it alone.
 func served(t *testing.T) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), *http.Client) {
 	t.Helper()
@@ -102,6 +122,72 @@ func listen(t *testing.T) net.Listener {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	return listener
+}
+
+func TestBuild_AssemblesTheProxyOverTheCredentialsNamespaceAndTheIssuersAccount(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	o := parsed(t, append(slices.Clone(whole), "--allowed-ranges=203.0.113.7/32")...)
+	get, _ := served(t)
+	built, err := build(o, deps{
+		kube: fake.NewClientset(), signingKey: key, serving: pending{get, &atomic.Bool{}},
+		listener: listen(t), issueListener: listen(t), log: slog.New(slog.DiscardHandler),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("10.96.0.0/12")}, built.config.Own)
+	assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")}, built.config.Allowed)
+	assert.Equal(t, "system:serviceaccount:garam-system:garam-connector", built.config.Issuer)
+	pods, ok := built.config.Pods.(toolproxy.Pods)
+	require.True(t, ok, "the proxy's Pods are %T", built.config.Pods)
+	assert.Equal(t, "garam-connector", pods.ServiceAccount, "a Pod is taken as the issuer's account's alone")
+	place, ok := built.config.Place.(toolkube.ToolSecrets)
+	require.True(t, ok, "the proxy's place is %T", built.config.Place)
+	assert.Equal(t, "garam-tool-credentials", place.Namespace, "the Bots are read where the tool Secrets are")
+	assert.Same(t, key, built.config.SigningKey)
+}
+
+// answered is the status and error code of a POST to the issue surface's one call at listener.
+func answered(t *testing.T, client *http.Client, listener net.Listener) (int, interface8.Code) {
+	t.Helper()
+	response, err := client.Post("https://"+listener.Addr().String()+interface8.TokensPath, "application/json", nil)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	var body interface8.ErrorBody
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
+	return response.StatusCode, body.Error
+}
+
+func TestBuild_ServesEachSurfaceOnItsOwnListenerAnd503WhileItsPairIsNotYetTrusted(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	get, client := served(t)
+	untrusted := &atomic.Bool{}
+	tools, issues := listen(t), listen(t)
+	built, err := build(parsed(t, whole...), deps{
+		kube: fake.NewClientset(), signingKey: key, serving: pending{get, untrusted},
+		listener: tools, issueListener: issues, log: slog.New(slog.DiscardHandler),
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- built.serve(ctx) }()
+
+	status, code := answered(t, client, issues)
+	assert.Equal(t, http.StatusUnauthorized, status,
+		"the issue listener serves the issue surface, which refuses a missing credential")
+	assert.Equal(t, interface8.CodeInvalidCredential, code)
+	status, code = answered(t, client, tools)
+	assert.Equal(t, http.StatusNotFound, status, "the tool listener serves the tool surface, which has no such call")
+	assert.Equal(t, interface8.CodeNotFound, code)
+
+	untrusted.Store(true)
+	for name, listener := range map[string]net.Listener{"the tool surface": tools, "the issue surface": issues} {
+		status, code = answered(t, client, listener)
+		assert.Equal(t, http.StatusServiceUnavailable, status, name)
+		assert.Equal(t, interface8.CodeTemporarilyUnavailable, code, name)
+	}
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled, "the proxy ends with its context")
 }
 
 func TestServe_ReturnsOnceBothSurfacesHaveShutDown(t *testing.T) {
