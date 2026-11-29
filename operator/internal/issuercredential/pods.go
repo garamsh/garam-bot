@@ -1,8 +1,7 @@
-package modelgateway
+package issuercredential
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -22,9 +21,8 @@ const (
 	maxPodAnswers = 4096
 )
 
-// errPodsUnread is the issuer's Pod not read, which refuses no credential: the issue surface is
-// unavailable until it is read.
-var errPodsUnread = errors.New("the issuer's Pod could not be read")
+// errPodsUnread is the issuer's Pod not read.
+var errPodsUnread = fmt.Errorf("%w: the issuer's Pod could not be read", ErrUnread)
 
 // Pods reads a Pod as the API server holds it now.
 type Pods interface {
@@ -54,7 +52,7 @@ type livePods struct {
 
 type livePod struct {
 	namespace string
-	pod       boundPod
+	pod       BoundPod
 }
 
 type podAnswer struct {
@@ -66,11 +64,11 @@ func newLivePods(pods Pods, now func() time.Time) *livePods {
 	return &livePods{pods: pods, now: now, answers: map[livePod]podAnswer{}}
 }
 
-// check answers nil where v's Pod is a live Pod of v's ServiceAccount, of the UID v names; errCredential
+// check answers nil where v's Pod is a live Pod of v's ServiceAccount, of the UID v names; ErrCredential
 // where it is not; and errPodsUnread where it could not be read. Each answer is kept for podFresh, and
 // the callers waiting on one Pod share one read.
-func (l *livePods) check(ctx context.Context, v verified) error {
-	key := livePod{v.namespace, v.pod}
+func (l *livePods) check(ctx context.Context, v Verified) error {
+	key := livePod{v.Namespace, v.Pod}
 	if found, refused := l.held(key); found {
 		return refused
 	}
@@ -79,11 +77,11 @@ func (l *livePods) check(ctx context.Context, v verified) error {
 		// hanging up.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), podTimeout)
 		defer cancel()
-		pod, exists, err := l.pods.Pod(ctx, v.namespace, v.pod.Name)
+		pod, exists, err := l.pods.Pod(ctx, v.Namespace, v.Pod.Name)
 		if err != nil {
 			return false, err
 		}
-		taken := exists && pod.UID == v.pod.UID && v.namespace+"/"+pod.ServiceAccount == v.issuer
+		taken := exists && pod.UID == v.Pod.UID && v.Namespace+"/"+pod.ServiceAccount == v.Issuer
 		l.keep(key, taken)
 		return taken, nil
 	})
@@ -92,7 +90,7 @@ func (l *livePods) check(ctx context.Context, v verified) error {
 	case err != nil:
 		return fmt.Errorf("%w: %w", errPodsUnread, err)
 	case !ok || !taken:
-		return fmt.Errorf("%w: its Pod is gone, ended, or another's", errCredential)
+		return fmt.Errorf("%w: its Pod is gone, ended, or another's", ErrCredential)
 	}
 	return nil
 }
@@ -113,7 +111,7 @@ func (l *livePods) held(key livePod) (bool, error) {
 	case !ok:
 		return false, nil
 	case !answer.taken:
-		return true, fmt.Errorf("%w: its Pod is gone, ended, or another's", errCredential)
+		return true, fmt.Errorf("%w: its Pod is gone, ended, or another's", ErrCredential)
 	}
 	return true, nil
 }

@@ -26,10 +26,10 @@ import (
 	"github.com/garamsh/garam-bot/api/model-gateway/v1alpha1/gatewayfake"
 
 	"github.com/garamsh/garam-bot/operator/internal/certificate"
-	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
 )
 
-// serveTLS serves handler through modelgateway.Serve on a certificate for 127.0.0.1, and answers its
+// serveTLS serves handler through replicaserving.Serve on a certificate for 127.0.0.1, and answers its
 // base URL and a client that trusts it and speaks HTTP/2.
 func serveTLS(t *testing.T, handler http.Handler) (string, *http.Client) {
 	t.Helper()
@@ -57,7 +57,7 @@ func serveTLS(t *testing.T, handler http.Handler) (string, *http.Client) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
-		_ = modelgateway.Serve(ctx, listener, handler, certificates.GetCertificate, slog.New(slog.DiscardHandler))
+		_ = replicaserving.Serve(ctx, listener, handler, certificates.GetCertificate, slog.New(slog.DiscardHandler))
 	}()
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)

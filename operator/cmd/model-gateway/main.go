@@ -26,8 +26,11 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
+	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
+	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
-	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
+	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 )
 
 // keyReread is how often the provider key file is read again, as the kubelet replaces a mounted
@@ -62,7 +65,7 @@ func (o *options) register(flags *flag.FlagSet) {
 	flags.StringVar(&o.servingSecret, "serving-secret", "garam-model-gateway-serving",
 		"The Secret in --namespace every replica's serving certificate and key are shared in. The chart creates it empty.")
 	flags.StringVar(&o.trustConfigMap, "trust-configmap", "garam-model-gateway-trust",
-		"The ConfigMap in --namespace the serving certificates are published to, under "+gatewaykube.TrustKey+
+		"The ConfigMap in --namespace the serving certificates are published to, under "+servingkube.TrustKey+
 			", which the connector answers as the model's trust. The chart creates it empty.")
 	flags.StringVar(&o.basePath, "base-path", "",
 		"The path of the gateway's base URL, below which both surfaces are. Empty is the root.")
@@ -125,14 +128,14 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		return err
 	}
 	cfg.Keys = apiServerKeys{botkube.Keys{Kube: kube}}
-	cfg.SigningKeys = gatewaykube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
-	cfg.Pods = gatewaykube.Pods{Kube: kube}
-	serving, err := modelgateway.NewServing(modelgateway.ServingConfig{
-		Store: gatewaykube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
-		Trust: gatewaykube.TrustConfigMap{
-			Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: gatewaykube.TrustKey,
+	cfg.SigningKeys = servingkube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
+	cfg.Pods = credentialkube.Pods{Kube: kube}
+	serving, err := replicaserving.NewServing(replicaserving.ServingConfig{
+		Store: servingkube.ServingSecret{Kube: kube, Namespace: o.namespace, Name: o.servingSecret},
+		Trust: servingkube.TrustConfigMap{
+			Kube: kube, Namespace: o.namespace, Name: o.trustConfigMap, Key: servingkube.TrustKey,
 		},
-		DNSNames: serviceNames(o.service, o.namespace), Log: log,
+		Name: "garam-model-gateway", DNSNames: serviceNames(o.service, o.namespace), Log: log,
 	})
 	if err != nil {
 		return err
@@ -177,11 +180,11 @@ type surfaces interface {
 func serve(ctx context.Context, listener, issue net.Listener, gateway surfaces,
 	get func(*tls.ClientHelloInfo) (*tls.Certificate, error), log *slog.Logger) error {
 	if issue == nil {
-		return modelgateway.Serve(ctx, listener, gateway, get, log)
+		return replicaserving.Serve(ctx, listener, gateway, get, log)
 	}
 	served := make(chan error, 2)
-	go func() { served <- modelgateway.Serve(ctx, issue, gateway.IssueSurface(), get, log) }()
-	go func() { served <- modelgateway.Serve(ctx, listener, gateway.ModelSurface(), get, log) }()
+	go func() { served <- replicaserving.Serve(ctx, issue, gateway.IssueSurface(), get, log) }()
+	go func() { served <- replicaserving.Serve(ctx, listener, gateway.ModelSurface(), get, log) }()
 	return <-served
 }
 
@@ -241,9 +244,9 @@ type apiServerKeys struct {
 	keys botkube.Keys
 }
 
-func (k apiServerKeys) Keys(ctx context.Context) (modelgateway.Issuer, error) {
+func (k apiServerKeys) Keys(ctx context.Context) (issuercredential.Issuer, error) {
 	read, err := k.keys.Keys(ctx)
-	return modelgateway.Issuer{URL: read.URL, Keys: read.Keys}, err
+	return issuercredential.Issuer{URL: read.URL, Keys: read.Keys}, err
 }
 
 // serviceNames are the DNS names a Service is reached by from another namespace.

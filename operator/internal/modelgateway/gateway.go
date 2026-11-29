@@ -18,6 +18,9 @@ import (
 	"time"
 
 	gateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
+
+	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
 )
 
 // Config is what a Gateway serves under.
@@ -32,13 +35,13 @@ type Config struct {
 	// Transport carries the forwarded calls. Nil is a transport bounded by UpstreamHeaderTimeout.
 	Transport http.RoundTripper
 	// SigningKeys holds the key model tokens are signed with (TOKEN-2).
-	SigningKeys SigningKeys
+	SigningKeys replicaserving.SigningKeys
 	// Keys reads the API server's keys an issuer's credential is verified against, and Issuer is the
 	// one ServiceAccount, as <namespace>/<name>, the gateway issues model tokens to (ISS-1).
-	Keys   Keys
+	Keys   issuercredential.Keys
 	Issuer string
 	// Pods reads the Pod a credential is bound to, which must be a live Pod of the issuer (ISS-1).
-	Pods Pods
+	Pods issuercredential.Pods
 	// Serving, where set, says whether the gateway may serve no pair now, while its successor is not yet
 	// trusted: every call is then answered 503 with Retry-After. Nil, it always may.
 	Serving interface {
@@ -64,8 +67,7 @@ type Config struct {
 type Gateway struct {
 	cfg         Config
 	tokens      *tokens
-	credentials *credentials
-	pods        *livePods
+	credentials *issuercredential.Verifier
 	proxy       *httputil.ReverseProxy
 	bots        *limiter
 	issuers     *limiter
@@ -121,9 +123,15 @@ func New(ctx context.Context, cfg Config) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
+	credentials, err := issuercredential.New(issuercredential.Config{
+		Keys: cfg.Keys, Pods: cfg.Pods, Audience: gateway.Audience, MaxLife: gateway.MaxTokenLife,
+		Leeway: gateway.CredentialLeeway, Now: cfg.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
 	g := &Gateway{
-		cfg: cfg, tokens: signed, credentials: &credentials{keys: cfg.Keys, now: cfg.Now},
-		pods: newLivePods(cfg.Pods, cfg.Now),
+		cfg: cfg, tokens: signed, credentials: credentials,
 		bots: newLimiter(cfg.Limits.Bot, cfg.Now), issuers: newLimiter(cfg.Limits.Issuer, cfg.Now),
 		calls: newInFlight(cfg.Limits.BotCalls, cfg.Limits.Calls), log: cfg.Log,
 	}
@@ -247,34 +255,34 @@ func (g *Gateway) issue(w http.ResponseWriter, r *http.Request, path string) {
 		writeError(w, http.StatusMethodNotAllowed, gateway.CodeInvalid, "POST alone")
 		return
 	}
-	credential, err := g.credentials.verify(r.Context(), gateway.BearerToken(r.Header.Get(gateway.HeaderAuthorization)))
+	credential, err := g.credentials.Verify(r.Context(), gateway.BearerToken(r.Header.Get(gateway.HeaderAuthorization)))
 	switch {
-	case errors.Is(err, errCredential):
+	case errors.Is(err, issuercredential.ErrCredential):
 		writeError(w, http.StatusUnauthorized, gateway.CodeInvalidCredential, "the credential is missing, invalid or expired")
 		return
 	case err != nil:
-		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int(keysRetry/time.Second)))
+		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int(issuercredential.KeysRetry/time.Second)))
 		writeError(w, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, "the API server's keys could not be read")
 		return
 	}
-	if credential.issuer != g.cfg.Issuer {
+	if credential.Issuer != g.cfg.Issuer {
 		writeError(w, http.StatusForbidden, gateway.CodeForbidden, "the credential names no issuer the gateway serves")
 		return
 	}
 	// The Pod is read for the issuer's credentials alone: the gateway may read Pods of its own
 	// namespace, which is the issuer's.
-	err = g.pods.check(r.Context(), credential)
+	err = g.credentials.CheckPod(r.Context(), credential)
 	switch {
-	case errors.Is(err, errCredential):
+	case errors.Is(err, issuercredential.ErrCredential):
 		writeError(w, http.StatusUnauthorized, gateway.CodeInvalidCredential, "the credential is missing, invalid or expired")
 		return
 	case err != nil:
 		g.log.Warn("the issuer's Pod could not be read", "error", err)
-		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int(keysRetry/time.Second)))
+		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(int(issuercredential.KeysRetry/time.Second)))
 		writeError(w, http.StatusServiceUnavailable, gateway.CodeTemporarilyUnavailable, "the issuer's Pod could not be read")
 		return
 	}
-	if wait, ok := g.issuers.allow(credential.issuer); !ok {
+	if wait, ok := g.issuers.allow(credential.Issuer); !ok {
 		w.Header().Set(gateway.HeaderRetryAfter, strconv.Itoa(wait))
 		writeError(w, http.StatusTooManyRequests, gateway.CodeTemporarilyUnavailable, "the issuer's limit is reached")
 		return

@@ -18,12 +18,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
-	"github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 )
 
 const (
@@ -141,9 +140,9 @@ func TestServingSecret_WritesTheStateItReadsBackAndKeepsTheSecretsLabels(t *test
 	assert.Empty(t, read.Current.Certificate, "the empty Secret holds no pair")
 
 	published := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
-	state := modelgateway.ServingState{
-		Current:       modelgateway.Pair{Certificate: []byte("current certificate"), Key: []byte("current key")},
-		Next:          modelgateway.Pair{Certificate: []byte("next certificate"), Key: []byte("next key")},
+	state := replicaserving.ServingState{
+		Current:       replicaserving.Pair{Certificate: []byte("current certificate"), Key: []byte("current key")},
+		Next:          replicaserving.Pair{Certificate: []byte("next certificate"), Key: []byte("next key")},
 		NextPublished: published,
 		Previous:      []byte("previous certificate"),
 	}
@@ -156,7 +155,7 @@ func TestServingSecret_WritesTheStateItReadsBackAndKeepsTheSecretsLabels(t *test
 	assert.Equal(t, "Helm", held.Labels["app.kubernetes.io/managed-by"], "the write dropped the chart's labels")
 
 	// A successor served: the state holds no successor, and the Secret none of its data.
-	served := modelgateway.ServingState{Current: state.Next, Previous: state.Current.Certificate}
+	served := replicaserving.ServingState{Current: state.Next, Previous: state.Current.Certificate}
 	require.NoError(t, serving(client).Write(context.Background(), served, version))
 	again, _, err = serving(client).Read(context.Background())
 	require.NoError(t, err)
@@ -168,18 +167,18 @@ func TestServingSecret_RefusesAWriteOverAnotherReplicasWrite(t *testing.T) {
 	client := fake.NewClientset(emptyServing("1"))
 	_, version, err := serving(client).Read(context.Background())
 	require.NoError(t, err)
-	state := modelgateway.ServingState{Current: modelgateway.Pair{Certificate: []byte("c"), Key: []byte("k")}}
+	state := replicaserving.ServingState{Current: replicaserving.Pair{Certificate: []byte("c"), Key: []byte("k")}}
 
 	require.NoError(t, client.Tracker().Update(secrets,
 		emptyServing("2"), namespace))
-	assert.ErrorIs(t, serving(client).Write(context.Background(), state, version), modelgateway.ErrServingChanged,
+	assert.ErrorIs(t, serving(client).Write(context.Background(), state, version), replicaserving.ErrServingChanged,
 		"a write of a state read before another replica's write")
 
 	client = fake.NewClientset(emptyServing("1"))
 	client.PrependReactor(update, secrets.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewConflict(secretsGroup, servingName, errors.New("changed"))
 	})
-	assert.ErrorIs(t, serving(client).Write(context.Background(), state, version), modelgateway.ErrServingChanged,
+	assert.ErrorIs(t, serving(client).Write(context.Background(), state, version), replicaserving.ErrServingChanged,
 		"a write the API server refuses as a conflict")
 
 	client = fake.NewClientset(emptyServing("1"))
@@ -190,31 +189,17 @@ func TestServingSecret_RefusesASecretThatDoesNotExistAndCreatesNone(t *testing.T
 	client := fake.NewClientset()
 	_, _, err := serving(client).Read(context.Background())
 	require.Error(t, err)
-	err = serving(client).Write(context.Background(), modelgateway.ServingState{}, "")
+	err = serving(client).Write(context.Background(), replicaserving.ServingState{}, "")
 	require.Error(t, err)
 	assert.Equal(t, []string{get, get}, verbs(client), "the gateway creates the Secret the chart did not")
-}
-
-func TestPods_AnswersAPodsUIDAndServiceAccount(t *testing.T) {
-	client := fake.NewClientset(&corev1.Pod{
-		Namespace: namespace, Name: "garam-connector-0", UID: "pod-uid",
-		Spec: corev1.PodSpec{ServiceAccountName: "garam-connector"},
-	})
-	pod, exists, err := kube.Pods{Kube: client}.Pod(context.Background(), namespace, "garam-connector-0")
-	require.NoError(t, err)
-	require.True(t, exists)
-	assert.Equal(t, modelgateway.Pod{UID: "pod-uid", ServiceAccount: "garam-connector"}, pod)
-	_, exists, err = kube.Pods{Kube: client}.Pod(context.Background(), namespace, "gone")
-	require.NoError(t, err)
-	assert.False(t, exists, "a Pod that is not")
 }
 
 func TestServingSecret_KeepsTheTimesAndTheGenerationItWrites(t *testing.T) {
 	client := fake.NewClientset(emptyServing(""))
 	_, version, err := serving(client).Read(context.Background())
 	require.NoError(t, err)
-	state := modelgateway.ServingState{
-		Current:       modelgateway.Pair{Certificate: []byte("c"), Key: []byte("k")},
+	state := replicaserving.ServingState{
+		Current:       replicaserving.Pair{Certificate: []byte("c"), Key: []byte("k")},
 		Previous:      []byte("previous certificate"),
 		PreviousUntil: time.Date(2026, 11, 29, 11, 10, 0, 0, time.UTC),
 		Generation:    7,
@@ -256,7 +241,7 @@ func TestTrustConfigMap_PublishesNoBundleOverOneOfALaterGeneration(t *testing.T)
 	assert.Equal(t, []byte("second"), bundle)
 	assert.Equal(t, int64(2), generation)
 
-	assert.ErrorIs(t, trust(client).Publish(context.Background(), []byte("first"), 1), modelgateway.ErrServingChanged,
+	assert.ErrorIs(t, trust(client).Publish(context.Background(), []byte("first"), 1), replicaserving.ErrServingChanged,
 		"a bundle of an earlier generation")
 	require.NoError(t, trust(client).Publish(context.Background(), []byte("second, again"), 2),
 		"control: a bundle of the same generation")
@@ -270,7 +255,7 @@ func TestTrustConfigMap_PublishesNoBundleOverOneOfALaterGeneration(t *testing.T)
 	client.PrependReactor(update, configMaps.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewConflict(configMaps.GroupResource(), trustName, errors.New("changed"))
 	})
-	assert.ErrorIs(t, trust(client).Publish(context.Background(), []byte("third"), 3), modelgateway.ErrServingChanged,
+	assert.ErrorIs(t, trust(client).Publish(context.Background(), []byte("third"), 3), replicaserving.ErrServingChanged,
 		"a publish the API server refuses as a conflict")
 	assert.Subset(t, []string{get, update}, verbs(client), "the gateway takes another verb than get and update")
 }
@@ -281,31 +266,4 @@ func TestTrustConfigMap_RefusesAConfigMapThatDoesNotExistAndCreatesNone(t *testi
 	require.Error(t, err)
 	require.Error(t, trust(client).Publish(context.Background(), []byte("bundle"), 1))
 	assert.Equal(t, []string{get, get}, verbs(client))
-}
-
-func TestPods_AnswersAPodThatEndedOrIsBeingDeletedAsNone(t *testing.T) {
-	const account = "a-distinctive-account"
-	deleting := metav1.Now()
-	live := func(name string) *corev1.Pod {
-		return &corev1.Pod{
-			Namespace: namespace, Name: name, UID: types.UID("uid-" + name), Spec: corev1.PodSpec{ServiceAccountName: account},
-		}
-	}
-	succeeded, failed, deleted := live("succeeded"), live("failed"), live("deleting")
-	succeeded.Status.Phase = corev1.PodSucceeded
-	failed.Status.Phase = corev1.PodFailed
-	deleted.DeletionTimestamp = &deleting
-	running := live("running")
-	running.Status.Phase = corev1.PodRunning
-	client := fake.NewClientset(succeeded, failed, deleted, running)
-
-	for _, name := range []string{"succeeded", "failed", "deleting"} {
-		_, exists, err := kube.Pods{Kube: client}.Pod(context.Background(), namespace, name)
-		require.NoError(t, err)
-		assert.False(t, exists, name)
-	}
-	pod, exists, err := kube.Pods{Kube: client}.Pod(context.Background(), namespace, "running")
-	require.NoError(t, err)
-	require.True(t, exists, "control: a running Pod")
-	assert.Equal(t, modelgateway.Pod{UID: "uid-running", ServiceAccount: account}, pod)
 }

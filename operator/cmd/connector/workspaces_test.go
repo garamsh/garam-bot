@@ -26,7 +26,7 @@ import (
 
 	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
-	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
+	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 )
 
@@ -197,7 +197,7 @@ func TestPlacesOf_GivesThePodPlaceAloneAnIssuerAtItsGatewaysIssueSurface(t *test
 		naru: naruStub{},
 		kube: kubefake.NewClientset(&corev1.ConfigMap{
 			Namespace: gatewayNamespace, Name: "garam-model-gateway-trust",
-			Data: map[string]string{gatewaykube.TrustKey: root},
+			Data: map[string]string{servingkube.TrustKey: root},
 		}),
 	}
 	with := workspaceOptions{
