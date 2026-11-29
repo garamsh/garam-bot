@@ -5,6 +5,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,11 +54,18 @@ func sign(t *testing.T, key *ecdsa.PrivateKey, audiences ...string) string {
 	})
 }
 
-// signed is a credential of the connector's ServiceAccount and Pod, of claims' audience and times.
+// signed is a credential of the connector's ServiceAccount and Pod, of claims' audience and times,
+// signed with the API server's key k1.
 func signed(t *testing.T, key *ecdsa.PrivateKey, claims jwt.Claims) string {
 	t.Helper()
+	return signedWith(t, key, "k1", claims)
+}
+
+// signedWith is signed's credential, signed with the key kid names.
+func signedWith(t *testing.T, key *ecdsa.PrivateKey, kid string, claims jwt.Claims) string {
+	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid))
 	require.NoError(t, err)
 	claims.Issuer, claims.Subject = apiIssuer, "system:serviceaccount:"+namespace+":"+account
 	raw, err := jwt.Signed(signer).Claims(claims).Claims(map[string]any{"kubernetes.io": map[string]any{
@@ -149,4 +158,50 @@ func TestVerifier_ReadsIatAndNbfWithItsLeewayAndRefusesALifePastItsMaximum(t *te
 			assert.ErrorIs(t, err, issuercredential.ErrCredential, name)
 		}
 	}
+}
+
+// failingKeys answers keys' issuer until failing is set, and an error after.
+type failingKeys struct {
+	keys
+	failing *atomic.Bool
+}
+
+func (k failingKeys) Keys(ctx context.Context) (issuercredential.Issuer, error) {
+	if k.failing.Load() {
+		return issuercredential.Issuer{}, errors.New("the API server is unreachable")
+	}
+	return k.keys.Keys(ctx)
+}
+
+func TestVerifier_UsesAKeyHeldAndFreshThoughALaterReadFailed(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	start := time.Now()
+	now := start
+	failing := &atomic.Bool{}
+	v, err := issuercredential.New(issuercredential.Config{
+		Keys: failingKeys{keys{key}, failing}, Pods: pods{}, Audience: audience, MaxLife: time.Hour,
+		Leeway: time.Minute, Now: func() time.Time { return now },
+	})
+	require.NoError(t, err)
+	claims := jwt.Claims{
+		Audience: jwt.Audience{audience}, IssuedAt: jwt.NewNumericDate(start), NotBefore: jwt.NewNumericDate(start),
+		Expiry: jwt.NewNumericDate(start.Add(30 * time.Minute)),
+	}
+	held, unheld := signed(t, key, claims), signedWith(t, key, "k2", claims)
+	_, err = v.Verify(context.Background(), held)
+	require.NoError(t, err, "the keys are read")
+
+	failing.Store(true)
+	now = start.Add(issuercredential.KeysRetry + time.Second)
+	_, err = v.Verify(context.Background(), unheld)
+	require.ErrorIs(t, err, issuercredential.ErrUnread, "a key not held is read for, and the read fails")
+	_, err = v.Verify(context.Background(), held)
+	assert.NoError(t, err, "a key held and fresh checks its credential though the read failed")
+
+	now = start.Add(6 * time.Minute)
+	_, err = v.Verify(context.Background(), unheld)
+	require.ErrorIs(t, err, issuercredential.ErrUnread, "the read fails again")
+	_, err = v.Verify(context.Background(), held)
+	assert.ErrorIs(t, err, issuercredential.ErrUnread, "control: a key held but no longer fresh waits for a read")
 }

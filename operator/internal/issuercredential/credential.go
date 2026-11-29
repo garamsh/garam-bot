@@ -151,16 +151,18 @@ func (c *credentials) issuerFor(ctx context.Context, kid string) (Issuer, error)
 	c.mu.Lock()
 	issuer, readAt, failedAt := c.issuer, c.readAt, c.failedAt
 	c.mu.Unlock()
-	if !failedAt.IsZero() && c.now().Sub(failedAt) < KeysRetry {
+	now := c.now()
+	held := len(issuer.Keys.Key(kid)) > 0
+	// A key held and fresh is used though a later read failed, so a failing API server refuses no
+	// credential the service could already check.
+	if held && !readAt.IsZero() && now.Sub(readAt) < keysFresh {
+		return issuer, nil
+	}
+	if !failedAt.IsZero() && now.Sub(failedAt) < KeysRetry {
 		return Issuer{}, fmt.Errorf("%w: the last read failed less than %v ago", errKeysUnread, KeysRetry)
 	}
-	age := c.now().Sub(readAt)
-	held := len(issuer.Keys.Key(kid)) > 0
-	if !readAt.IsZero() && (held && age < keysFresh || !held && age < KeysRetry) {
-		if !held {
-			return Issuer{}, errors.New("its key is not the API server's")
-		}
-		return issuer, nil
+	if !held && !readAt.IsZero() && now.Sub(readAt) < KeysRetry {
+		return Issuer{}, errors.New("its key is not the API server's")
 	}
 	read, err, _ := c.reads.Do("keys", func() (any, error) {
 		// The read is shared by every caller waiting on it, so it is not ended by the first one's
