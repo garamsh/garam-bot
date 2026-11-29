@@ -123,6 +123,14 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 REP-10 and REP-11 are the requirements of release 0.2.0 (garam-bot ADR 0046).
 
+Release 0.3.0 (garam-bot#1248, #1249, #1250):
+
+- **DECL-16.** The server writes a `delete` again for an orphan of a declaration it deleted, so a tombstone the client lost is carried out. A client needs no change: it already deletes on a `delete` for an identifier whose object it holds (DECL-13).
+- **ROT-3.** `predecessorRetiresAt` is the deadline the predecessor has: an earlier one from an earlier rotation is kept and answered, never moved later. A client that took it as 24 hours away reads a true time.
+- **REP-5, a correction (see Compatibility).** The server keeps the report it accepted last, not the one with the latest `observedAt`. A server of 0.2.0 or earlier ignores a report whose `observedAt` is behind, so a client that depends on being kept after its Pod is replaced needs a server of 0.3.0.
+- **REP-6, REP-4.** The degraded report: a client whose report would be over 4 MiB sends `objects` empty with `objectsOmitted`. A server of 0.2.0 or earlier ignores the member and takes the report as one with no objects. A client sends one report at a time.
+- **T-6.** A client waits `Retry-After` up to 60 seconds.
+
 - **REP-10.** A Bot object's `Available` condition (interface 1 STA-2) in a report is the client's statement of whether that bot can take a message. The server MAY read the condition's `status`, `reason` and `observedGeneration` to answer the bot's availability, and MUST NOT read them for anything else. It MUST take only the values STA-2 names, and acts on the `status` alone for a reason it does not know. The condition's `message` stays display data.
 - **REP-11.** A client MAY send `connector.contactInterval`, a whole number of seconds from 30 to 300. A client that sends it MUST make an authenticated request at least that often while it runs. A server that answers availability MUST derive it from its own clock alone, in this order:
   - `Unknown`, reason `PlaceUnreachable`, once its clock is past `lastContactAt` (REP-5) by more than `contactInterval` plus 60 seconds, with a `contactInterval` of 300 seconds where the latest report sent none;
