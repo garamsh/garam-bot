@@ -220,6 +220,27 @@ func predecessorLive24h(t *testing.T) {
 		"the predecessor still exchanges")
 }
 
+// keepsEarlierDeadline has a rotation's successor revoked and the predecessor rotated again: the answer
+// is the deadline the first rotation gave it, and not a new one a day away (ROT-3). Waiting the hours that
+// would show the deadline's effect is not asked of a suite, so it holds the answer alone.
+func keepsEarlierDeadline(t *testing.T) {
+	record, bearer := target.Connect(t)
+	second, third := wire.Key(t), wire.Key(t)
+	first := stringOf(rotate(t, record, bearer, second)["predecessorRetiresAt"])
+	retires, err := time.Parse(time.RFC3339Nano, first)
+	require.NoError(t, err)
+	require.False(t, retires.Before(time.Now().Add(23*time.Hour)), "setup: the first rotation's deadline is a day away")
+	target.Fix(t, "revoke-key", record.Cluster, wire.Kid(t, second))
+	time.Sleep(1100 * time.Millisecond)
+
+	again := stringOf(rotate(t, record, bearer, third)["predecessorRetiresAt"])
+
+	kept, err := time.Parse(time.RFC3339Nano, again)
+	require.NoError(t, err)
+	assert.True(t, kept.Equal(retires), "ROT-3: the earlier deadline %s is kept and answered, not %s", first, again)
+	assert.Equal(t, http.StatusOK, target.Poll(t, bearer, "", 0).Status, "control: the predecessor is live")
+}
+
 func stringOf(v any) string {
 	s, _ := v.(string)
 	return s

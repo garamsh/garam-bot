@@ -8,7 +8,7 @@ There are two suites. Each reaches an implementation only through the protocol a
 
 | Suite | Runs against | Fixture the implementation supplies |
 |---|---|---|
-| Server | A server's base URL and its trust root | A command the suite runs with one subcommand per action. Each prints JSON: `mint-token`, `declare <file>`, `tombstone <id>`, `latest-report`, `revoke-keys`, `delete-cluster`, `expire-cursors`. garam implements it over its own API. The reference server implements it in memory. |
+| Server | A server's base URL and its trust root | A command the suite runs with one subcommand per action. Each prints JSON: `mint-token`, `declare <file>`, `tombstone <id>`, `latest-report`, `revoke-keys`, `revoke-key`, `delete-cluster`, `expire-cursors`. garam implements it over its own API. The reference server implements it in memory. |
 | Client | The client under test, started by the suite against the reference server and a Kubernetes API server carrying interface 1's CRDs | A command line the suite fills in, as §The client command line says |
 
 ### The server fixture
@@ -22,6 +22,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or, when the s
 | `tombstone <id>` | Deletes the declaration by a tombstone. | `id`, `generation` |
 | `latest-report <grn>` | Reads the record's kept report and its `lastContactAt`, each `null` when there is none. | `cluster`, `lastContactAt`, `report` |
 | `revoke-keys <grn>` | Withdraws every key of the record. | `cluster` |
+| `revoke-key <grn> <kid>` | Withdraws the one live key of the record whose thumbprint is `kid`. The record still counts it as held (ROT-4). | `cluster` |
 | `delete-cluster <grn>` | Deletes the record. | `cluster` |
 | `expire-cursors <grn>` | Purges every tombstone of the record, and every cursor answered so far. | `cluster` |
 
@@ -77,6 +78,7 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `server/rotation/refuses-third-key` | ROT-4 |
 | `server/rotation/refuses-key-held-before` | ROT-4 |
 | `server/rotation/predecessor-live-24h` | ROT-3 |
+| `server/rotation/keeps-earlier-deadline` | ROT-3 |
 | `server/declarations/full-set-without-cursor` | DECL-1, DECL-5 |
 | `server/declarations/changes-in-write-order` | DECL-2 |
 | `server/declarations/answers-at-once-when-pending` | DECL-3 |

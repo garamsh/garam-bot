@@ -174,7 +174,7 @@ components:
       required: [kid, predecessorRetiresAt]
       properties:
         kid: { type: string }
-        predecessorRetiresAt: { type: string, format: date-time }
+        predecessorRetiresAt: { type: string, format: date-time, description: "When the predecessor stops being live: 24 hours away at least, or the earlier deadline it already had (ROT-3)." }
     DeclaredObject:
       type: object
       description: An object of a declared kind (DECL-7). spec is interface 1's, validated by the cluster's API server; this schema does not restate it.

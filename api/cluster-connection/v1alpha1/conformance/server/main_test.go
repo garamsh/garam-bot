@@ -55,6 +55,7 @@ var tests = []suite.Test{
 	{Name: "server/rotation/refuses-third-key", Run: refusesThirdKey},
 	{Name: "server/rotation/refuses-key-held-before", Run: refusesKeyHeldBefore},
 	{Name: "server/rotation/predecessor-live-24h", Run: predecessorLive24h},
+	{Name: "server/rotation/keeps-earlier-deadline", Run: keepsEarlierDeadline},
 	{Name: "server/declarations/full-set-without-cursor", Run: fullSetWithoutCursor},
 	{Name: "server/declarations/changes-in-write-order", Run: changesInWriteOrder},
 	{Name: "server/declarations/answers-at-once-when-pending", Run: answersAtOnceWhenPending},

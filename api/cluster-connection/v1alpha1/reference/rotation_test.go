@@ -226,3 +226,48 @@ func TestRotateKey_PredecessorLive24Hours(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, retired.status)
 	assert.NotEmpty(t, h.exchange(grn, successor))
 }
+
+func TestRotateKey_KeepsAnEarlierDeadlineOfAPredecessorWhoseSuccessorWasRevoked(t *testing.T) {
+	h := newHarness(t)
+	first, second, third := testKeys()[0], testKeys()[1], testKeys()[2]
+	grn := h.register(first)
+	bearer := h.exchange(grn, first)
+	rotated := h.post(keysPath, bearer, h.rotationBody(grn, rotation{current: first, successor: second}))
+	require.Equal(t, http.StatusCreated, rotated.status, string(rotated.body))
+	deadline := h.clock.Now().Add(24 * time.Hour)
+	h.fix("revoke-key", reference.FixtureRequest{Cluster: grn, KID: kid(t, second)})
+	h.clock.advance(20 * time.Hour)
+	bearer = h.exchange(grn, first)
+
+	got := h.post(keysPath, bearer, h.rotationBody(grn, rotation{current: first, successor: third}))
+
+	require.Equal(t, http.StatusCreated, got.status, string(got.body))
+	retires, err := time.Parse(time.RFC3339, got.json(t)["predecessorRetiresAt"].(string))
+	require.NoError(t, err)
+	assert.Equal(t, deadline, retires, "ROT-3: the deadline the predecessor has, 4 hours away, and not 24")
+	h.clock.advance(4*time.Hour - time.Second)
+	assert.NotEmpty(t, h.exchange(grn, first), "live until the answered deadline")
+	h.clock.advance(time.Second)
+	retired := h.tryExchange(signed(t, first, first, "JWT", h.claims(grn, h.base+"/oauth/token")), grn)
+	assert.Equal(t, http.StatusUnauthorized, retired.status, "and not after it")
+	assert.NotEmpty(t, h.exchange(grn, third))
+}
+
+func TestRotateKey_AnswersADayForAPredecessorWithNoDeadline(t *testing.T) {
+	h := newHarness(t)
+	first, second, third := testKeys()[0], testKeys()[1], testKeys()[2]
+	grn := h.register(first)
+	bearer := h.exchange(grn, first)
+	require.Equal(t, http.StatusCreated,
+		h.post(keysPath, bearer, h.rotationBody(grn, rotation{current: first, successor: second})).status)
+	h.fix("revoke-key", reference.FixtureRequest{Cluster: grn, KID: kid(t, first)})
+	h.clock.advance(20 * time.Hour)
+	bearer = h.exchange(grn, second)
+
+	got := h.post(keysPath, bearer, h.rotationBody(grn, rotation{current: second, successor: third}))
+
+	require.Equal(t, http.StatusCreated, got.status, string(got.body))
+	retires, err := time.Parse(time.RFC3339, got.json(t)["predecessorRetiresAt"].(string))
+	require.NoError(t, err)
+	assert.Equal(t, h.clock.Now().Add(24*time.Hour), retires, "control: a key with no deadline gets 24 hours")
+}
