@@ -41,7 +41,7 @@ Every claim about another repository below holds at the revision it names:
   |---|---|---|---|---|
   | Kubernetes cluster | the connector in `operator/`, beside its manager (garam-bot-operator ADR 0090) | its Helm chart | one StatefulSet of one, the runtime image (ADR 0033) | Pod; naru Machine where the cluster reaches a naru fleet |
   | Linux PC | `garam-bot daemon` | a system package, a systemd service | a child `garam-bot run` | container, and mvmd with KVM |
-  | Mac | `garam-bot daemon` | a package, a launchd service | a child `garam-bot run` | container |
+  | Mac, later (garam-bot#1263) | `garam-bot daemon` | a package, a launchd service | a child `garam-bot run` | container |
   | naru-host place | `garam-bot daemon`, on a machine beside the fleet | its own package | a child `garam-bot run` | naru Machine |
 
 - **A naru-host place is a use of naru, not a part of it.** naru ADR 0108's decision "Three layers, each calling only the one below" places a use above naru, calling the Machine API alone. The daemon runs beside the fleet and calls orch's Machine API as a caller (naru#409). It is not a service of a naru host, and naru's host networking drops a Machine's connections to its host.
@@ -69,7 +69,7 @@ The standards are ADR 0037's.
 |---|---|---|---|---|
 | A person in the console | OIDC authorization code with PKCE | garam's session | garam `docs/architecture/sign-in.md`, Google as provider | — |
 | The CLI | RFC 8628 device authorization | a session held as a bearer | garam ADR-0120 | — |
-| The PC app | RFC 8628 device authorization | a session held as a bearer | — | goal ⑤, on the CLI's endpoints |
+| The PC app | RFC 8628 device authorization | a session held as a bearer | — | goal ⑤, on the CLI's endpoints, in garam (garam#2128) |
 | A connector | `private_key_jwt` (RFC 7523) | one hour, read on every request | garam ADR-0184, garam#2046 | the PC and naru-host place records (§Goals ④ and ⑤, 5.1) |
 | A bot garam declared and placed | RFC 8693 token exchange by its place's connector, bound to the bot process's key by DPoP (RFC 9449), below | at most one hour, DPoP-bound, held by the bot's process, never in a workspace | the exchange and its binding at garam `371af83ebcc3a3af033929578e0b12abf54ed872`: garam#2049 (PR garam#2077) and garam#2078 (PR garam#2123), under garam ADR-0191 | at a cluster, the proof's way from the bot's process to its connector and the token's way back: interface 6 (ADR 0042), garam-bot#1255 | the same at a PC and a naru host, with the daemon (ADR 0039); a garam route that accepts the token |
 | A bot declared at its place | none from garam | — | — | open with garam |
@@ -153,7 +153,7 @@ The standards are ADR 0037's.
   |---|---|
   | cluster | naru Machine, Pod |
   | Linux PC | container, mvmd |
-  | Mac | container |
+  | Mac, later (garam-bot#1263) | container |
   | naru-host place | naru Machine |
 
 - **The agent interface** (ADR 0035) is the HTTP protocol `agent/v1alpha1`, `api/agent/v1alpha1/` (garam-bot#1206):
@@ -200,8 +200,8 @@ The standards are ADR 0037's.
 
   | Repository | Holds |
   |---|---|
-  | garam-bot | the runtime and `garam-bot daemon` (root module `github.com/garamsh/garam-bot`), the interfaces (`api/`, tags `api/vX.Y.Z`), the cluster connector and manager (`operator/`, tags `operator/vX.Y.Z`, moved from garam-bot-operator by #1205), and the PC app (`app/`) |
-  | garam | the platform server, the console and cowork, pinning a released `garam-bot/api` |
+  | garam-bot | the runtime and `garam-bot daemon` (root module `github.com/garamsh/garam-bot`), the interfaces (`api/`, tags `api/vX.Y.Z`), the cluster connector and manager (`operator/`, tags `operator/vX.Y.Z`, moved from garam-bot-operator by #1205) |
+  | garam | the platform server, the console, cowork and the PC app (garam#2128), pinning a released `garam-bot/api` |
   | codehub | unchanged |
   | naru, mvmd | separate for now; the PM decides whether to join them once naru's goal ③ design settles |
   | aurora | unchanged, private |
@@ -223,9 +223,17 @@ The standards are ADR 0037's.
 
 ### The PC daemon and the PC app
 
-These are designed in goal ④ and built in goal ⑤ (sauce, comment 19857097; ADR 0039).
+These are designed in goal ④ and built in goal ⑤ (sauce, comment 19857097; ADR 0039), for Linux only now (comment 19877383). macOS comes later, and this design keeps its place: a launchd service, a Mac's container provider and a signed, notarized package (garam-bot#1263).
 
-- **Ownership.** garam-bot owns both: `garam-bot daemon` in the root module, the PC app in `app/`.
+- **Ownership** (sauce, comment 19996127, which changes comment 19857166's `app/`):
+  - the daemon, the engine, is garam-bot's: `garam-bot daemon` in the root module, usable without garam;
+  - the PC app, the screens, is garam's: a desktop app in the garam repository, changed with the web console (garam#2128);
+  - garam-bot is not merged into garam (§Repository layout).
+- **The app attaches only through public interfaces,** by two paths kept apart (comment 19996087):
+  - the PC's own place: the daemon's versioned local API, which garam-bot publishes under `api/` with a conformance suite as it does every interface, served over a local socket only the PC's user reaches (garam-bot#1234);
+  - the whole garam account: garam's versioned public API, with the person's device-grant session, for every place and bot of the account.
+
+  Someone without garam drives the daemon by the CLI or by their own client of the same local API.
 - **Registration:**
   1. A person signs in to the PC app with the device grant.
   2. The app asks garam for a one-time token for a new PC place in the person's organization, and hands it to the daemon over the local socket.
@@ -237,9 +245,9 @@ These are designed in goal ④ and built in goal ⑤ (sauce, comment 19857097; A
   - container on a Mac.
 
   A Bot garam declared and placed runs with the token the daemon exchanges (RFC 8693) and rewrites. A Bot declared in a file runs with no garam token. The daemon reports the place's objects to garam as a cluster connector does.
-- **The PC app** reads the daemon over a local socket only the PC's user reaches. It shows the place, its bots, their workspaces and their state, and signs in, registers and starts and stops bots. It holds no bot's token.
-- **Service and network.** The daemon runs as a systemd or launchd service, opens no inbound port, and stops with the PC. A bot that must stay up belongs on a cluster or a naru-host place.
-- **Costs left open.** A notarized macOS package needs an Apple Developer Program membership. sauce decides it when goal ⑤ starts (comment 19858505).
+- **The PC app,** through the local API, shows the place, its bots, their workspaces and their state, and registers the place and starts and stops bots. It holds no bot's token.
+- **Service and network.** The daemon runs as a systemd service, opens no inbound port, and stops with the PC. A bot that must stay up belongs on a cluster or a naru-host place.
+- **Costs left open.** A notarized macOS package needs an Apple Developer Program membership, decided when macOS starts (comment 19877383, garam-bot#1263).
 
 ### Goals ④ and ⑤
 
@@ -261,20 +269,20 @@ These are designed in goal ④ and built in goal ⑤ (sauce, comment 19857097; A
   - 5.3. garam: serve `v1alpha2` beside `v1alpha1`. Needs 5.1 and 5.2.
   - 5.4. garam-bot: `garam-bot daemon`'s core: registration, key custody and rotation, the declaration feed, reports, one child `garam-bot run` per Bot, and the bot-token exchange for a Bot garam placed. It passes the client suite against 5.2's reference server, then runs against 5.3. Needs 5.1, 5.2 and garam#2049.
   - 5.5. garam-bot: the naru-host place: the daemon beside the fleet with the naru Machine provider, as a naru caller (naru#409). Needs 5.4 and G1.
-  - 5.6. garam-bot: the container provider (Docker and Podman on Linux, a container engine on a Mac) and the mvmd provider. Needs garam-bot#1206.
-  - 5.7. garam-bot: the PC app's toolkit and packaging decided (an ADR), and `app/` scaffolded.
-  - 5.8. garam-bot: the PC app's device sign-in and registration, the daemon's local socket, and the operating systems' key stores. Needs 5.4 and 5.7.
-  - 5.9. garam-bot: the daemon as a systemd and a launchd service, with packages for Linux and macOS. Needs 5.4, and sauce's decision on the Apple Developer membership.
+  - 5.6. garam-bot: the container provider (Docker and Podman on Linux) and the mvmd provider. A Mac's container engine is later (garam-bot#1263). Needs garam-bot#1206.
+  - 5.7. garam: the PC app's toolkit and packaging decided (a garam ADR), and the app scaffolded in the garam repository (garam#2128).
+  - 5.8. garam-bot: the daemon's local API, versioned under `api/` with its conformance suite, served on the local socket, and the Linux key store (garam-bot#1234); garam: the PC app's device sign-in and registration through it (garam#2128). Needs 5.4 and 5.7.
+  - 5.9. garam-bot: the daemon as a systemd service, with packages for Linux (garam-bot#1234). Needs 5.4. A launchd service and a macOS package are later (garam-bot#1263).
   - 5.10. garam-bot: the codex adapter of interface 2. Needs garam-bot#1206 and the check of Codex's terms.
-  - 5.11. End to end: a bot declared in garam runs on a naru-host place, on a Linux PC and on a Mac, shown in the PC app. Needs 5.3, 5.5, 5.6, 5.8 and 5.9.
+  - 5.11. End to end: a bot declared in garam runs on a naru-host place and on a Linux PC, shown in the PC app. Needs 5.3, 5.5, 5.6, 5.8 and 5.9.
 
 ### What exists and what is to build
 
 | Repository | Exists | To build |
 |---|---|---|
-| garam | Connected-cluster records (garam#2045) and their registration, `private_key_jwt` exchange and rotation (garam#2046), ADR-0184 to ADR-0186. Declarations long-polled (garam#2048, ADR-0187). Reports kept as untrusted display data (garam#2050, ADR-0188). The bot-token mint as RFC 8693 (garam#2049, PR garam#2077) and its DPoP binding (garam#2078, ADR-0191), at garam `371af83ebcc3a3af033929578e0b12abf54ed872`. OIDC with PKCE, the CLI's device grant (ADR-0120), the OIDC issuer (ADR-0141), Transit for message keys (ADR-0104) | The cluster-connection server suite in CI (garam#2047). The bot's identity under IAM (garam#2027). garam declares and never calls naru (garam#2042). The vendored cluster-connection specification re-pinned to `api/cluster-connection/v1alpha1/` after #1205, deciding there whether ADR-0186 needs a successor (#1205's consumers). Messages to a bot (G4). Place records (5.1, 5.3). The broker (B2 to B5, B7, B8). Keys (garam#2061) |
+| garam | Connected-cluster records (garam#2045) and their registration, `private_key_jwt` exchange and rotation (garam#2046), ADR-0184 to ADR-0186. Declarations long-polled (garam#2048, ADR-0187). Reports kept as untrusted display data (garam#2050, ADR-0188). The bot-token mint as RFC 8693 (garam#2049, PR garam#2077) and its DPoP binding (garam#2078, ADR-0191), at garam `371af83ebcc3a3af033929578e0b12abf54ed872`. OIDC with PKCE, the CLI's device grant (ADR-0120), the OIDC issuer (ADR-0141), Transit for message keys (ADR-0104) | The cluster-connection server suite in CI (garam#2047). The bot's identity under IAM (garam#2027). garam declares and never calls naru (garam#2042). The vendored cluster-connection specification re-pinned to `api/cluster-connection/v1alpha1/` after #1205, deciding there whether ADR-0186 needs a successor (#1205's consumers). Messages to a bot (G4). Place records (5.1, 5.3). The PC app (5.7, 5.8, garam#2128). The broker (B2 to B5, B7, B8). Keys (garam#2061) |
 | garam-bot's `operator/`, moved from garam-bot-operator (#1205) | The connector's registration, key custody and rotation (garam-bot-operator#449, ADR 0088, ADR 0093). Declarations applied with one owner per object (garam-bot-operator#452). Reports (garam-bot-operator#454). The cluster-connection interface and its reference server (ADR 0092, garam-bot-operator#447), now in `api/` (#1205). Conformance suites and the rotation period as a flag (garam-bot-operator#439, ADR 0094). Bot tokens by interface 6 (garam-bot#1255, operator ADR 0097) | The Bot reconciler (garam-bot-operator#444). The chart (garam-bot-operator#445). End to end (garam-bot-operator#446). Registering again (garam-bot-operator#450). The manager and the control service through the connector (garam-bot#1207) |
-| garam-bot | Interface 1 (ADR 0032). The runtime that runs one Bot (ADR 0033). Interfaces 2 and 3 with reference implementations (garam-bot#1206, ADR 0034, ADR 0035). The module rename and the operator's move (#1205). Interface 6 and the runtime's bot token from its connector (garam-bot#1255, ADR 0042). The manager's Bot reconciler, one StatefulSet of one per Bot (garam-bot#1254, garam-bot-operator ADR 0098). The naru Machine provider, `pkg/naruworkspace`, run in the cluster connector where its chart turns it on, passing interface 3's suite against naru's `machineapifake` (G1, garam-bot#1209; the run against orch is pending). The Pod provider (G5, #1265). The claude-code adapter and its image (G2, #1276). The removal of `sherlock agent` and the move of `sherlock workspace` (G8, #1278, #1279). Interface 1's wording release (G7, #1280). The callers' suites of interfaces 2 and 3, against a reference caller (G9, garam-bot#1216, #1282). Interface 5 `v1alpha1` with its reference gateway, the cluster's model gateway in the connector chart, and the connector's issuer of its tokens (G3, garam-bot#1211, ADR 0044, garam-bot-operator ADR 0100) | The naru Machine provider's run against orch (G1). The codex adapter (5.10). The tool proxy (G6, B6). Interface 7 and the bot's driver: the connector serving the workspaces and `garam-bot run` as interface 2's caller (ADR 0043, G9b, garam-bot#1281). Interface 4 `v1alpha2` (5.2). The daemon (5.4) and the naru-host place (5.5). The other providers (5.6). The PC app (5.7 to 5.9). Keys (garam-bot#1207) |
+| garam-bot | Interface 1 (ADR 0032). The runtime that runs one Bot (ADR 0033). Interfaces 2 and 3 with reference implementations (garam-bot#1206, ADR 0034, ADR 0035). The module rename and the operator's move (#1205). Interface 6 and the runtime's bot token from its connector (garam-bot#1255, ADR 0042). The manager's Bot reconciler, one StatefulSet of one per Bot (garam-bot#1254, garam-bot-operator ADR 0098). The naru Machine provider, `pkg/naruworkspace`, run in the cluster connector where its chart turns it on, passing interface 3's suite against naru's `machineapifake` (G1, garam-bot#1209; the run against orch is pending). The Pod provider (G5, #1265). The claude-code adapter and its image (G2, #1276). The removal of `sherlock agent` and the move of `sherlock workspace` (G8, #1278, #1279). Interface 1's wording release (G7, #1280). The callers' suites of interfaces 2 and 3, against a reference caller (G9, garam-bot#1216, #1282). Interface 5 `v1alpha1` with its reference gateway, the cluster's model gateway in the connector chart, and the connector's issuer of its tokens (G3, garam-bot#1211, ADR 0044, garam-bot-operator ADR 0100) | The naru Machine provider's run against orch (G1). The codex adapter (5.10). The tool proxy (G6, B6). Interface 7 and the bot's driver: the connector serving the workspaces and `garam-bot run` as interface 2's caller (ADR 0043, G9b, garam-bot#1281). Interface 4 `v1alpha2` (5.2). The daemon (5.4) and the naru-host place (5.5). The other providers (5.6). The daemon's local API and its Linux package (5.8, 5.9). Keys (garam-bot#1207) |
 | naru | The Machine API's types, client, conformance test and in-memory implementation (`lib/machineapi`, ADR 0108). orch serving the Machine API on its listener, with its records and each caller's event log, and no Machine placed (naru#381). The caller certificate (signer `POST /v1/caller`) | Placement, moves, exec and files, and the proxy (goal naru#378). Callers registering themselves (naru#409), with `machines.md` §The first user, which still names garam as the caller, rewritten. Keys (naru#412) |
 | mvmd | One host's Machines behind the runtime API `v1alpha2` (gRPC on a Unix socket), with exec, files and disk snapshots | Nothing for this design beyond what naru#378 takes. The mvmd provider (5.6) is garam-bot's |
 | codehub | A service principal in garam (garam `docs/architecture/machine-identity.md` §codehub's principal), AuthZEN with `private_key_jwt`, and a registry token issuer | Keys (codehub#327) |
@@ -342,7 +350,8 @@ A key made in code from a template that names it in no document or script is out
 - **sauce-level items, listed and not filed:**
   - the KMS root's key policy, which names who may sign and decrypt with it;
   - issuing naru's Cloudflare DNS token at the registration step (comment 19858505);
-  - registering garam's official app with GitHub, and later with each other service (B1), and the Apple Developer membership (5.9): both decided when goal ⑤ starts (comment 19858505).
+  - registering garam's official app with GitHub, and later with each other service (B1), decided when goal ⑤ starts (comment 19858505);
+  - the Apple Developer membership, decided when macOS starts (comment 19877383, garam-bot#1263).
 
 ## Rationale
 
@@ -353,7 +362,7 @@ A key made in code from a template that names it in no document or script is out
 - ADR 0036: why a bot is declared anywhere and managed in garam, why one connector per place, and why only pull.
 - ADR 0037: why OAuth and OIDC standards, why one signing key per purpose, why no key is made by hand, and why recovery keys stay offline.
 - ADR 0038: why garam brokers external apps through one official app per service, with grants in IAM.
-- ADR 0039: why one daemon is the connector of a PC and a naru-host place, and why the PC app only shows and drives it.
+- ADR 0039: why one daemon is the connector of a PC and a naru-host place, why the PC app only shows and drives it, and why the app is garam's and attaches only through the daemon's local API and garam's public API.
 - ADR 0040: why `cmd/sherlock` goes, and what moves under `garam-bot`.
 - ADR 0043: why a bot's process drives its workspace through its connector, which holds the providers' rights, rather than linking a provider.
 - garam-bot-operator ADR 0087 to ADR 0093 and garam ADR-0184 to ADR-0188: the cluster's connector and registration, which this design widens to every place.

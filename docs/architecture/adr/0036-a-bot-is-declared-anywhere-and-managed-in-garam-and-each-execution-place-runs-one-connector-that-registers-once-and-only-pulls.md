@@ -16,7 +16,7 @@
   - declarations placed on a cluster and long-polled (garam ADR-0187, garam#2060);
   - the connector (garam-bot-operator ADR 0087 to ADR 0093) and its wire, `cluster-connection/v1alpha1` (garam-bot-operator ADR 0092).
 - **The earlier rule for a cluster** was that a cluster connector dials garam over HTTPS long poll and opens no inbound port (garam-bot-operator ADR 0087, ADR 0091).
-- **The repository layout** (comment 19857166, garam-bot#1205) puts the cluster connector, the PC daemon and the PC app in this repository.
+- **The repository layout** (comment 19857166, garam-bot#1205) puts the cluster connector and the PC daemon in this repository, and the PC app in garam's (comment 19996127).
 
 ## Decision
 
