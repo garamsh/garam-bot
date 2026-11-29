@@ -48,7 +48,7 @@ const usage = `usage: workspace-access-reference --dir DIR <subcommand> [argumen
 
   serve [--listen ADDR]
   credential INSTANCE [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start] [--no-iat]
-  bot NAMESPACE NAME [--attachment A]... [--unsupported A]... [--tool T]...
+  bot NAMESPACE NAME [--attachment A]... [--unsupported A]... [--tool T]... [--federated-tool T=AUDIENCE]... [--unavailable-tool T]...
   remake NAMESPACE NAME
   remove NAMESPACE NAME
   instance NAMESPACE NAME | instance --no-bot
@@ -300,7 +300,7 @@ func credential(dir string, args []string) (any, error) {
 		}
 	}
 	claims := jwt.Claims{
-		Issuer: issuer, Subject: positional[0], Audience: jwt.Audience{*audience},
+		Issuer: issuer, Subject: positional[0], Audience: jwt.Audience(strings.Split(*audience, ",")),
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(expiry),
 		ID: rand.Text(),
 	}

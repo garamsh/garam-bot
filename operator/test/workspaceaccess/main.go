@@ -460,6 +460,11 @@ func (p *place) addBot(args []string) (any, error) {
 			held.attachments[args[i+1]] = "the harness's fixture declared it unsupported"
 		case "--tool":
 			held.tools = append(held.tools, args[i+1])
+		case "--federated-tool", "--unavailable-tool":
+			// The connector answers no tool's audience, and holds no tool unavailable, until it obtains
+			// tool tokens from the tool proxy (garam-bot#1213).
+			why := "the connector serves no " + strings.TrimPrefix(args[i], "--") + " yet (garam-bot#1213)"
+			return map[string]string{"cannotModel": why}, nil
 		default:
 			return nil, fmt.Errorf("bot takes no %s", args[i])
 		}
@@ -558,7 +563,8 @@ func credential(dir string, args []string) ([]byte, error) {
 		return nil, err
 	}
 	claims := jwt.Claims{
-		Issuer: issuerURL, Subject: "system:serviceaccount:" + namespace + ":" + account, Audience: jwt.Audience{*audience},
+		Issuer: issuerURL, Subject: "system:serviceaccount:" + namespace + ":" + account,
+		Audience: jwt.Audience(strings.Split(*audience, ",")),
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(expiry),
 	}
 	if *noIAT {

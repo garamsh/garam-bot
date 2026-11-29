@@ -109,7 +109,7 @@ func (p *place) run(name string, args []string) (any, error) {
 		// nothing (BOT-1).
 		p.removeBot(b)
 		made := &bot{
-			namespace: b.namespace, name: b.name, uid: newID(), attachments: b.attachments, tools: b.tools, federated: b.federated,
+			namespace: b.namespace, name: b.name, uid: newID(), attachments: b.attachments, tools: b.tools, federated: b.federated, unavailable: b.unavailable,
 		}
 		p.bots[made.key()] = made
 		return BotAnswer{Namespace: made.namespace, Name: made.name, UID: made.uid}, nil
@@ -192,19 +192,22 @@ func single(args []string) string {
 func (p *place) addBot(args []string) (any, error) {
 	flags := flag.NewFlagSet("bot", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var attachments, unsupported, tools, federated stringList
+	var attachments, unsupported, tools, federated, unavailable stringList
 	flags.Var(&attachments, "attachment", "")
 	flags.Var(&unsupported, "unsupported", "")
 	flags.Var(&tools, "tool", "")
 	flags.Var(&federated, "federated-tool", "")
+	flags.Var(&unavailable, "unavailable-tool", "")
 	positional, err := parseInterleaved(flags, args)
 	if err != nil || len(positional) != 2 {
-		return nil, errors.New("bot takes NAMESPACE NAME, --attachment, --unsupported, --tool and --federated-tool NAME=AUDIENCE")
+		return nil, errors.New("bot takes NAMESPACE NAME, --attachment, --unsupported, --tool, --federated-tool NAME=AUDIENCE and --unavailable-tool")
 	}
 	b := &bot{
 		namespace: positional[0], name: positional[1], uid: newID(), attachments: map[string]string{}, tools: tools,
-		federated: map[string]string{},
+		federated: map[string]string{}, unavailable: unavailable,
 	}
+	// A tool held unavailable is declared all the same: the place, not the declaration, withholds it.
+	b.tools = append(b.tools, unavailable...)
 	for _, f := range federated {
 		name, audience, ok := strings.Cut(f, "=")
 		if !ok || name == "" || audience == "" {

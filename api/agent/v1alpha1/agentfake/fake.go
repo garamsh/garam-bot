@@ -34,8 +34,8 @@ const Harness = "agentfake"
 // Adapter is an http.Handler serving agent/v1alpha1 for one workspace.
 type Adapter struct {
 	token func() ([]byte, error)
-	model *model
-	tools *model
+	model *caller
+	tools *caller
 
 	mu      sync.Mutex
 	session *session
@@ -51,9 +51,9 @@ type session struct {
 	events  []v1alpha1.Event
 }
 
-// model is how the harness reaches the session's model: the workspace's files read by readFile, and
-// the gateway reached by client.
-type model struct {
+// caller is how the harness reaches the session's model or its tools: the workspace's files read by
+// readFile, and the server reached by client.
+type caller struct {
 	readFile func(path string) ([]byte, error)
 	client   *http.Client
 }
@@ -67,7 +67,7 @@ func (a *Adapter) WithModel(readFile func(path string) ([]byte, error), client *
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	a.model = &model{readFile: readFile, client: client}
+	a.model = &caller{readFile: readFile, client: client}
 	return a
 }
 
@@ -79,12 +79,12 @@ func (a *Adapter) WithTools(readFile func(path string) ([]byte, error), client *
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	a.tools = &model{readFile: readFile, client: client}
+	a.tools = &caller{readFile: readFile, client: client}
 	return a
 }
 
 // initialize sends tool's server an MCP initialize request (TOOL-1).
-func (m *model) initialize(tool v1alpha1.Tool) error {
+func (m *caller) initialize(tool v1alpha1.Tool) error {
 	token, err := m.readFile(tool.TokenFile)
 	if err != nil {
 		return err
@@ -114,7 +114,7 @@ func (m *model) initialize(tool v1alpha1.Tool) error {
 }
 
 // call makes a task's one model call (MODEL-1).
-func (m *model) call(spec v1alpha1.Model) error {
+func (m *caller) call(spec v1alpha1.Model) error {
 	token, err := m.readFile(spec.TokenFile)
 	if err != nil {
 		return err
@@ -144,7 +144,7 @@ func (m *model) call(spec v1alpha1.Model) error {
 
 // clientFor is the client of a call: one that trusts trustFile's roots alone where it is given, read
 // now (MODEL-2, TOOL-2), and m.client otherwise.
-func (m *model) clientFor(trustFile string) (*http.Client, error) {
+func (m *caller) clientFor(trustFile string) (*http.Client, error) {
 	if trustFile == "" {
 		return m.client, nil
 	}
