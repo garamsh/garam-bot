@@ -86,6 +86,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) error {
 	if c.report == nil || report.ObservedAt.After(c.report.ObservedAt) {
 		kept := s.placedOn(c.grn, report)
 		c.report = &kept
+		s.resendTombstones(c, kept)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -141,6 +142,26 @@ func (s *Server) placedOn(grn GRN, report Report) Report {
 		return !placed(o.DeclarationID) || (o.Cluster != "" && o.Cluster != grn)
 	})
 	return report
+}
+
+// resendTombstones writes a delete again for each declaration the report names on an orphaned garam-owned
+// object and that was deleted, once per identifier (DECL-16). A live declaration's orphan is left as it
+// is: nothing was asked to delete it. The report is already without any identifier not placed on c.
+// The caller holds s.mu.
+func (s *Server) resendTombstones(c *cluster, report Report) {
+	sent := map[string]bool{}
+	for _, o := range report.Objects {
+		if o.Owner != "garam" || o.Orphaned == nil || !*o.Orphaned || sent[o.DeclarationID] {
+			continue
+		}
+		d := s.declarations[o.DeclarationID]
+		if d == nil || !d.tombstoned {
+			continue
+		}
+		sent[d.id] = true
+		d.generation++
+		c.write(d, opDelete)
+	}
 }
 
 // LatestReport is the fixture's latest-report answer.

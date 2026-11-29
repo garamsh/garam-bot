@@ -309,6 +309,44 @@ func TestRun_ReportsAnOwnObjectTheFullSetDoesNotNameAsOrphaned(t *testing.T) {
 	assert.True(t, ok, "DECL-13: absence from the full set deletes nothing")
 }
 
+func TestRun_DeletesAnOrphanOnATombstoneItReadsAfterTheFullSet(t *testing.T) {
+	h := newHarness(t)
+	h.objects.put(garamOwned(watched, "deleted", h.record, "pool-deleted", 1))
+	h.objects.put(garamOwned(watched, "never-asked", h.record, "pool-never-placed", 1))
+	h.declare(poolA, pool(watched, "a", 1))
+	// DECL-16: once the connector reports the orphan, garam writes the tombstone of the declaration it
+	// deleted again, for that one only.
+	reported := make(chan struct{})
+	var served atomic.Bool
+	h.setIntercept(func(w http.ResponseWriter, r *http.Request, _ http.Handler) bool {
+		if r.URL.Path != declPath || r.URL.Query().Get("after") == "" {
+			return false
+		}
+		if served.CompareAndSwap(false, true) {
+			<-reported
+			writeJSON(t, w, map[string]any{"cursor": "c.after-tombstone", "changes": []any{
+				map[string]any{"op": "delete", "id": "pool-deleted", "generation": 3},
+			}})
+			return true
+		}
+		<-r.Context().Done()
+		return true
+	})
+
+	service := h.run(h.config())
+
+	status := h.settled(service, func(s declaration.Status) bool { return len(s.Orphans) == 2 })
+	assert.Equal(t, []declaration.Ref{ref(watched, "deleted"), ref(watched, "never-asked")}, status.Orphans,
+		"DECL-13: both are reported, and neither is deleted by the full set")
+	close(reported)
+	require.Eventually(t, func() bool { _, ok := h.objects.get(ref(watched, "deleted")); return !ok }, eventually, tick,
+		"DECL-13: the tombstone read after the full set deletes the orphan it names")
+	_, ok := h.objects.get(ref(watched, "never-asked"))
+	assert.True(t, ok, "control: the orphan nobody sent a tombstone for stays")
+	status = h.settled(service, func(s declaration.Status) bool { return len(s.Orphans) == 1 })
+	assert.Equal(t, []declaration.Ref{ref(watched, "never-asked")}, status.Orphans)
+}
+
 func TestRun_InReportOnlyAppliesAndDeletesNothing(t *testing.T) {
 	h := newHarness(t)
 	h.objects.put(garamOwned(watched, "a", h.record, poolA, 1))

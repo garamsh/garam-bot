@@ -234,9 +234,28 @@ func deletesOnlyOnTombstone(t *testing.T) {
 	}, eventually, tick, "DECL-13: deleted on its tombstone")
 }
 
-// reportsOrphan has the client read a full set that does not name an object it applied, with the
-// tombstone purged before the client saw it: the object stays and is reported orphaned.
+// reportsOrphan has the client find an object of its own record whose declaration no full set names and
+// whose deletion the server never wrote: the object stays and is reported orphaned.
 func reportsOrphan(t *testing.T) {
+	h := newHarness(t)
+	ns := h.watched[0]
+	h.put(ns, "a", "reviewer", ownedBy(string(h.record), "decl-never-placed"))
+	h.declare("", bot(ns, "b", "reviewer"))
+	h.start()
+	h.applied(ns, "b")
+
+	h.report(func(r map[string]any) bool {
+		a, ok := reportedObjects(r)["a"]
+		return ok && a["orphaned"] == true
+	}, "DECL-13: reported orphaned")
+	_, kept := h.object(ns, "a")
+	assert.True(t, kept, "DECL-13: not deleted because no declaration names it")
+}
+
+// deletesOrphanOnTombstoneAgain has the client read a full set that does not name an object it applied,
+// with the tombstone purged before the client saw it. The object is reported orphaned, and is deleted
+// when the server writes the tombstone again (DECL-16), which the client carries out as any tombstone.
+func deletesOrphanOnTombstoneAgain(t *testing.T) {
 	h := newHarness(t)
 	ns := h.watched[0]
 	id := h.declare("", bot(ns, "a", "reviewer"))
@@ -263,8 +282,12 @@ func reportsOrphan(t *testing.T) {
 		a, ok := reportedObjects(r)["a"]
 		return ok && a["orphaned"] == true
 	}, "DECL-13: reported orphaned")
-	_, kept := h.object(ns, "a")
-	assert.True(t, kept, "DECL-13: not deleted because a full set does not name it")
+	require.Eventually(t, func() bool {
+		_, ok := h.object(ns, "a")
+		return !ok
+	}, eventually, tick, "DECL-16: deleted on the tombstone written again")
+	_, kept := h.object(ns, "b")
+	assert.True(t, kept, "control: the declaration still held is kept")
 }
 
 func leavesClusterOwnedAlone(t *testing.T) {

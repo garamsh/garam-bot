@@ -232,7 +232,7 @@ components:
         generation: { type: integer, minimum: 1 }
         cluster: { $ref: "#/components/schemas/Grn", description: "garam-owned objects only: the record its marker names, always the reporting record (REP-1)." }
         declarationId: { type: string, description: garam-owned objects only. }
-        orphaned: { type: boolean, description: garam-owned objects only (DECL-13). }
+        orphaned: { type: boolean, description: garam-owned objects only (DECL-13). A server that deleted the declaration writes its tombstone again (DECL-16). }
         spec: { type: object, description: cluster-owned objects only. }
         status: { type: object }
     Report:

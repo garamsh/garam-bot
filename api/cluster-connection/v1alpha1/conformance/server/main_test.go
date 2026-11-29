@@ -73,6 +73,8 @@ var tests = []suite.Test{
 	{Name: "server/reports/refuses-undeclared-kind", Run: refusesUndeclaredReportKind},
 	{Name: "server/reports/ignores-foreign-declaration-id", Run: ignoresForeignDeclarationID},
 	{Name: "server/reports/spec-is-never-a-declaration", Run: specIsNeverADeclaration},
+	{Name: "server/reports/resends-tombstone-for-orphan", Run: resendsTombstoneForOrphan},
+	{Name: "server/reports/resends-no-tombstone-for-orphan-never-deleted", Run: resendsNoTombstoneForOrphanNeverDeleted},
 	{Name: "server/reports/keeps-contact-interval", Run: keepsContactInterval},
 	{Name: "server/reports/refuses-contact-interval-out-of-range", Run: refusesContactIntervalOutOfRange},
 	{Name: "server/transport/ignores-unknown-members", Run: ignoresUnknownMembers},
