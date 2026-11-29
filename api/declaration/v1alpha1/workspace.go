@@ -12,7 +12,7 @@ import (
 // +kubebuilder:resource:scope=Namespaced,categories=garam
 // +kubebuilder:printcolumn:name="Class",type=string,JSONPath=`.spec.class`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.1.1"
+// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.2.0"
 type Workspace struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

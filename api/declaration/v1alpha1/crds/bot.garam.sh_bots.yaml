@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    bot.garam.sh/spec-release.v1alpha1: 0.1.1
+    bot.garam.sh/spec-release.v1alpha1: 0.2.0
     controller-gen.kubebuilder.io/version: v0.21.0
   name: bots.bot.garam.sh
 spec:
@@ -119,22 +119,91 @@ spec:
                     description: Tools are the tools the bot may call, each named
                       once.
                     items:
-                      description: ToolPermission is one tool the bot may call.
+                      description: |-
+                        ToolPermission is one tool the bot may call: an MCP server, and the credential the place adds to
+                        each call to it (TOOL-1). A tool with no credential is the garam mode.
                       properties:
+                        federated:
+                          description: Federated is the exchange at the tool's issuer
+                            that gives the token the place sends the server.
+                          properties:
+                            audience:
+                              description: Audience is the audience the bot's token
+                                is issued for, and the one the exchange names.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[\x21-\x7e]+$
+                              type: string
+                            scope:
+                              description: Scope is the scope the exchange asks for,
+                                space-separated scope tokens as RFC 6749 spells them.
+                              maxLength: 1024
+                              pattern: ^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$
+                              type: string
+                            tokenURL:
+                              description: 'TokenURL is the issuer''s token endpoint:
+                                an https URL in the form of Server.'
+                              maxLength: 2048
+                              pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: 'the URL names a host of the place''s own
+                                  network: localhost, *.svc, *.cluster.local or *.internal'
+                                rule: '!self.matches(''^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$'')'
+                          required:
+                          - audience
+                          - tokenURL
+                          type: object
                         name:
                           description: Name is the tool's name.
                           maxLength: 63
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                           type: string
+                        secretRef:
+                          description: |-
+                            SecretRef is the Secret key whose value is the bearer token the place sends the server. It is
+                            one of permissions.secrets.
+                          maxLength: 507
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/[-._a-zA-Z0-9]+$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: the secret name and the key are each at most
+                              253 characters
+                            rule: self.indexOf('/') <= 253 && self.size() - self.indexOf('/')
+                              - 1 <= 253
+                          - message: the key is neither . nor ..
+                            rule: '!self.endsWith(''/.'') && !self.endsWith(''/..'')'
+                        server:
+                          description: |-
+                            Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL whose host is
+                            a DNS name as an egress host is, never an IP literal nor a host of the place's own network
+                            (localhost, *.svc, *.cluster.local, *.internal), with a port of 1 to 65535 where it names one, and
+                            no credentials, query or fragment.
+                          maxLength: 2048
+                          pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: 'the URL names a host of the place''s own network:
+                              localhost, *.svc, *.cluster.local or *.internal'
+                            rule: '!self.matches(''^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$'')'
                       required:
                       - name
                       type: object
+                      x-kubernetes-validations:
+                      - message: a tool takes at most one of secretRef and federated
+                        rule: '!(has(self.secretRef) && has(self.federated))'
+                      - message: a tool with a credential names its server
+                        rule: '!(has(self.secretRef) || has(self.federated)) || has(self.server)'
                     maxItems: 64
                     type: array
                     x-kubernetes-list-map-keys:
                     - name
                     x-kubernetes-list-type: map
                 type: object
+                x-kubernetes-validations:
+                - message: a tool's secretRef is one of permissions.secrets
+                  rule: '!has(self.tools) || self.tools.all(t, !has(t.secretRef) ||
+                    (has(self.secrets) && t.secretRef in self.secrets))'
               persona:
                 description: Persona is who the bot is.
                 properties:

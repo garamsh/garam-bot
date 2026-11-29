@@ -3,6 +3,8 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +52,40 @@ var rules = map[string]func(self any) bool{
 
 		return true
 	},
+	"!(has(self.secretRef) && has(self.federated))": func(self any) bool {
+		object, _ := self.(map[string]any)
+		_, secretRef := object["secretRef"]
+		_, federated := object["federated"]
+
+		return !secretRef || !federated
+	},
+	"!(has(self.secretRef) || has(self.federated)) || has(self.server)": func(self any) bool {
+		object, _ := self.(map[string]any)
+		_, secretRef := object["secretRef"]
+		_, federated := object["federated"]
+		_, server := object["server"]
+
+		return !secretRef && !federated || server
+	},
+	"!has(self.tools) || self.tools.all(t, !has(t.secretRef) || (has(self.secrets) && t.secretRef in self.secrets))": func(self any) bool {
+		object, _ := self.(map[string]any)
+		tools, _ := object["tools"].([]any)
+		secrets, _ := object["secrets"].([]any)
+		for _, tool := range tools {
+			entry, _ := tool.(map[string]any)
+			ref, ok := entry["secretRef"]
+			if ok && !slices.Contains(secrets, ref) {
+				return false
+			}
+		}
+
+		return true
+	},
+	"!self.matches('^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$')": func(self any) bool {
+		text, _ := self.(string)
+
+		return !placeHost.MatchString(text)
+	},
 	"duration(self.sleepAfter) > duration('0s')": func(self any) bool {
 		object, _ := self.(map[string]any)
 		text, _ := object["sleepAfter"].(string)
@@ -58,6 +94,10 @@ var rules = map[string]func(self any) bool{
 		return err == nil && sleepAfter > 0
 	},
 }
+
+// placeHost matches a URL whose host is one of the place's own network: localhost, *.svc,
+// *.cluster.local or *.internal.
+var placeHost = regexp.MustCompile(`^https://(([^/:]*\.)?localhost|[^/:]*\.(svc|cluster\.local|internal))([:/].*)?$`)
 
 // errNoRule is the refusal of a CEL rule rules does not hold.
 var errNoRule = errors.New("the rule has no implementation in this reader")

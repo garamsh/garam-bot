@@ -36,6 +36,15 @@ func secrets(ref string) string {
 	return bot("  permissions: {secrets: [\"" + ref + "\"]}\n")
 }
 
+// tool returns a Bot whose permissions name the one tool entry, a YAML flow-mapping body, and the
+// secret reference deploy-key/token.
+func tool(entry string) string {
+	return bot("  permissions: {secrets: [deploy-key/token], tools: [{name: deploy, " + entry + "}]}\n")
+}
+
+// federated is a federated credential every TOOL-1 case that changes another field starts from.
+const federated = "federated: {tokenURL: \"https://sts.example.com/v1/token\", audience: sts.example.com, scope: \"repo:read deploy\"}"
+
 // metadata returns the minimal Bot with fields, a YAML flow-mapping body, added to its metadata.
 func metadata(fields string) string {
 	return strings.Replace(bot(""), "{name: mira}", "{name: mira, "+fields+"}", 1)
@@ -157,6 +166,76 @@ func Cases() []Case {
 			Manifest: secrets("deploy-key/" + strings.Repeat("k", 254))},
 		{Requirement: "SEC-2", Name: "a reference resolves in the object's namespace",
 			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},
+
+		{Requirement: "TOOL-1", Name: "a tool by secretRef is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated tool is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com:8443/mcp\", " + federated)},
+		{Requirement: "TOOL-1", Name: "a tool with no credential, the garam mode, is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com/deploy\"")},
+		{Requirement: "TOOL-1", Name: "a tool named alone is admitted", Admit: true,
+			Manifest: bot("  permissions: {tools: [{name: deploy}]}\n")},
+		{Requirement: "TOOL-1", Name: "a secretRef outside permissions.secrets is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: other-key/token")},
+		{Requirement: "TOOL-1", Name: "a secretRef with no permissions.secrets is refused",
+			Manifest: bot("  permissions: {tools: [{name: deploy, server: \"https://mcp.example.com\", secretRef: deploy-key/token}]}\n")},
+		{Requirement: "TOOL-1", Name: "a tool with both credentials is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token, " + federated)},
+		{Requirement: "TOOL-1", Name: "a secretRef with no server is refused", Manifest: tool("secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated tool with no server is refused", Manifest: tool(federated)},
+		{Requirement: "TOOL-1", Name: "a server that is not https is refused",
+			Manifest: tool("server: \"http://mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server with a query is refused",
+			Manifest: tool("server: \"https://mcp.example.com/deploy?key=x\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server at an IP literal is refused",
+			Manifest: tool("server: \"https://10.0.0.7/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server at an IPv6 literal is refused",
+			Manifest: tool("server: \"https://[::1]/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server whose host has an empty label is refused",
+			Manifest: tool("server: \"https://mcp..example.com/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server on port 0 is refused",
+			Manifest: tool("server: \"https://mcp.example.com:0/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server on port 65536 is refused",
+			Manifest: tool("server: \"https://mcp.example.com:65536/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server at localhost is refused",
+			Manifest: tool("server: \"https://localhost:8443/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server below localhost is refused",
+			Manifest: tool("server: \"https://mcp.localhost/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server at a cluster Service is refused",
+			Manifest: tool("server: \"https://mcp.tools.svc/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server below cluster.local is refused",
+			Manifest: tool("server: \"https://mcp.tools.svc.cluster.local/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server below internal is refused",
+			Manifest: tool("server: \"https://metadata.google.internal/computeMetadata\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a token URL at a cluster Service is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.kube-system.svc/token\", audience: sts.example.com}")},
+		{Requirement: "TOOL-1", Name: "a host only ending in those letters is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcpsvc.example.com/localhost/internal\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a server on port 65535 is admitted", Admit: true,
+			Manifest: tool("server: \"https://mcp.example.com:65535/mcp\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a token URL at an IP literal is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://192.168.1.4/token\", audience: sts.example.com}")},
+		{Requirement: "TOOL-1", Name: "a second tool's secretRef outside permissions.secrets is refused",
+			Manifest: bot("  permissions:\n    secrets: [deploy-key/token]\n    tools:\n" +
+				"    - {name: deploy, server: \"https://mcp.example.com/deploy\", secretRef: deploy-key/token}\n" +
+				"    - {name: search, server: \"https://mcp.example.com/search\", secretRef: other-key/token}\n")},
+		{Requirement: "TOOL-1", Name: "a server with credentials is refused",
+			Manifest: tool("server: \"https://user:secret@mcp.example.com/deploy\", secretRef: deploy-key/token")},
+		{Requirement: "TOOL-1", Name: "a federated credential with no token URL is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {audience: sts.example.com}")},
+		{Requirement: "TOOL-1", Name: "a federated credential with no audience is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\"}")},
+		{Requirement: "TOOL-1", Name: "an audience with a space is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: \"a b\"}")},
+		{Requirement: "TOOL-1", Name: "a scope with a quote is refused",
+			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: a, scope: \"repo\\\"\"}")},
+
+		{Requirement: "TOOL-2", Name: "a tool's credential reaches its server alone",
+			Pending: "a reader suite; the first reader is the tool proxy at a place, interface 8"},
+		{Requirement: "TOOL-2", Name: "a secretRef whose Secret does not opt in for the tool's server and the Bot holds the tool unavailable",
+			Pending: "a reader suite; the first reader is the cluster's manager, which copies the value for the tool proxy (garam-bot#1213)"},
+		{Requirement: "TOOL-2", Name: "a federated tool naming an audience of the place's own services is held unavailable",
+			Pending: "a reader suite; the first reader is the cluster's manager, which mounts the subject (garam-bot#1213)"},
 
 		{Requirement: "WS-1", Name: "a second Exclusive claim on a Workspace does not attach it",
 			Pending: "a reader suite; the first reader is garam-bot's runtime, which runs one Bot"},

@@ -8,6 +8,7 @@ The normative specification of garam-bot's interface 1, the declaration spec, at
 - Schema
 - Ownership marker
 - Secret references
+- Tools
 - Images
 - Status
 - File form
@@ -36,7 +37,7 @@ The first two implementations, which the conformance suite runs against:
   - **BotPool**: the pods the Shared bots that name it run in, and how many bots one pod runs.
 - A Bot attaches a workspace in one of two ways, as a PersistentVolumeClaim attaches storage: `ref`, an existing Workspace held `Exclusive` (one bot reads and writes it) or `SharedRead` (any number of bots read it); or `template`, a workspace made from a WorkspaceClass for that bot alone, living for one `Session` or for as long as the `Bot` exists.
 - A Bot's `placement` is `Shared` by default. `Dedicated`, a pod of its own, is the exception, and a Dedicated bot names no `pool`.
-- A Bot's `permissions` are `tools`, each `{name}`, `secrets`, each a reference (SEC-1), and `egress`, each `{host}`, a DNS name whose last label begins with a letter, so never an IP address. Tools and egress are lists of objects keyed by `name` and `host`, so a later release can add a field to one entry.
+- A Bot's `permissions` are `tools`, each `{name}` with its MCP server and the credential it takes (TOOL-1), `secrets`, each a reference (SEC-1), and `egress`, each `{host}`, a DNS name whose last label begins with a letter, so never an IP address. Tools and egress are lists of objects keyed by `name` and `host`, so a later release can add a field to one entry.
 - A WorkspaceClass's `cpu`, `memory` and `disk` are each more than zero.
 - **WS-1.** A Workspace is held by at most one Bot with `Exclusive` access, and a Workspace held `Exclusive` is held by no other Bot. A reader that finds a second claim MUST NOT attach the Workspace to the later Bot, by `metadata.creationTimestamp` and then name, and SHOULD report the conflict on that Bot.
 - Every kind is namespaced, WorkspaceClass included, unlike the cluster-scoped StorageClass it is modelled on. A program running these kinds in a user's cluster holds namespaced rights only (`garamsh/garam-bot-operator` ADR 0091), and a cluster-scoped kind would need a ClusterRole to read.
@@ -71,6 +72,38 @@ Each object has exactly one owner, `garam` or the execution place itself, marked
 - **SEC-1.** A secret appears in a declaration only as a reference, `<secret-name>/<key>`: a Secret's name, which is a DNS subdomain of at most 253 characters, then one data key of it, `[-._a-zA-Z0-9]+`, of at most 253 characters and neither `.` nor `..`. An implementation MUST refuse any other form, including one naming a namespace. No field holds a secret value. `ParseSecretKeyRef` in this package splits a reference.
 - **SEC-2.** A reader MUST resolve a reference in the namespace of the object that holds it, and nowhere else.
 
+## Tools
+
+A tool is an MCP server outside the workspace. The place adds the tool's own credential to each call, and the credential never enters a workspace (`api/agent/v1alpha1/` CRED-1).
+
+- **TOOL-1.** A `tools` entry MAY name these fields beside `name`:
+  - **`server`**: the tool's MCP server, over MCP's Streamable HTTP transport. It is an `https` URL of at most 2048 characters, with no credentials, no query and no fragment.
+    - **Its host** takes an `egress` host's rule: a DNS name of lowercase labels, none empty, whose last label begins with a letter, so it is never an IP literal.
+    - **No host of the place's own network.** It is not `localhost` or below it, and not below `svc`, `cluster.local` or `internal`, which name a cluster's Services and a cloud's internal hosts. A reader still checks the address it dials (interface 8's SEC-3), since a public name can resolve to a private address.
+    - **Its port**, where it names one, is 1 to 65535.
+  - **`secretRef`**: a reference (SEC-1) to the bearer token the place sends the server. It MUST also be one of `permissions.secrets`, so a bot's Secrets are all listed in one place.
+  - **`federated`**: an RFC 8693 exchange at the tool's own issuer, which gives the token the place sends the server:
+    - `tokenURL`: the issuer's token endpoint, an `https` URL in the form of `server`;
+    - `audience`: what the bot's token is issued for, and the audience the exchange names, of 1 to 253 visible ASCII characters;
+    - `scope`: optional, space-separated scope tokens as RFC 6749 spells them.
+
+  An implementation MUST refuse an entry with both `secretRef` and `federated`, or with either and no `server`. An entry with neither is the `garam` mode: garam issues the tool's token for a bot garam declared (`docs/architecture/bot-system.md` §External apps).
+- **TOOL-2.** A reader MUST add a tool's credential only to calls to that tool's `server`, and MUST NOT write it into a workspace.
+  - **`secretRef`** is resolved at the place, as SEC-2 says, and only from a Secret that opts in to that tool and that bot.
+    - **Opting in.** The Secret carries two annotations, both required:
+      - `bot.garam.sh/tool-server`, whose value is exactly the tool's `server`;
+      - `bot.garam.sh/tool-bots`, a comma-separated list of the names of the Bots of its namespace that may use it, which names the Bot.
+
+      A reader MUST hold the tool unavailable where either annotation is missing, or its value does not match.
+    - **Why.** A bot may name any Secret of its namespace in `permissions.secrets`. Without the opt-in, a Bot that named a Secret beside a server of its own choosing would have the place send that Secret's value there, and any Bot of the namespace could use a Secret meant for another. The opt-in is the Secret owner's statement of where its value may go, and for whom. It starts strict, since loosening it later is a release, and tightening it would need a new version (§Versioning and compatibility).
+  - **`federated`** presents a token of the bot's own identity at the place, issued for `audience`, as the subject token, and asks for `audience` and `scope`.
+    - **The place's own audiences.** A reader MUST NOT issue a subject for an audience any service of its own place accepts, and MUST hold such a tool unavailable. At a cluster those are:
+      - `garam-workspace` (interface 7), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8);
+      - the Kubernetes API server's own audiences, its `--api-audiences`, which default to its service account issuer.
+
+      Otherwise a Bot could name one of them and have the place hand its own credential, or a token the API server takes, to the tool's issuer.
+  - **The `garam` mode.** A reader that does not serve it MUST hold the tool unavailable, and MUST NOT reach the server with any other credential.
+
 ## Images
 
 - **IMG-1.** No field of any kind names a container image, and an implementation MUST refuse an object that carries one (SCH-3 refuses it as an unknown field). Which images run is the configuration of what runs the objects, not of the declaration (`garamsh/garam-bot-operator` ADR 0091).
@@ -91,7 +124,7 @@ The file form is one object in one file, as YAML or JSON, with the same schema a
 
 ## Versioning and compatibility
 
-- **A release of `v1alpha1` may add** an optional field, a kind, a value to an enum, or a reader obligation that every conforming reader already meets. Each leaves every object admitted before admitted, with the same meaning.
+- **A release of `v1alpha1` may add** an optional field, a kind, a value to an enum, or a reader obligation that every conforming reader already meets. Each leaves every object admitted before admitted, with the same meaning. A `tools` entry's `server`, `secretRef` and `federated` are such fields (release 0.2.0): TOOL-1's rules bind only an entry that names them.
 - **A new version is required** to remove or rename a field or a kind, make an optional field required, tighten a constraint, change a default, or change what a field means.
 - **VER-1. Releases are numbered per version and visible.** Each release of `v1alpha1` has a number, `SpecRelease` in this package, from `0.1.0`. Each CustomResourceDefinition MUST carry it under a key of this version's own, `bot.garam.sh/spec-release.v1alpha1`, so a definition that also serves a later version carries that version's release under its own key beside it. The `api/` module's tag, `api/vX.Y.Z`, is the module's own semver: every release of any version package in it moves the tag, and the tag equals no one version's release.
 - **Skew between a writer and what a cluster installed.** The group and version string is the same across releases, so it does not tell a writer which release a cluster serves:
@@ -115,7 +148,6 @@ The file form is one object in one file, as YAML or JSON, with the same schema a
 These are not decided here.
 
 - **Triggers.** What starts a bot's work (mail, a schedule, an event), and whether the Bot declares it.
-- **Tools and their credentials.** Whether a tool names the secret reference it authenticates with, beside `permissions.secrets`. Answering it adds a field to a `tools` entry.
 - **Egress beyond host names.** Ports, protocols, wildcards and address ranges. Each adds a field to an `egress` entry.
 - **Workspace conditions.** Which condition a workspace provider sets, such as `Ready` or `Asleep` after `idle.sleepAfter`.
 - **Model selection.** Whether a Bot names a model or a model gateway, which is interface 5's.
@@ -123,4 +155,5 @@ These are not decided here.
 - **BotPool membership.** Whether the pool is named by each Bot or chosen by the namespace, and how many pools a namespace holds.
 - **Handover.** Moving a Workspace from one bot to another.
 - **Density targets.** How many bots one pod and workspaces one host run. `maxBotsPerPod` bounds it at 1000 for now.
+- **A subject's audience and the exchange's.** A `federated` tool's `audience` is both the `aud` of the bot's token the place presents and the `audience` parameter of the exchange. An issuer that names its target service apart from the audience it takes subjects for needs the two apart, which a later release can add as a field.
 - **Terms of service.** Whether wrapping each agent harness is allowed; that is interface 2's question, recorded here because the harness is named in a Bot.
