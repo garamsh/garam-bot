@@ -211,7 +211,7 @@ toolProxy:
   # discovery answers, which the connector reads itself: each other --api-audiences, and each extra
   # --service-account-issuer, as during an issuer's rotation. A Bot's federated tool of one of them, or of
   # an audience of the chart's own services, is held unavailable, so no Bot has its own token for one
-  # sent to a tool's issuer.
+  # sent to a tool's issuer. The manager reads them too, and gives no Bot's Pod a subject for one.
   apiAudiences: []
   # replicas share one signing key and one serving certificate. Each holds its own limits, so the
   # proxy admits replicas times each limit in all.

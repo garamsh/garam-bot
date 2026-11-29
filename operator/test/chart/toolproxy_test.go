@@ -269,6 +269,25 @@ func TestChart_GivesTheConnectorTheToolCatalogsNamespaceAndEachAPIAudience(t *te
 	}
 }
 
+// TestChart_GivesTheManagerTheConnectorsAPIAudiences checks the manager refuses a subject for each
+// audience the connector holds a federated tool unavailable for (operator ADR 0106), and is given none
+// with the proxy off, where it mounts no subject.
+func TestChart_GivesTheManagerTheConnectorsAPIAudiences(t *testing.T) {
+	apiAudience := func(arg string) bool { return strings.HasPrefix(arg, "--api-audience") }
+	audiences := `--set-json=toolProxy.apiAudiences=["https://kubernetes.default.svc","api"]`
+	on := render(t, append(slices.Clone(proxyValues), audiences)...)
+	manager := slices.DeleteFunc(managerArgs(t, on), func(arg string) bool { return !apiAudience(arg) })
+	connector := slices.DeleteFunc(workspaceArgs(t, on), func(arg string) bool { return !apiAudience(arg) })
+	want := "--api-audience=https://kubernetes.default.svc --api-audience=api"
+	if strings.Join(manager, " ") != want || !slices.Equal(manager, connector) {
+		t.Errorf("the manager's API audiences = %v, want the connector's, %v", manager, connector)
+	}
+	off := render(t, append(slices.Clone(workspaceValues), audiences)...)
+	if got := managerArgs(t, off); slices.ContainsFunc(got, apiAudience) {
+		t.Errorf("with toolProxy off the manager's arguments = %v, want no API audience", got)
+	}
+}
+
 // connectorRoles are the connector's Roles in the proxy's namespaces (ADR 0103): its read of the roots
 // the proxy publishes, by name, and of the Bots' tool catalogs.
 var connectorRoles = map[string][]string{
