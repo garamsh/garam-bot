@@ -19,8 +19,11 @@ const maxTokensBody = 64*access.MaxSubjectBytes + 64<<10
 // toolsOf answers the tools WS-1 answers the caller at t, by name. Where the place has a tool issuer,
 // they are the tools it holds available that the Bot declares, less a federated tool of an audience of
 // the place's own (TOK-1). Where it has none, they are each tool the Bot declares, for which TOK-1
-// waits.
+// waits. A Bot that declares none has none, and its place is not asked.
 func (s *service) toolsOf(ctx context.Context, c caller, t target) ([]PlaceTool, error) {
+	if len(c.declared.Tools) == 0 {
+		return nil, nil
+	}
 	if t.place.Tools == nil {
 		tools := make([]PlaceTool, 0, len(c.declared.Tools))
 		for _, name := range slices.Sorted(slices.Values(c.declared.Tools)) {

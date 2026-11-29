@@ -252,10 +252,14 @@ type issuer struct {
 	empty       bool
 	refusal     error
 	// catalog is the tools the place holds available for every Bot, toolTrust the tool proxy's roots,
-	// and subjects the subjects its last ToolTokens was given.
-	catalog   []workspaceaccess.PlaceTool
-	toolTrust string
-	subjects  map[string]string
+	// and subjects the subjects its last ToolTokens was given. toolsErr, while set, is Tools' error.
+	// toolsAsked and trustAsked count Tools' and ToolTrust's calls.
+	catalog    []workspaceaccess.PlaceTool
+	toolTrust  string
+	subjects   map[string]string
+	toolsErr   error
+	toolsAsked int
+	trustAsked int
 }
 
 func (i *issuer) Available(context.Context) bool {
@@ -288,12 +292,17 @@ func (i *issuer) Trust(context.Context) (string, error) {
 func (i *issuer) Tools(context.Context, workspaceaccess.Bot, string) ([]workspaceaccess.PlaceTool, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.toolsAsked++
+	if i.toolsErr != nil {
+		return nil, i.toolsErr
+	}
 	return slices.Clone(i.catalog), nil
 }
 
 func (i *issuer) ToolTrust(context.Context) (string, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.trustAsked++
 	return i.toolTrust, nil
 }
 

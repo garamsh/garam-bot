@@ -30,6 +30,13 @@ const (
 	defaultTimeout = 10 * time.Second
 	// maxAnswer bounds the issue surface's answer read, which is one ToolToken.
 	maxAnswer = 16 << 10
+	// notKnownWait is how long a Bot's call waits for a catalog the manager has not written yet.
+	notKnownWait = 5 * time.Second
+	// unknownToolWait is how long a call waits where the proxy holds no tool the catalog names. The
+	// manager writes a tool into the Bot's Secret before the catalog names it, and drops it from the
+	// catalog before the Secret (operator ADR 0103), so the two disagree only where a write fell between
+	// the catalog's read and the proxy's, and the next call's reads agree.
+	unknownToolWait = time.Second
 )
 
 // Catalogs reads the tool catalog of the Bot of uid, and whether there is one.
@@ -82,14 +89,17 @@ func New(cfg Config) (*Issuer, error) {
 	return &Issuer{cfg: cfg, tokens: strings.TrimRight(cfg.BaseURL, "/") + interface8.TokensPath, trust: trust}, nil
 }
 
-// Tools answers the tools the Bot's catalog names, and none where it has no catalog or one of another
-// Bot under the UID's name: the place holds no tool available for it yet.
+// Tools answers the tools the Bot's catalog names. Where it has no catalog, the place holds no view of
+// its tools yet, and the answer is ErrToolsNotKnown, to wait for. A catalog of another Bot under the
+// UID's name names no tool of this one.
 func (i *Issuer) Tools(ctx context.Context, bot workspaceaccess.Bot, uid string) ([]workspaceaccess.PlaceTool, error) {
 	catalog, ok, err := i.cfg.Catalogs.Catalog(ctx, uid)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	if !ok || catalog.Namespace != bot.Namespace || catalog.Name != bot.Name || catalog.UID != uid {
+	case !ok:
+		return nil, workspaceaccess.RetryError{Err: workspaceaccess.ErrToolsNotKnown, Wait: notKnownWait}
+	case catalog.Namespace != bot.Namespace || catalog.Name != bot.Name || catalog.UID != uid:
 		return nil, nil
 	}
 	tools := make([]workspaceaccess.PlaceTool, 0, len(catalog.Tools))
@@ -160,6 +170,11 @@ func (i *Issuer) toolToken(ctx context.Context, client *http.Client, r interface
 		err := fmt.Errorf("the tool proxy answered %d %q", response.StatusCode, refusal.Error)
 		if wait, ok := issuertrust.RetryAfter(response, interface8.HeaderRetryAfter); ok {
 			return access.Token{}, workspaceaccess.RetryError{Err: err, Wait: wait}
+		}
+		if refusal.Error == interface8.CodeUnknownTool {
+			// The catalog named a tool the proxy does not hold yet, or no longer: a moment's disagreement
+			// of their reads, not a refusal of the Bot.
+			return access.Token{}, workspaceaccess.RetryError{Err: err, Wait: unknownToolWait}
 		}
 		return access.Token{}, err
 	}

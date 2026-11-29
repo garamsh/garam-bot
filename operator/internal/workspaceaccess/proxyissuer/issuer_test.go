@@ -124,7 +124,6 @@ func TestIssuer_AnswersTheToolsOfTheBotsOwnCatalogAlone(t *testing.T) {
 	other, otherUID := catalog, catalog
 	other.Name, otherUID.UID = "another", "other"
 	for name, c := range map[string]catalogs{
-		"no catalog":                     {catalog: catalog},
 		"a catalog of another Bot":       {catalog: other, held: true},
 		"a catalog of the name, another": {catalog: otherUID, held: true},
 	} {
@@ -135,6 +134,38 @@ func TestIssuer_AnswersTheToolsOfTheBotsOwnCatalogAlone(t *testing.T) {
 	_, err = newIssuer(t, p, tokenFile, catalogs{err: errors.New("the API server is unreachable")}).
 		Tools(context.Background(), mira, uid)
 	assert.Error(t, err, "an unread catalog is no catalog of no tool")
+	assert.NotErrorIs(t, err, workspaceaccess.ErrToolsNotKnown, "an unread catalog is not known absent")
+}
+
+func TestIssuer_AnswersABotOfNoCatalogYetNotKnownForAWhile(t *testing.T) {
+	tools, err := newIssuer(t, newProxy(t), tokenFile, catalogs{catalog: catalog}).Tools(context.Background(), mira, uid)
+	assert.Empty(t, tools)
+	require.ErrorIs(t, err, workspaceaccess.ErrToolsNotKnown, "the manager has not written the Bot's catalog yet")
+	var retry workspaceaccess.RetryError
+	require.ErrorAs(t, err, &retry)
+	assert.Positive(t, retry.Wait)
+}
+
+func TestIssuer_AnswersAToolTheProxyDoesNotHoldYetForAWhile(t *testing.T) {
+	p := newProxy(t)
+	p.answer = func(w http.ResponseWriter, _ interface8.TokenRequest) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(interface8.ErrorBody{Error: interface8.CodeUnknownTool})
+	}
+	_, err := newIssuer(t, p, credentialFile(t), catalogs{}).
+		ToolTokens(context.Background(), mira, uid, []workspaceaccess.PlaceTool{{Name: githubTool}}, nil)
+	var retry workspaceaccess.RetryError
+	require.ErrorAs(t, err, &retry, "the catalog and the proxy's Secret disagree for a moment: %v", err)
+	assert.Positive(t, retry.Wait)
+
+	p.answer = func(w http.ResponseWriter, _ interface8.TokenRequest) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(interface8.ErrorBody{Error: interface8.CodeForbidden})
+	}
+	_, err = newIssuer(t, p, credentialFile(t), catalogs{}).
+		ToolTokens(context.Background(), mira, uid, []workspaceaccess.PlaceTool{{Name: githubTool}}, nil)
+	require.Error(t, err)
+	assert.False(t, errors.As(err, &retry), "control: another refusal without Retry-After is not to wait for")
 }
 
 func TestIssuer_ObtainsEachToolsTokenWithItsCredentialAndAFederatedToolsSubjectAlone(t *testing.T) {

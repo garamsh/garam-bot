@@ -71,7 +71,7 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 413 | `invalid` | The files' content is above 64 KiB (FILE-1) |
 | 422 | `unsupported` | The server cannot serve the attachment as declared: its form, its class or its harness (WS-1) |
 | 429 | `temporarily_unavailable` | A limit of the bot or of its instance is reached: try again after `Retry-After` (LIMIT-1 to LIMIT-3) |
-| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, or the call carries no subject for a tool WS-1's answer names `federated` (TOK-1) |
+| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, holds no view yet of the tools of a bot that declares tools, or the call carries no subject for a tool WS-1's answer names `federated` (TOK-1) |
 | 503 | `temporarily_unavailable` | The server, a provider or an issuer cannot answer now: try again after `Retry-After` where it is given |
 
 Interface 3's errors reach the client so:
@@ -191,6 +191,7 @@ Interface 3's errors reach the client so:
   Each token lives at most an hour, and grants nothing outside its own service and this bot's workspace.
   - **The issuers.** The server obtains the tokens from the place's model gateway (interface 5) and tool proxy for the bot, and MUST NOT keep them past its answer.
   - **No issuer.** A server with no issuer configured MUST answer 503 `waiting_for_gateway`.
+  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After`, and no token is issued. A tool absent from a view the place holds is unavailable, and is not waited for. WS-1 answers no tool until the place holds the view.
   - **The body.** The call carries no body, or `TokensRequest`, `{"subjects": {<tool>: <token>}}`.
     - **What a subject is.** For each tool WS-1's answer names `federated`, the client sends the bot's own token issued for that tool's `audience`. The server passes it to the tool proxy, which exchanges it at the tool's issuer (interface 8's FED-1).
     - **What the server takes.** A subject is a JWT the place issued for the calling workload, as it issues the call's credential (CRED-2), and the server MUST check that it:
@@ -207,9 +208,11 @@ Interface 3's errors reach the client so:
   - **The order.** A call is refused in this order, the first that applies answering:
     1. the body and its subjects, 400 `invalid`;
     2. a workspace not acquired, 404 `not_found`;
-    3. no issuer, 503 `waiting_for_gateway`;
+    3. no issuer, or no view of the bot's tools yet, 503 `waiting_for_gateway`;
     4. a federated tool with no subject, 503 `waiting_for_gateway`;
     5. the bot's limit, 429 (LIMIT-1).
+
+    A subject is checked against the tools the view names, so a call the place holds no view for yet may be answered 503 before its subjects are checked.
 
     None of them takes from the bot's limit.
 - **TOK-2.** The client MUST write the tokens into the workspace's token files with FILE-1, and MUST obtain and write new ones before two thirds of the shortest `expiresIn` have passed. So none in the workspace is more than an hour old (interface 2's CRED-1).
@@ -252,6 +255,7 @@ Interface 3's errors reach the client so:
   - **No earlier server is sent one.** A client sends it only to a server whose answer names that member.
   - **No earlier client loses a tool it had.** A tool answers `federated` only where its declaration names a `federated` credential, which no declaration before interface 1's release 0.2.0 does. A bot whose declaration names one waits, the model's token with its tools', until its client sends the subject, as TOK-1 states.
 - **CRED-2's single audience** is a tightening of release 0.4.0: a credential whose `aud` names the server's own audience with another is refused. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
+- **TOK-1's wait for a view of the bot's tools** is a tightening of release 0.5.0: a server that answered such a bot its model token alone answers 503 `waiting_for_gateway` with `Retry-After`, which every client of an earlier release already waits on (REN-1).
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.

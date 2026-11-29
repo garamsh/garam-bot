@@ -2,6 +2,7 @@ package workspaceaccess
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
@@ -25,7 +26,8 @@ type ModelIssuer interface {
 // A place with none answers a Bot that declares tools waiting_for_gateway.
 type ToolIssuer interface {
 	// Tools answers the tools the place holds available for the Bot of uid, as the place's own view of
-	// it names them. A tool the place holds unavailable is absent.
+	// it names them. A tool the place holds unavailable is absent. Where the place holds no view of the
+	// Bot's tools yet, it answers an error that is ErrToolsNotKnown.
 	Tools(ctx context.Context, bot Bot, uid string) ([]PlaceTool, error)
 	// ToolTrust answers the roots the tool proxy's certificate chains to, PEM, and "" where the
 	// workspace's system roots verify it.
@@ -43,6 +45,10 @@ type PlaceTool struct {
 	Name     string
 	Audience string
 }
+
+// ErrToolsNotKnown is a Tools answer for a Bot whose tools the place holds no view of yet: TOK-1 waits
+// for it as for an issuer, answering waiting_for_gateway, and WS-1 answers no tool.
+var ErrToolsNotKnown = fmt.Errorf("%w: the place holds no view of the Bot's tools yet", errWaitingForGateway)
 
 // RetryError is an issuer's call its gateway refused for now, naming how long to wait. It is answered
 // 503 with that wait as Retry-After.

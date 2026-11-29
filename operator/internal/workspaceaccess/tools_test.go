@@ -130,6 +130,56 @@ func TestTokens_AnswersAFederatedToolWithNoSubjectWaitingForGatewayAndIssuesNoth
 	h.issuer.mu.Unlock()
 }
 
+func TestTokens_AnswersABotWhoseToolsThePlaceHoldsNoViewOfYetWaitingForGatewayWithRetryAfter(t *testing.T) {
+	h, p := federated(t)
+	h.issuer.mu.Lock()
+	h.issuer.toolsErr = workspaceaccess.RetryError{Err: workspaceaccess.ErrToolsNotKnown, Wait: 3 * time.Second}
+	h.issuer.mu.Unlock()
+
+	refused := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
+	assert.Equal(t, http.StatusServiceUnavailable, refused.status, refused.raw)
+	assert.Equal(t, access.CodeWaitingForGateway, refused.code)
+	assert.Equal(t, "3", refused.header.Get(access.HeaderRetryAfter))
+	assert.Empty(t, workspaceOf(t, p.call(http.MethodGet, mainPath, nil)).Tools,
+		"WS-1 answers no tool until the place holds the Bot's")
+	h.issuer.mu.Lock()
+	assert.Empty(t, h.issuer.issued, "no token is issued, the model's among them")
+	h.issuer.toolsErr = nil
+	h.issuer.mu.Unlock()
+
+	answered := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
+	assert.Equal(t, http.StatusOK, answered.status, "control: once the place holds them: %s", answered.raw)
+}
+
+func TestWorkspace_AsksThePlaceNoToolOfABotThatDeclaresNoneAndNoTrustWhereItHoldsNone(t *testing.T) {
+	h := newHarness(t, options{})
+	declared := h.bot()
+	h.toolless(declared)
+	p := h.instance(declared)
+	p.running()
+	h.issuer.mu.Lock()
+	h.issuer.toolTrust = "not a root"
+	h.issuer.mu.Unlock()
+
+	assert.Empty(t, workspaceOf(t, p.call(http.MethodGet, mainPath, nil)).Tools)
+	assert.Equal(t, http.StatusOK, p.tokens().status)
+	h.issuer.mu.Lock()
+	assert.Zero(t, h.issuer.toolsAsked, "a Bot that declares no tool has the place asked for none")
+	assert.Zero(t, h.issuer.trustAsked, "nor the tool proxy's trust read")
+	h.issuer.catalog = nil
+	h.issuer.mu.Unlock()
+
+	other := h.bot()
+	q := h.instance(other)
+	q.running()
+	assert.Empty(t, workspaceOf(t, q.call(http.MethodGet, mainPath, nil)).Tools,
+		"a Bot that declares a tool the place holds none of")
+	h.issuer.mu.Lock()
+	defer h.issuer.mu.Unlock()
+	assert.Positive(t, h.issuer.toolsAsked, "control: the place is asked for its tools")
+	assert.Zero(t, h.issuer.trustAsked, "answers no trust, so reads none")
+}
+
 func TestTokens_RefusesASubjectTOK1DoesNotTake(t *testing.T) {
 	h, p := federated(t)
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
