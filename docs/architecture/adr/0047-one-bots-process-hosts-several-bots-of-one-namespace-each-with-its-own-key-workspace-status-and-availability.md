@@ -34,12 +34,12 @@ Options considered:
    - `--bots-dir`, a directory of Bot files in interface 1's file form, one Bot to a file, read again every 5 seconds;
    - `--hosting-url`, interface 9 from its place's connector (decision 5).
 
-   A host runs Bots of one namespace only, so it never mixes organizations (ADR 0031). A Bot of another namespace is not started, and the host's status names it. The host's own flags are as now: the connector, its trust and the host's credential files, and garam's mailbox origin and root.
+   A host runs Bots of one namespace only, so it never mixes organizations (ADR 0031). A Bot of another namespace is not started, and the host's status names it. The host's own flags are as now: the connector, its trust and the host's credential files, and the controller bindings of the place (ADR 0051 decision 2).
 
 2. **Each hosted Bot runs in a part of its own.** A part holds:
    - its own ES256 key, made when the part starts, so a token is bound to one bot (interface 6 KEY-1);
    - its own token, its own workspace and driver, since the harness keeps one workspace per bot (ADR 0043);
-   - its own message source: its mailbox by its GRN, or its inbox at `<--inbox-dir>/<name>`;
+   - its own message source: interface 11 at its controller binding, or its inbox at `<--inbox-dir>/<name>`;
    - its own status.
 
    Parts start and stop alone:
@@ -68,7 +68,7 @@ Options considered:
    - **Readiness** no longer means available.
 
 5. **Interface 9, hosting, is `api/hosting/v1alpha1/`.** It is the protocol between a host and the place that assigns it Bots. Its client is the host process, and its server is the place's connector: the cluster connector, and the daemon for its children. It carries:
-   - **the assignment:** a long poll with a cursor, answered at once on a change and held up to 50 seconds as DECL-3 holds. It answers the Bots the place assigned to the calling host instance, each in interface 1's file form, with what the place gives for each: its GRN, for a Bot garam declared;
+   - **the assignment:** a long poll with a cursor, answered at once on a change and held up to 50 seconds as DECL-3 holds. It answers the Bots the place assigned to the calling host instance, each in interface 1's file form, with what the place gives for each: its controller binding, for a Bot a controller declared;
    - **availability:** a part's report of its bot's `availability`, as decision 4 sends it.
 
    The credential is the place's credential of the host instance, of the audience `garam-hosting`, with interface 7's proof and limits. Without garam, a manager of the user's own serves it, or uses `--bots-dir` and the status files instead. It is held to the interface rules: a specification, a conformance suite, and a reference server as the second implementation (`docs/convention/interfaces.md`).
@@ -100,7 +100,7 @@ Implementation: garam-bot#1355 (the host in `garam-bot run`), garam-bot#1356 (in
 - Bots of one namespace share a process. One bot's part reaches every other part's keys and tokens in that memory, as one Pod already reached every process's files. Organizations stay apart because a host holds one namespace.
 - A fault the runtime cannot catch stops every bot of the host. Each comes back with a new key when the host restarts.
 - The exact reason a bot cannot take a message now reaches garam from a cluster too, and a cluster's rollouts no longer wait on any bot's availability. That reverses ADR 0046's coarse cluster reason and its readiness that meant availability.
-- A host holds one mailbox long poll per garam bot, so up to 1000 at once to garam from a pool Pod.
+- A host holds one interface 11 long poll per Bot of a controller binding, so up to 1000 at once to garam from a pool Pod.
 - A new interface, 9, has to be specified, with its suite and reference server, and interfaces 6 and 7 each take a release.
 - A Shared Bot with a `federated` tool costs a Pod of its own.
 - At a PC and a naru host, every bot of the place stops together when the host child does.

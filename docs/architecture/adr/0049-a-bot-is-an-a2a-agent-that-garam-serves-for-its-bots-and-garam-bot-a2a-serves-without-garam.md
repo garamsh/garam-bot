@@ -66,7 +66,7 @@ Options considered:
 
 3. **The host records each task's result, and sends it where the message came from.**
    - **Without garam.** For every task, the host writes `/run/garam-bot/bots/<name>/results/<task>.json`: its state, its outcome and reason, the text of its `message` events, and when it was taken and done. `garam-bot a2a` reads it there. The host removes a result seven days after its task is done.
-   - **At garam.** For a mailbox message, the host also sends the result to garam with the bot's token, bound to the message it answers. garam keeps it with the message for as long as it keeps the message's state, and its A2A server answers from it. The call is garam's, decided in its own ADR (garam issue below).
+   - **At garam.** For a message of interface 11, the host also sends the result by interface 11's result call with the bot's token, bound to the message it answers (ADR 0051 decision 2). garam keeps it with the message for as long as it keeps the message's state, and its A2A server answers from it (garam#2132).
 
 4. **Authentication is the server's.**
    - **At garam.** The card names garam's OpenID Connect issuer, and a caller is any identity garam authenticates. garam's policy decides whether it may send to that bot.

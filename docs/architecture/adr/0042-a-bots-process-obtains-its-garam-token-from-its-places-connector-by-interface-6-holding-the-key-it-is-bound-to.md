@@ -15,7 +15,7 @@ A record states one current decision and is kept current: update the body when t
 
 ## Decision
 
-1. **The bot token is interface 6, `api/bot-token/v1alpha1/`.** It has one call, which a bot's process makes to its place's connector. The call carries the place's credential naming the bot and a DPoP proof the process signed. It answers garam's token, bound to the proof's key.
+1. **The bot token is interface 6, `api/bot-token/v1alpha1/`.** It has one call, which a bot's process makes to its place's connector. The call carries the place's credential naming the bot and a DPoP proof the process signed. It answers the token of the Bot's controller, garam's for a Bot garam declared, bound to the proof's key. The server is the controller's, named by the place's controller binding (ADR 0051 decision 2).
 2. **The key is the process's alone.** `garam-bot run` makes an ES256 key at start and keeps it in memory. It signs each proof itself, and never writes, sends or hands the private key to anyone. A new process makes a new key and obtains a new token.
 3. **No bot token is at rest.** The connector passes the proof through unchanged and keeps no token past its answer. The process holds its token in memory alone, and no Secret or file holds one.
 4. **A place credential obtains one token.** Once a token is answered for it, the server refuses the credential, whatever key signs the proof. A credential read after its use obtains nothing. One taken before its use obtains one token, bound to the taker's key, and the rightful process's next request is then refused, which shows the theft.
@@ -24,7 +24,7 @@ A record states one current decision and is kept current: update the body when t
 5. **The process renews.** It obtains a new token before two thirds of the current one's life have passed, and at once when garam refuses the one it holds with 401. It keeps the token it holds until a new one is answered, never past the token's expiry, and backs off from 1 to 60 seconds after a failure.
 6. **`garam-bot run` takes `--connector-url`, `--connector-trust-file` and `--credential-file`** in place of `--token-file`. It reads the trust file again as it changes, and the credential file again for each request. Without `--connector-url`, the bot runs with no garam identity.
 7. **The server resolves the bot from what its place applied**, never from a mark on the bot another writer can set. It limits each bot's exchanges with garam alone, so one bot's failed requests cost no other bot.
-8. **At a cluster**, the connector serves interface 6 over TLS with a certificate it makes itself. The place's credential is the Bot's projected ServiceAccount token. garam-bot-operator's ADR 0097 decides both.
+8. **At a cluster**, garam's connector serves interface 6 over TLS with a certificate it makes itself. The place's credential is the Bot's projected ServiceAccount token. garam-bot-operator's ADR 0097 decides both.
 
 ## Consequences
 

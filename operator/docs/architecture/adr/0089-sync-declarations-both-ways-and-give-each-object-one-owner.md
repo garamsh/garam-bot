@@ -1,6 +1,6 @@
 # ADR 0089: Sync declarations both ways between garam and a connected cluster, and give each object one owner
 
-> Status: accepted
+> Status: accepted; decision 1's owner `garam` read as any controller binding's name by ADR-0107, from garam-bot#1366 and #1367
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

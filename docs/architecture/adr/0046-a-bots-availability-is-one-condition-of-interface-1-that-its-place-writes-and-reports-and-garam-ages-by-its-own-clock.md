@@ -79,7 +79,7 @@ Options considered for each part:
    - A cluster's Bot shows `Available` in `kubectl get bot`.
    - The daemon's local API answers each Bot's condition and watches it (garam-bot#1234).
    - `garam-bot status` prints the status file's `availability`, and `garam-bot probe --available` serves any other manager: systemd, a container engine, or another orchestrator.
-   - A control plane other than garam serves interface 4 and reads REP-10 and REP-11 as garam does.
+   - A controller other than garam reads each Bot's `Available` condition at its place, through the kube API or the daemon's local API, as garam's connector reads it to report (ADR 0051 decision 6).
    - Queueing is the inbox. A file is pending while it exists, done once removed and rejected as `.<name>.rejected`.
 
    No place falls silent to a reader at the place itself. The heartbeat's 30 seconds is the staleness there.
