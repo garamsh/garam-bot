@@ -23,7 +23,7 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/garam"
 )
 
-// testPinnedTool is the tool the specs declare a pin for. It is sherlock's one
+// testPinnedTool is the tool the specs declare a pin for. It is the in-house agent's one
 // required tool, so a declaration leaving it out is an agent that cannot start
 // whatever else the set names.
 const testPinnedTool = "message_send"
@@ -68,7 +68,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(container.Resources.Requests.Memory().String()).To(Equal("256Mi"))
 
 		By("putting the credential nowhere in the environment, which carries the memory store's path alone")
-		Expect(container.Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeSherlock.memoryPathVariable, Value: agentTypeSherlock.memoryPath()}))
+		Expect(container.Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeInHouse.memoryPathVariable, Value: agentTypeInHouse.memoryPath()}))
 		Expect(container.EnvFrom).To(BeEmpty())
 
 		By("claiming the Agent's storage size for the volume it keeps state on")
@@ -78,7 +78,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(claim.Spec.Resources.Requests.Storage().String()).To(Equal("1Gi"))
 		Expect(container.VolumeMounts).To(ContainElement(corev1.VolumeMount{
 			Name:      claim.Name,
-			MountPath: agentTypeSherlock.stateMountPath,
+			MountPath: agentTypeInHouse.stateMountPath,
 		}))
 	})
 
@@ -107,14 +107,14 @@ var _ = Describe("Agent workload", func() {
 		created := statefulSetFor(name).ResourceVersion
 
 		edited := readAgent(name)
-		edited.Spec.Image = "example.com/sherlock:v0.2.0"
+		edited.Spec.Image = "example.com/agent:v0.2.0"
 		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
 
 		_, err = reconcileAgent(name)
 		Expect(err).NotTo(HaveOccurred())
 
 		workload := statefulSetFor(name)
-		Expect(workload.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/sherlock:v0.2.0"))
+		Expect(workload.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/agent:v0.2.0"))
 		Expect(workload.ResourceVersion).NotTo(Equal(created))
 	})
 
@@ -207,7 +207,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(serverRoot.Secret.SecretName).To(Equal(agent.Spec.CredentialsSecretName))
 		Expect(serverRoot.Secret.Items).To(Equal([]corev1.KeyToPath{{Key: garam.ServerRootKey, Path: garam.ServerRootKey}}))
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: serverRootVolumeName, MountPath: agentTypeSherlock.credentialsMountPath, ReadOnly: true}))
+			corev1.VolumeMount{Name: serverRootVolumeName, MountPath: agentTypeInHouse.credentialsMountPath, ReadOnly: true}))
 	})
 
 	It("mounts no credential where no adapter is placed", func() {
@@ -221,7 +221,7 @@ var _ = Describe("Agent workload", func() {
 		pod := statefulSetFor(name).Spec.Template.Spec
 		Expect(pod.InitContainers).To(BeEmpty())
 		Expect(pod.Containers[0].VolumeMounts).To(ConsistOf(
-			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeSherlock.stateMountPath},
+			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeInHouse.stateMountPath},
 		))
 		Expect(pod.Volumes).To(BeEmpty())
 	})
@@ -340,13 +340,13 @@ var _ = Describe("Agent workload", func() {
 
 		By("telling the workspace where to listen and the agent the same place to dial")
 		listen := environmentOf(workspace)
-		Expect(listen[agentTypeSherlock.listenAddressVariable]).To(Equal(agentTypeSherlock.workspaceAddress))
-		Expect(environmentOf(pod.Containers[0])[agentTypeSherlock.workspaceAddressVariable]).To(Equal(listen[agentTypeSherlock.listenAddressVariable]))
+		Expect(listen[agentTypeInHouse.listenAddressVariable]).To(Equal(agentTypeInHouse.workspaceAddress))
+		Expect(environmentOf(pod.Containers[0])[agentTypeInHouse.workspaceAddressVariable]).To(Equal(listen[agentTypeInHouse.listenAddressVariable]))
 
 		By("giving it a directory on a volume of its own, at the path the agent holds its state at")
 		Expect(workspace.VolumeMounts).To(ConsistOf(
-			corev1.VolumeMount{Name: workspaceVolumeName, MountPath: agentTypeSherlock.stateMountPath}))
-		Expect(listen[agentTypeSherlock.workspaceDirVariable]).To(HavePrefix(agentTypeSherlock.stateMountPath + "/"))
+			corev1.VolumeMount{Name: workspaceVolumeName, MountPath: agentTypeInHouse.stateMountPath}))
+		Expect(listen[agentTypeInHouse.workspaceDirVariable]).To(HavePrefix(agentTypeInHouse.stateMountPath + "/"))
 
 		By("leaving what its image runs alone, and mounting it no credential it does not read")
 		Expect(workspace.Command).To(BeEmpty())
@@ -364,13 +364,13 @@ var _ = Describe("Agent workload", func() {
 
 		pod := statefulSetFor(name).Spec.Template.Spec
 		agentContainer := containerOf(pod, agentContainerName)
-		volume := agentTypeSherlock.stateMountPath + "/"
+		volume := agentTypeInHouse.stateMountPath + "/"
 
 		By("pointing the agent at an absolute path under the mount of the volume its state is claimed on")
 		Expect(agentContainer.VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeSherlock.stateMountPath}))
-		Expect(environmentOf(agentContainer)).To(HaveKey(agentTypeSherlock.memoryPathVariable))
-		memoryPath := environmentOf(agentContainer)[agentTypeSherlock.memoryPathVariable]
+			corev1.VolumeMount{Name: stateVolumeName, MountPath: agentTypeInHouse.stateMountPath}))
+		Expect(environmentOf(agentContainer)).To(HaveKey(agentTypeInHouse.memoryPathVariable))
+		memoryPath := environmentOf(agentContainer)[agentTypeInHouse.memoryPathVariable]
 		Expect(memoryPath).To(HavePrefix(volume))
 
 		By("giving the store a directory of its own, so the outbox derived beside it lands in the same subtree")
@@ -404,8 +404,8 @@ var _ = Describe("Agent workload", func() {
 		Expect(workspace.SecurityContext.RunAsUser).To(BeNil())
 		Expect(pod.SecurityContext.RunAsUser).NotTo(BeNil())
 
-		By("stating that same user as the account exec children run under, which sherlock refuses to guess")
-		Expect(environmentOf(workspace)[agentTypeSherlock.execUserVariable]).
+		By("stating that same user as the account exec children run under, which the in-house agent refuses to guess")
+		Expect(environmentOf(workspace)[agentTypeInHouse.execUserVariable]).
 			To(Equal(strconv.FormatInt(*pod.SecurityContext.RunAsUser, 10)))
 	})
 
@@ -437,7 +437,7 @@ var _ = Describe("Agent workload", func() {
 
 		By("carrying no second container and telling the agent to dial nothing")
 		Expect(unset.Containers).To(HaveLen(1))
-		Expect(unset.Containers[0].Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeSherlock.memoryPathVariable, Value: agentTypeSherlock.memoryPath()}))
+		Expect(unset.Containers[0].Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeInHouse.memoryPathVariable, Value: agentTypeInHouse.memoryPath()}))
 
 		set := statefulSetFor(named).Spec.Template.Spec
 
@@ -463,7 +463,7 @@ var _ = Describe("Agent workload", func() {
 		pod := statefulSetFor(name).Spec.Template.Spec
 		Expect(pod.Containers).To(HaveLen(1))
 		Expect(pod.Containers[0].Name).To(Equal(agentContainerName))
-		Expect(pod.Containers[0].Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeSherlock.memoryPathVariable, Value: agentTypeSherlock.memoryPath()}))
+		Expect(pod.Containers[0].Env).To(ConsistOf(corev1.EnvVar{Name: agentTypeInHouse.memoryPathVariable, Value: agentTypeInHouse.memoryPath()}))
 	})
 
 	It("builds a Pod carrying the workspace that a namespace enforcing PodSecurity restricted admits", func() {
@@ -480,7 +480,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(admitted.Spec.Containers).To(HaveLen(2))
 		Expect(k8sClient.Create(ctx, admitted)).To(Succeed())
 
-		By("creating the same Pod with the capability sherlock needs only on the root path, which it refuses")
+		By("creating the same Pod with the capability the in-house agent needs only on the root path, which it refuses")
 		refused := podOf(statefulSetFor(name), namespace)
 		refused.Name += "-privileged"
 		at := slices.IndexFunc(refused.Spec.Containers, func(container corev1.Container) bool {
@@ -523,7 +523,7 @@ var _ = Describe("Agent workload", func() {
 			To(BeNumerically(">", slices.Index(names, outboxContainerName)))
 
 		By("configuring it as the agent, against garam's listener and the agent's gateway")
-		gatewayAddress := agentTypeSherlock.gatewayAddress
+		gatewayAddress := agentTypeInHouse.gatewayAddress
 		Expect(environmentOf(adapter)).To(Equal(map[string]string{
 			adapterAgentSetting:          testGRN,
 			adapterMachineURLSetting:     "https://" + testGaramAddress,
@@ -542,12 +542,12 @@ var _ = Describe("Agent workload", func() {
 			corev1.VolumeMount{Name: credentialsVolumeName, MountPath: adapterCredentialsMountPath, ReadOnly: true},
 			corev1.VolumeMount{Name: placementVolumeName, MountPath: placementMountPath, ReadOnly: true},
 			corev1.VolumeMount{Name: controlRootVolumeName, MountPath: controlRootMountPath, ReadOnly: true},
-			corev1.VolumeMount{Name: stateVolumeName, MountPath: outboxMountPath, SubPath: agentTypeSherlock.outboxDir()},
+			corev1.VolumeMount{Name: stateVolumeName, MountPath: outboxMountPath, SubPath: agentTypeInHouse.outboxDir()},
 		))
 
 		By("telling the agent's gateway to listen where the adapter dials, and mounting nothing new on the agent")
 		agentContainer := containerOf(pod, agentContainerName)
-		Expect(environmentOf(agentContainer)).To(HaveKeyWithValue(agentTypeSherlock.listenAddressVariable, gatewayAddress))
+		Expect(environmentOf(agentContainer)).To(HaveKeyWithValue(agentTypeInHouse.listenAddressVariable, gatewayAddress))
 		for _, mount := range agentContainer.VolumeMounts {
 			Expect(mount.MountPath).NotTo(Equal(adapterCredentialsMountPath))
 		}
@@ -596,7 +596,7 @@ var _ = Describe("Agent workload", func() {
 		pod := statefulSetFor(name).Spec.Template.Spec
 		Expect(pod.InitContainers).To(BeEmpty())
 		Expect(environmentOf(containerOf(pod, agentContainerName))).
-			NotTo(HaveKey(agentTypeSherlock.listenAddressVariable))
+			NotTo(HaveKey(agentTypeInHouse.listenAddressVariable))
 
 		By("reconciling an Agent with a GRN while this operator names an image and no garam listener")
 		withGRN := "adapter-without-listener"
@@ -630,7 +630,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(pod.InitContainers).To(BeEmpty())
 		Expect(pod.Volumes).NotTo(ContainElement(HaveField("Name", credentialsVolumeName)))
 		Expect(environmentOf(containerOf(pod, agentContainerName))).
-			NotTo(HaveKey(agentTypeSherlock.listenAddressVariable))
+			NotTo(HaveKey(agentTypeInHouse.listenAddressVariable))
 	})
 
 	It("gives no reply instruction where no adapter is placed, the ego staying as declared", func() {
@@ -654,7 +654,7 @@ var _ = Describe("Agent workload", func() {
 		}
 		Expect(statefulSetFor(bare).Spec.Template.Spec.InitContainers).To(BeEmpty())
 		Expect(containerOf(statefulSetFor(bare).Spec.Template.Spec, agentContainerName).Args).
-			NotTo(ContainElement(sherlockEgoFileFlag))
+			NotTo(ContainElement(inHouseEgoFileFlag))
 		Expect(environmentOf(initContainerOf(statefulSetFor(declared).Spec.Template.Spec, configContainerName))).
 			To(HaveKeyWithValue(egoContentVariable, testEgo))
 
@@ -712,15 +712,15 @@ var _ = Describe("Agent workload", func() {
 		Expect(written.EmptyDir).NotTo(BeNil())
 		Expect(written.EmptyDir.Medium).To(BeEmpty())
 
-		By("writing it before the agent starts, at a mode sherlock does not refuse")
+		By("writing it before the agent starts, at a mode the in-house agent does not refuse")
 		config := initContainerOf(pod, configContainerName)
 		Expect(config.Image).To(Equal(testCopyImage))
 		Expect(config.ImagePullPolicy).To(Equal(corev1.PullAlways))
 		script := strings.Join(config.Command, " ")
 		Expect(script).To(ContainSubstring("umask 077"))
-		Expect(script).To(ContainSubstring(agentTypeSherlock.configFileIn(agentTypeSherlock.configMountPath)))
+		Expect(script).To(ContainSubstring(agentTypeInHouse.configFileIn(agentTypeInHouse.configMountPath)))
 		Expect(config.VolumeMounts).To(ConsistOf(
-			corev1.VolumeMount{Name: configVolumeName, MountPath: agentTypeSherlock.configMountPath}))
+			corev1.VolumeMount{Name: configVolumeName, MountPath: agentTypeInHouse.configMountPath}))
 
 		By("carrying the file's text to that container and to nothing the agent spawns")
 		Expect(environmentOf(config)).To(HaveKeyWithValue(configContentVariable,
@@ -730,8 +730,8 @@ var _ = Describe("Agent workload", func() {
 
 		By("giving the agent the file read-only and the directory it resolves one from")
 		Expect(agentContainer.VolumeMounts).To(ContainElement(corev1.VolumeMount{
-			Name: configVolumeName, MountPath: agentTypeSherlock.configMountPath, ReadOnly: true}))
-		Expect(environmentOf(agentContainer)).To(HaveKeyWithValue(agentTypeSherlock.configHomeVariable, agentTypeSherlock.configMountPath))
+			Name: configVolumeName, MountPath: agentTypeInHouse.configMountPath, ReadOnly: true}))
+		Expect(environmentOf(agentContainer)).To(HaveKeyWithValue(agentTypeInHouse.configHomeVariable, agentTypeInHouse.configMountPath))
 	})
 
 	It("writes garam's reply instruction into an instructions file wherever the adapter is placed, leaving the ego the Agent's", func() {
@@ -742,8 +742,8 @@ var _ = Describe("Agent workload", func() {
 			agent.Spec.Ego = ego
 			createAgent(agent)
 		}
-		egoFile := agentTypeSherlock.egoFileIn(agentTypeSherlock.configMountPath)
-		instructionsFile := agentTypeSherlock.instructionsFileIn(agentTypeSherlock.configMountPath)
+		egoFile := agentTypeInHouse.egoFileIn(agentTypeInHouse.configMountPath)
+		instructionsFile := agentTypeInHouse.instructionsFileIn(agentTypeInHouse.configMountPath)
 
 		By("the instruction is the instructions file, and the ego exactly as declared")
 		declared := "instructions-beside-ego"
@@ -752,10 +752,10 @@ var _ = Describe("Agent workload", func() {
 		Expect(err).NotTo(HaveOccurred())
 		pod := statefulSetFor(declared).Spec.Template.Spec
 		written := environmentOf(initContainerOf(pod, configContainerName))
-		Expect(written).To(HaveKeyWithValue(instructionsContentVariable, agentTypeSherlock.garamReplyInstruction))
+		Expect(written).To(HaveKeyWithValue(instructionsContentVariable, agentTypeInHouse.garamReplyInstruction))
 		Expect(written).To(HaveKeyWithValue(egoContentVariable, testEgo))
-		Expect(containerOf(pod, agentContainerName).Args).To(Equal([]string{sherlockAgentCommand,
-			sherlockAgentIDFlag, testGRN, sherlockEgoFileFlag, egoFile, sherlockInstructionsFlag, instructionsFile}))
+		Expect(containerOf(pod, agentContainerName).Args).To(Equal([]string{inHouseAgentCommand,
+			inHouseAgentIDFlag, testGRN, inHouseEgoFileFlag, egoFile, inHouseInstructionsFlag, instructionsFile}))
 
 		By("no declared ego, so no ego file, and the image's default ego is kept")
 		bare := "instructions-default-ego"
@@ -764,14 +764,14 @@ var _ = Describe("Agent workload", func() {
 		Expect(err).NotTo(HaveOccurred())
 		pod = statefulSetFor(bare).Spec.Template.Spec
 		written = environmentOf(initContainerOf(pod, configContainerName))
-		Expect(written).To(HaveKeyWithValue(instructionsContentVariable, agentTypeSherlock.garamReplyInstruction))
+		Expect(written).To(HaveKeyWithValue(instructionsContentVariable, agentTypeInHouse.garamReplyInstruction))
 		Expect(written).NotTo(HaveKey(egoContentVariable))
-		Expect(containerOf(pod, agentContainerName).Args).To(Equal([]string{sherlockAgentCommand,
-			sherlockAgentIDFlag, testGRN, sherlockInstructionsFlag, instructionsFile}))
+		Expect(containerOf(pod, agentContainerName).Args).To(Equal([]string{inHouseAgentCommand,
+			inHouseAgentIDFlag, testGRN, inHouseInstructionsFlag, instructionsFile}))
 
 		By("mounting the file read-only into the agent and into no other container that runs beside it")
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(corev1.VolumeMount{
-			Name: configVolumeName, MountPath: agentTypeSherlock.configMountPath, ReadOnly: true}))
+			Name: configVolumeName, MountPath: agentTypeInHouse.configMountPath, ReadOnly: true}))
 		for _, container := range append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...) {
 			if container.Name == agentContainerName || container.Name == configContainerName {
 				continue
@@ -780,7 +780,7 @@ var _ = Describe("Agent workload", func() {
 		}
 
 		By("saying only what garam's envelope allows")
-		Expect(agentTypeSherlock.garamReplyInstruction).To(SatisfyAll(
+		Expect(agentTypeInHouse.garamReplyInstruction).To(SatisfyAll(
 			ContainSubstring("garam-message.v1"), ContainSubstring("outer `body`"),
 			ContainSubstring("`message_send`"), ContainSubstring("channel `garam`"),
 			ContainSubstring("exact outer `sender` as the target"),
@@ -797,7 +797,7 @@ var _ = Describe("Agent workload", func() {
 		_, err := reconcileAgentWithAdapter(placed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(containerOf(statefulSetFor(placed).Spec.Template.Spec, agentContainerName).Args).
-			To(ContainElement(sherlockInstructionsFlag))
+			To(ContainElement(inHouseInstructionsFlag))
 
 		By("an Agent a user wrote, with no identity, so no adapter, under the same reconciler")
 		written := "instructions-no-adapter"
@@ -810,29 +810,29 @@ var _ = Describe("Agent workload", func() {
 		pod := statefulSetFor(written).Spec.Template.Spec
 		Expect(environmentOf(initContainerOf(pod, configContainerName))).NotTo(HaveKey(instructionsContentVariable))
 		Expect(environmentOf(initContainerOf(pod, configContainerName))).To(HaveKeyWithValue(egoContentVariable, testEgo))
-		Expect(containerOf(pod, agentContainerName).Args).NotTo(ContainElement(sherlockInstructionsFlag))
+		Expect(containerOf(pod, agentContainerName).Args).NotTo(ContainElement(inHouseInstructionsFlag))
 	})
 
 	It("writes the instructions file beside the ego, at the mode the config file takes", func() {
 		dir := GinkgoT().TempDir()
-		command := writeConfigCommand(dir, agentTypeSherlock, true, true, false)
+		command := writeConfigCommand(dir, agentTypeInHouse, true, true, false)
 		run := exec.Command(command[0], command[1:]...)
 		run.Dir = dir
 		run.Env = append(os.Environ(), configContentVariable+"=tools: {}\n", egoContentVariable+"="+testEgo,
-			instructionsContentVariable+"="+agentTypeSherlock.garamReplyInstruction)
+			instructionsContentVariable+"="+agentTypeInHouse.garamReplyInstruction)
 		output, err := run.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
 		By("the control: the ego file, holding the ego alone")
-		ego, err := os.ReadFile(agentTypeSherlock.egoFileIn(dir))
+		ego, err := os.ReadFile(agentTypeInHouse.egoFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(ego)).To(Equal(testEgo))
 
 		By("the instructions file, holding the instruction exactly")
-		instructions, err := os.ReadFile(agentTypeSherlock.instructionsFileIn(dir))
+		instructions, err := os.ReadFile(agentTypeInHouse.instructionsFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(instructions)).To(Equal(agentTypeSherlock.garamReplyInstruction))
-		info, err := os.Stat(agentTypeSherlock.instructionsFileIn(dir))
+		Expect(string(instructions)).To(Equal(agentTypeInHouse.garamReplyInstruction))
+		info, err := os.Stat(agentTypeInHouse.instructionsFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 	})
@@ -845,25 +845,25 @@ var _ = Describe("Agent workload", func() {
 			testSecondTool: `sha256:bb" ; touch escaped ; echo "`,
 			testPinnedTool: testToolPin,
 		}
-		file, err := agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Tools: agentv1alpha1.ToolSet{Pins: pins}}, nil)
+		file, err := agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Tools: agentv1alpha1.ToolSet{Pins: pins}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		command := writeConfigCommand(dir, agentTypeSherlock, false, false, false)
+		command := writeConfigCommand(dir, agentTypeInHouse, false, false, false)
 		run := exec.Command(command[0], command[1:]...)
 		run.Dir = dir
 		run.Env = append(os.Environ(), configContentVariable+"="+file)
 		output, err := run.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
-		By("leaving a file sherlock's owner-only rule accepts")
-		info, err := os.Stat(agentTypeSherlock.configFileIn(dir))
+		By("leaving a file the in-house agent's owner-only rule accepts")
+		info, err := os.Stat(agentTypeInHouse.configFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 
 		By("landing every pin in it exactly as it was declared")
-		content, err := os.ReadFile(agentTypeSherlock.configFileIn(dir))
+		content, err := os.ReadFile(agentTypeInHouse.configFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
-		written := sherlockConfig{}
+		written := inHouseConfig{}
 		Expect(yaml.Unmarshal(content, &written)).To(Succeed())
 		Expect(written.Tools.Pins).To(Equal(pins))
 	})
@@ -875,7 +875,7 @@ var _ = Describe("Agent workload", func() {
 		// and every pass would rewrite the StatefulSet.
 		pins := map[string]string{"web_fetch": "sha256:cc", testPinnedTool: testToolPin, testSecondTool: testSecondPin}
 
-		file, err := agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Tools: agentv1alpha1.ToolSet{Pins: pins}}, nil)
+		file, err := agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Tools: agentv1alpha1.ToolSet{Pins: pins}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(file).To(Equal("tools:\n  pins:\n" +
@@ -927,7 +927,7 @@ var _ = Describe("Agent workload", func() {
 
 		pod := statefulSetFor(name).Spec.Template.Spec
 		Expect(pod.InitContainers).To(BeEmpty())
-		Expect(environmentOf(containerOf(pod, agentContainerName))).NotTo(HaveKey(agentTypeSherlock.configHomeVariable))
+		Expect(environmentOf(containerOf(pod, agentContainerName))).NotTo(HaveKey(agentTypeInHouse.configHomeVariable))
 	})
 
 	It("builds a Pod carrying a declared tool set that a namespace enforcing PodSecurity restricted admits", func() {
@@ -961,44 +961,44 @@ var _ = Describe("Agent workload", func() {
 		agentContainer := containerOf(pod, agentContainerName)
 
 		By("writing the model's settings into the config file, naming the variable the key is in")
-		written := sherlockConfig{}
+		written := inHouseConfig{}
 		Expect(yaml.Unmarshal([]byte(environmentOf(config)[configContentVariable]), &written)).To(Succeed())
-		Expect(written.Model).To(Equal(&sherlockConfigModel{
+		Expect(written.Model).To(Equal(&inHouseConfigModel{
 			Provider:  agent.Spec.Model.Provider,
 			BaseURL:   agent.Spec.Model.BaseURL,
 			Model:     agent.Spec.Model.Name,
-			APIKeyEnv: agentTypeSherlock.modelKeyVariable,
+			APIKeyEnv: agentTypeInHouse.modelKeyVariable,
 		}))
-		Expect(written.Embedding).To(Equal(&sherlockConfigEmbedding{
+		Expect(written.Embedding).To(Equal(&inHouseConfigEmbedding{
 			BaseURL:   testEmbeddingBaseURL,
 			Model:     testEmbeddingModel,
-			APIKeyEnv: agentTypeSherlock.embeddingKeyVariable,
+			APIKeyEnv: agentTypeInHouse.embeddingKeyVariable,
 		}))
 		Expect(written.Tools).To(BeNil())
 
 		By("giving the agent's container, and no other, the key from the Secret the spec names")
 		Expect(agentContainer.Env).To(ContainElement(corev1.EnvVar{
-			Name: agentTypeSherlock.modelKeyVariable,
+			Name: agentTypeInHouse.modelKeyVariable,
 			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: modelKeySecretName(name)},
 				Key:                  agent.Spec.Model.APIKeySecretRef.Key,
 			}},
 		}))
-		Expect(environmentOf(config)).NotTo(HaveKey(agentTypeSherlock.modelKeyVariable))
+		Expect(environmentOf(config)).NotTo(HaveKey(agentTypeInHouse.modelKeyVariable))
 		Expect(agentContainer.Env).To(ContainElement(corev1.EnvVar{
-			Name: agentTypeSherlock.embeddingKeyVariable,
+			Name: agentTypeInHouse.embeddingKeyVariable,
 			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: modelKeySecretName(name)},
 				Key:                  agent.Spec.Model.Embedding.APIKeySecretRef.Key,
 			}},
 		}))
-		Expect(environmentOf(config)).NotTo(HaveKey(agentTypeSherlock.embeddingKeyVariable))
+		Expect(environmentOf(config)).NotTo(HaveKey(agentTypeInHouse.embeddingKeyVariable))
 
 		By("writing the ego into a file beside the config file, and pointing the agent at it")
-		egoFile := agentTypeSherlock.egoFileIn(agentTypeSherlock.configMountPath)
+		egoFile := agentTypeInHouse.egoFileIn(agentTypeInHouse.configMountPath)
 		Expect(environmentOf(config)).To(HaveKeyWithValue(egoContentVariable, testEgo))
 		Expect(strings.Join(config.Command, " ")).To(ContainSubstring(egoFile))
-		Expect(agentContainer.Args).To(Equal([]string{sherlockAgentCommand, sherlockAgentIDFlag, name, sherlockEgoFileFlag, egoFile}))
+		Expect(agentContainer.Args).To(Equal([]string{inHouseAgentCommand, inHouseAgentIDFlag, name, inHouseEgoFileFlag, egoFile}))
 		Expect(environmentOf(agentContainer)).NotTo(HaveKey(egoContentVariable))
 		Expect(agentContainer.Command).To(BeEmpty())
 	})
@@ -1008,38 +1008,38 @@ var _ = Describe("Agent workload", func() {
 		// An ego is free text a person writes. This one closes the quoting a
 		// command would carry it in.
 		ego := "We answer briefly.\n\" ; touch escaped ; echo \"\n"
-		file, err := agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Model: newModel("writes-an-ego")}, nil)
+		file, err := agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Model: newModel("writes-an-ego")}, nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		command := writeConfigCommand(dir, agentTypeSherlock, true, false, false)
+		command := writeConfigCommand(dir, agentTypeInHouse, true, false, false)
 		run := exec.Command(command[0], command[1:]...)
 		run.Dir = dir
 		run.Env = append(os.Environ(), configContentVariable+"="+file, egoContentVariable+"="+ego)
 		output, err := run.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
-		for _, written := range []string{agentTypeSherlock.configFileIn(dir), agentTypeSherlock.egoFileIn(dir)} {
+		for _, written := range []string{agentTypeInHouse.configFileIn(dir), agentTypeInHouse.egoFileIn(dir)} {
 			info, err := os.Stat(written)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)), written)
 		}
 
-		content, err := os.ReadFile(agentTypeSherlock.egoFileIn(dir))
+		content, err := os.ReadFile(agentTypeInHouse.egoFileIn(dir))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(Equal(ego))
 		Expect(path.Join(dir, "escaped")).NotTo(BeAnExistingFile())
 	})
 
-	It("renders a model as sherlock's model section, and leaves out a pin section nobody declared", func() {
-		file, err := agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Model: newModel("renders-a-model")}, nil)
+	It("renders a model as the in-house agent's model section, and leaves out a pin section nobody declared", func() {
+		file, err := agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Model: newModel("renders-a-model")}, nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(file).To(Equal("embedding:\n" +
-			"  api-key-env: " + agentTypeSherlock.embeddingKeyVariable + "\n" +
+			"  api-key-env: " + agentTypeInHouse.embeddingKeyVariable + "\n" +
 			"  base-url: " + testEmbeddingBaseURL + "\n" +
 			"  model: " + testEmbeddingModel + "\n" +
 			"model:\n" +
-			"  api-key-env: " + agentTypeSherlock.modelKeyVariable + "\n" +
+			"  api-key-env: " + agentTypeInHouse.modelKeyVariable + "\n" +
 			"  base-url: https://api.minimax.io/v1\n" +
 			"  model: MiniMax-M2\n" +
 			"  provider: openai-compatible\n"))
@@ -1058,7 +1058,7 @@ var _ = Describe("Agent workload", func() {
 		_, err := reconcileAgent(name)
 		Expect(err).NotTo(HaveOccurred())
 		first := statefulSetFor(name).Spec.Template.Spec
-		// Read untyped, so a revision written as a YAML number fails here: sherlock echoes the
+		// Read untyped, so a revision written as a YAML number fails here: the in-house agent echoes the
 		// text it reads, and the activation route takes the canonical decimal string.
 		written := map[string]any{}
 		Expect(yaml.Unmarshal([]byte(environmentOf(initContainerOf(first, configContainerName))[configContentVariable]),
@@ -1094,7 +1094,7 @@ var _ = Describe("Agent workload", func() {
 		Expect(environmentOf(initContainerOf(pod, configContainerName))).
 			To(HaveKeyWithValue(configContentVariable, "revision: \"1\"\n"))
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(corev1.VolumeMount{
-			Name: configVolumeName, MountPath: agentTypeSherlock.configMountPath, ReadOnly: true}))
+			Name: configVolumeName, MountPath: agentTypeInHouse.configMountPath, ReadOnly: true}))
 	})
 
 	It("renders the config file of an Agent carrying no revision with no revision key", func() {
@@ -1118,17 +1118,17 @@ var _ = Describe("Agent workload", func() {
 	It("renders an embeddings endpoint naming no key with no key variable, and the mock with no embedding section", func() {
 		keyless := newModel("renders-a-keyless-embedding")
 		keyless.Embedding.APIKeySecretRef = nil
-		file, err := agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Model: keyless}, nil)
+		file, err := agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Model: keyless}, nil)
 		Expect(err).NotTo(HaveOccurred())
-		written := sherlockConfig{}
+		written := inHouseConfig{}
 		Expect(yaml.Unmarshal([]byte(file), &written)).To(Succeed())
-		Expect(written.Embedding).To(Equal(&sherlockConfigEmbedding{
+		Expect(written.Embedding).To(Equal(&inHouseConfigEmbedding{
 			BaseURL: testEmbeddingBaseURL, Model: testEmbeddingModel}))
-		Expect(file).NotTo(ContainSubstring(agentTypeSherlock.embeddingKeyVariable))
+		Expect(file).NotTo(ContainSubstring(agentTypeInHouse.embeddingKeyVariable))
 
 		mock := newModel("renders-the-mock")
 		mock.Provider, mock.Embedding = testMockProvider, nil
-		file, err = agentTypeSherlock.renderConfig(agentv1alpha1.AgentSpec{Model: mock}, nil)
+		file, err = agentTypeInHouse.renderConfig(agentv1alpha1.AgentSpec{Model: mock}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(file).To(HavePrefix("model:\n"))
 		Expect(file).NotTo(ContainSubstring("embedding"))
@@ -1201,9 +1201,9 @@ var _ = Describe("Agent workload", func() {
 		}
 
 		Expect(containerOf(statefulSetFor(constructed).Spec.Template.Spec, agentContainerName).Args).
-			To(Equal([]string{sherlockAgentCommand, sherlockAgentIDFlag, testGRN, sherlockAssignmentEpochFlag, "7"}))
+			To(Equal([]string{inHouseAgentCommand, inHouseAgentIDFlag, testGRN, inHouseAssignmentEpochFlag, "7"}))
 		Expect(containerOf(statefulSetFor(written).Spec.Template.Spec, agentContainerName).Args).
-			To(Equal([]string{sherlockAgentCommand, sherlockAgentIDFlag, written}))
+			To(Equal([]string{inHouseAgentCommand, inHouseAgentIDFlag, written}))
 	})
 
 	It("passes the assignment epoch wherever the spec carries one", func() {
@@ -1216,7 +1216,7 @@ var _ = Describe("Agent workload", func() {
 		_, err := reconcileAgent(bare)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(containerOf(statefulSetFor(bare).Spec.Template.Spec, agentContainerName).Args).
-			NotTo(ContainElement(sherlockAssignmentEpochFlag))
+			NotTo(ContainElement(inHouseAssignmentEpochFlag))
 
 		By("an identity carrying epoch 7 is passed it")
 		name := "told-its-epoch"
@@ -1227,7 +1227,7 @@ var _ = Describe("Agent workload", func() {
 		_, err = reconcileAgent(name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(containerOf(statefulSetFor(name).Spec.Template.Spec, agentContainerName).Args).
-			To(Equal([]string{sherlockAgentCommand, sherlockAgentIDFlag, testGRN, sherlockAssignmentEpochFlag, "7"}))
+			To(Equal([]string{inHouseAgentCommand, inHouseAgentIDFlag, testGRN, inHouseAssignmentEpochFlag, "7"}))
 	})
 
 	It("keeps the workload of an Agent whose identity is filled in after it was built", func() {
@@ -1248,7 +1248,7 @@ var _ = Describe("Agent workload", func() {
 
 		By("starting the agent under the GRN, which is what moved")
 		Expect(containerOf(after.Spec.Template.Spec, agentContainerName).Args).
-			To(Equal([]string{sherlockAgentCommand, sherlockAgentIDFlag, testGRN}))
+			To(Equal([]string{inHouseAgentCommand, inHouseAgentIDFlag, testGRN}))
 
 		By("on the same StatefulSet and the same volume claim, not a new workload")
 		Expect(after.UID).To(Equal(before.UID))
@@ -1381,7 +1381,7 @@ func withoutWorkspace(pod corev1.PodSpec) corev1.PodSpec {
 	})
 	for i := range stripped.Containers {
 		stripped.Containers[i].Env = slices.DeleteFunc(stripped.Containers[i].Env,
-			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeSherlock.workspaceAddressVariable })
+			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeInHouse.workspaceAddressVariable })
 		// A slice emptied is not a slice absent, and it is the absent one the
 		// Pod built without a workspace carries.
 		if len(stripped.Containers[i].Env) == 0 {
@@ -1405,7 +1405,7 @@ func withoutAdapter(pod corev1.PodSpec) corev1.PodSpec {
 			volume.Name == controlRootVolumeName
 	})
 	for i := range stripped.Containers {
-		if at := slices.Index(stripped.Containers[i].Args, sherlockInstructionsFlag); at >= 0 {
+		if at := slices.Index(stripped.Containers[i].Args, inHouseInstructionsFlag); at >= 0 {
 			stripped.Containers[i].Args = slices.Delete(stripped.Containers[i].Args, at, at+2)
 		}
 	}
@@ -1414,7 +1414,7 @@ func withoutAdapter(pod corev1.PodSpec) corev1.PodSpec {
 	})
 	for i := range stripped.Containers {
 		stripped.Containers[i].Env = slices.DeleteFunc(stripped.Containers[i].Env,
-			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeSherlock.listenAddressVariable })
+			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeInHouse.listenAddressVariable })
 	}
 
 	return absentWhereEmpty(stripped)
@@ -1437,7 +1437,7 @@ func withoutToolPins(pod corev1.PodSpec) corev1.PodSpec {
 		stripped.Containers[i].VolumeMounts = slices.DeleteFunc(stripped.Containers[i].VolumeMounts,
 			func(mount corev1.VolumeMount) bool { return mount.Name == configVolumeName })
 		stripped.Containers[i].Env = slices.DeleteFunc(stripped.Containers[i].Env,
-			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeSherlock.configHomeVariable })
+			func(variable corev1.EnvVar) bool { return variable.Name == agentTypeInHouse.configHomeVariable })
 		// A slice emptied is not a slice absent, and it is the absent one the
 		// Pod built without a declared tool set carries.
 		if len(stripped.Containers[i].Env) == 0 {
@@ -1465,6 +1465,7 @@ func absentWhereEmpty(pod corev1.PodSpec) corev1.PodSpec {
 // retiredToolsVolume and retiredToolsDirVariable are the volume and the
 // variable an operator naming a tools image put on an agent's Pod (ADR 0019).
 // The agent's image carries its tools now (ADR 0027), so no Pod carries either.
+// The names are the removed in-house agent's (root ADR 0040).
 const (
 	retiredToolsVolume      = "tools"
 	retiredToolsDirVariable = "SHERLOCK_TOOLS_DIR"
@@ -1495,7 +1496,7 @@ func toolTreeIn(pod corev1.PodSpec) []string {
 }
 
 var _ = Describe("Agent termination grace", func() {
-	It("gives every Pod 100 seconds from SIGTERM, one full step of sherlock's drain", func() {
+	It("gives every Pod 100 seconds from SIGTERM, one full step of the in-house agent's drain", func() {
 		name := "grace-on-the-template"
 		createSecret(credentialsSecretName(name))
 		createAgent(newAgent(name))
@@ -1507,7 +1508,7 @@ var _ = Describe("Agent termination grace", func() {
 			To(HaveValue(Equal(int64(100))))
 	})
 
-	// The grace period is derived from sherlock's defaults for a model request's
+	// The grace period is derived from the in-house agent's defaults for a model request's
 	// timeout and a workspace command's ceiling. They bind only while this
 	// operator renders neither, so a workload that starts rendering one fails
 	// here, and the grace period has to follow it (ADR 0064).
@@ -1534,7 +1535,8 @@ var _ = Describe("Agent termination grace", func() {
 			containerOf(pod, agentContainerName),
 			containerOf(pod, workspaceContainerName),
 		} {
-			By("the control: the " + container.Name + " container is given sherlock's settings, so its names are read")
+			By("the control: the " + container.Name + " container is given the in-house agent's settings, so its names are read")
+			// The in-house agent's settings prefix, which goes with it (garam-bot#1330).
 			Expect(environmentOf(container)).To(HaveKey(HavePrefix("SHERLOCK_")))
 			Expect(environmentOf(container)).NotTo(HaveKey(HaveSuffix("TIMEOUT")), container.Name)
 			for _, arg := range slices.Concat(container.Command, container.Args) {

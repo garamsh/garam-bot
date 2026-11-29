@@ -40,7 +40,7 @@ func TestOperators_AnswerEachControllerOfTheOrganizationAsReported(t *testing.T)
 		foreign   = "grn:root/iam/operator/foreign"
 		digest    = "sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		otherGRN  = "grn:root/iam/org/" + otherOrg
-		agentRef  = "registry.example/sherlock:1.2.0@" + digest
+		agentRef  = "registry.example/agent:1.2.0@" + digest
 		copyImage = "busybox:stable-musl"
 	)
 	reportedAt := time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC)

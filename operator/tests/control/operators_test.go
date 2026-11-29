@@ -24,7 +24,7 @@ func TestOperators_TheManagersReportIsReadThroughGaram(t *testing.T) {
 	pinned := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	client := desired.NewClient(strings.TrimPrefix(attachedURL, "https://"), real.feedTransport())
 	require.NoError(t, client.ReportImages(context.Background(),
-		desired.ConfiguredImages("registry.example/sherlock:1.2.0@"+pinned, "", "busybox:stable-musl", "")))
+		desired.ConfiguredImages("registry.example/agent:1.2.0@"+pinned, "", "busybox:stable-musl", "")))
 
 	foreign := name(t, "foreign-operator")
 	_, err := pool.Exec(context.Background(),
@@ -49,7 +49,7 @@ func TestOperators_TheManagersReportIsReadThroughGaram(t *testing.T) {
 	}
 	require.NotNil(t, controller, "the controller is not listed: %v", answer)
 	assert.Equal(t, []any{
-		map[string]any{keyName: "agent", "ref": "registry.example/sherlock:1.2.0@" + pinned, "digest": pinned},
+		map[string]any{keyName: "agent", "ref": "registry.example/agent:1.2.0@" + pinned, "digest": pinned},
 		map[string]any{keyName: "copy", "ref": "busybox:stable-musl"},
 	}, controller["images"])
 	for _, field := range []string{"reportedAt", "lastContactAt"} {

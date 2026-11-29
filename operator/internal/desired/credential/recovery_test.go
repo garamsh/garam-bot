@@ -38,7 +38,7 @@ func managedAgent(grn string) {
 	agent := &agentv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: agentname.Agent(grn), Namespace: namespace},
 		Spec: agentv1alpha1.AgentSpec{
-			Image:                 "example.com/sherlock:v1",
+			Image:                 "example.com/agent:v1",
 			CredentialsSecretName: agentname.CredentialsSecret(grn),
 			StorageSize:           resource.MustParse("1Gi"),
 			Identity:              &agentv1alpha1.AgentIdentity{GRN: grn, AssignmentEpoch: "7"},

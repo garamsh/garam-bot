@@ -46,6 +46,8 @@ Before a delta between this file and the template is called stale, read it again
 
 ### ADRs
 
+A record or a title below that says `sherlock` names the in-house agent and its repository by their names at the time: the repository is `garamsh/garam-bot` now, and root ADR 0040 removed the agent. `sherlock` is still the `Agent` type value until `garamsh/garam-bot#1330`.
+
 | ADR | Decision | Status |
 |---|---|---|
 | `adr/0001-kubebuilder-go-v4-scaffold.md` | Build the operator on the kubebuilder go/v4 scaffold | accepted |

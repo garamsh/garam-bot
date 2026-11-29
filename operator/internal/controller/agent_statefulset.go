@@ -86,8 +86,8 @@ const (
 	outboxStateMountPath = "/run/garam/state"
 
 	// outboxDirMode lets the Pod's user and group write the outbox and nobody
-	// else; sherlock's own creation of it leaves an existing directory as it
-	// is (sherlock@44aaa55:tools/message_send/message_send.go:108).
+	// else; the in-house agent's own creation of it leaves an existing directory as it
+	// is (garam-bot@44aaa55:tools/message_send/message_send.go:108).
 	outboxDirMode = "0770"
 
 	// placementVolumeName is the placement token's Secret projected, which only
@@ -109,8 +109,8 @@ const (
 	// configContentVariable carries the file's whole text to the init container
 	// that writes it. It is this operator's name, set on that container and on no
 	// other, so nothing the agent spawns inherits a pin set — which is the custody
-	// the sherlock descriptor's agent refuses the environment road to keep
-	// (sherlock@fc5fca4:internal/config/config.go:216-234).
+	// the in-house descriptor's agent refuses the environment road to keep
+	// (garam-bot@fc5fca4:internal/config/config.go:216-234).
 	configContentVariable = "AGENT_CONFIG_CONTENT"
 
 	// egoContentVariable carries the ego file's text to the same init
@@ -122,19 +122,19 @@ const (
 	instructionsContentVariable = "AGENT_INSTRUCTIONS_CONTENT"
 
 	// configFileMask leaves the file readable by its owner and nobody else. The
-	// sherlock descriptor's agent refuses a config file carrying any group or
-	// other bit (sherlock@8218189:docs/architecture/deployment.md:78), so an
+	// in-house descriptor's agent refuses a config file carrying any group or
+	// other bit (garam-bot@8218189:docs/architecture/deployment.md:78), so an
 	// agent handed one it refuses does not start. A mask rather than a mode set
 	// afterwards, so the file is never briefly readable by anyone else.
 	configFileMask = "077"
 
 	// workspaceDirName is the subtree of the state volume the workspace serves,
 	// and the only part of it the workspace touches. The path is absolute and
-	// this operator's: the sherlock descriptor's workspace defaults to a relative
+	// this operator's: the in-house descriptor's workspace defaults to a relative
 	// one, its published image declares no working directory, and the /data it
 	// therefore resolves against is root-owned at 0755 — which the user this Pod
 	// names cannot create in, so the workspace would exit at startup
-	// (sherlock@9b0e399:internal/workspace/files/files.go:56).
+	// (garam-bot@9b0e399:internal/workspace/files/files.go:56).
 	workspaceDirName = "workspace"
 
 	// credentialsFileMode keeps the projected credential files readable by the
@@ -579,9 +579,9 @@ func (r *AgentReconciler) applyAgent(agent *agentv1alpha1.Agent, statefulSet *ap
 
 	container := containerNamed(&statefulSet.Spec.Template.Spec.Containers, agentContainerName)
 	container.Image = agent.Spec.Image
-	// Always, for every type: the sherlock descriptor's agent requires a consumer
+	// Always, for every type: the in-house descriptor's agent requires a consumer
 	// of its images to pull always
-	// (sherlock@8218189:docs/architecture/deployment.md:252).
+	// (garam-bot@8218189:docs/architecture/deployment.md:252).
 	container.ImagePullPolicy = workload.PullPolicy
 	container.Resources = agent.Spec.Resources
 	container.SecurityContext = workload.ContainerSecurityContext()
@@ -610,8 +610,8 @@ func (r *AgentReconciler) applyAgent(agent *agentv1alpha1.Agent, statefulSet *ap
 	container.Args = descriptor.renderArgs(args)
 
 	// The key reaches the agent's container and no other, from the Secret the
-	// spec names. sherlock reads a key from a variable only
-	// (sherlock@07aa5c4:internal/config/config.go:133), so the file road the
+	// spec names. The in-house agent reads a key from a variable only
+	// (garam-bot@07aa5c4:internal/config/config.go:133), so the file road the
 	// credential takes does not reach it.
 	if agent.Spec.Model != nil {
 		container.Env = append(container.Env, corev1.EnvVar{
@@ -778,7 +778,7 @@ func (r *AgentReconciler) applyConfig(agent *agentv1alpha1.Agent, statefulSet *a
 
 	// Read-only, because the agent reads these files and writes nothing back to
 	// them. Only the agent mounts them: the instructions file is no other
-	// container's, and sherlock does not mode-check it.
+	// container's, and the in-house agent does not mode-check it.
 	container.VolumeMounts = append(container.VolumeMounts,
 		corev1.VolumeMount{Name: configVolumeName, MountPath: descriptor.configMountPath, ReadOnly: true})
 	container.Env = append(container.Env,
@@ -900,7 +900,7 @@ func (r *AgentReconciler) applyAdapter(agent *agentv1alpha1.Agent, statefulSet *
 // issuerFor is garam's issuer, for an agent whose Pod carries the adapter that
 // signs its messages, and nil where the manager names no issuer or the adapter
 // is not placed (ADR 0071). The issuer is the flag's value byte for byte:
-// sherlock compares a signature's iss with it exactly, so nothing here trims
+// the in-house agent compares a signature's iss with it exactly, so nothing here trims
 // or normalises it. The keys are fetched from the machine listener the
 // adapter is given, not from the issuer: in-cluster that address is a Service
 // name the issuer origin need not be. The fetch is verified against the garam

@@ -174,7 +174,7 @@ func placed(grn string, adapter bool, token string,
 	Expect(k8sClient.Create(ctx, &agentv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: agentv1alpha1.AgentSpec{
-			Image: "example.com/sherlock:v1", CredentialsSecretName: agentname.CredentialsSecret(grn),
+			Image: "example.com/agent:v1", CredentialsSecretName: agentname.CredentialsSecret(grn),
 			StorageSize: resource.MustParse("1Gi"),
 			Identity:    &agentv1alpha1.AgentIdentity{GRN: grn, AssignmentEpoch: "7"},
 		},
@@ -189,7 +189,7 @@ func placed(grn string, adapter bool, token string,
 			Name: name + "-0", Namespace: namespace,
 			Annotations: map[string]string{agentname.PVCUIDAnnotation: "pvc-of-" + name},
 		},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "agent", Image: "example.com/sherlock:v1"}}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "agent", Image: "example.com/agent:v1"}}},
 	}
 	if adapter {
 		pod.Spec.InitContainers = []corev1.Container{{

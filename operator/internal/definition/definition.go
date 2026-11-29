@@ -80,7 +80,7 @@ type Embedding struct {
 	APIKey  SecretRef
 }
 
-// mockProvider is the model provider sherlock runs offline, with no embeddings endpoint.
+// mockProvider is the model provider the in-house agent runs offline, with no embeddings endpoint.
 const mockProvider = "mock"
 
 // Configuration is the desired configuration delivered to the agent.
@@ -435,7 +435,7 @@ var (
 	ErrInvalidSecretRef = errors.New("model key reference is not <secret-name>/<key>")
 
 	// ErrEmbeddingRequired is returned for a model other than the mock naming no embedding, or
-	// for an embedding missing its base URL or name: sherlock refuses to start on either (ADR 0052).
+	// for an embedding missing its base URL or name: the in-house agent refuses to start on either (ADR 0052).
 	ErrEmbeddingRequired = errors.New("the model needs an embeddings endpoint with a base URL and a name")
 
 	// ErrEmbeddingImmutable is returned for a configure changing the base URL or name of the

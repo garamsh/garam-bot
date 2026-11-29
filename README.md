@@ -39,7 +39,7 @@ The four deployment shapes share one configuration:
 
 ## Current state
 
-The current codebase is the workspace infrastructure of the previous sherlock architecture, now under the `garam-bot` binary (ADR 0040), and the `garam-bot run` runtime of one Bot (ADR 0033). It does not yet implement the full garam-bot design above (ADR 0031).
+The current codebase is the workspace infrastructure of the previous in-house agent architecture, now under the `garam-bot` binary (ADR 0040), and the `garam-bot run` runtime of one Bot (ADR 0033). It does not yet implement the full garam-bot design above (ADR 0031).
 
 What ships today and carries forward as interface candidates (ADR 0031):
 

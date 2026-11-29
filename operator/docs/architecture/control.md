@@ -306,7 +306,7 @@ The operation names and the GRN grammar this service compares are garam's at its
 
 ## Open questions
 
-- **What else configuration the domain refuses.** A model key reference the manager could not render is refused (#242), and so is a model missing its embedding (ADR 0053). Every other value is stored as given, including an empty tool-pin set, which `agent.md` records `sherlock` refusing, and a model missing its provider, base URL or name, which the manager also leaves unrendered. Which of those to refuse here is not decided.
+- **What else configuration the domain refuses.** A model key reference the manager could not render is refused (#242), and so is a model missing its embedding (ADR 0053). Every other value is stored as given, including an empty tool-pin set, which `agent.md` records the in-house agent refusing, and a model missing its provider, base URL or name, which the manager also leaves unrendered. Which of those to refuse here is not decided.
 - **Fixture gaps for the activation e2e.** Expiry of the agent's token cannot be run against a real garam in a test's time: a token lives at least 20 minutes (`garamsh/garam@afde8b8` ADR-0100 §Decision). That case is integration-tested against a double.
 - **Who may publish a template.** `garamsh/garam#1155` D4 makes editing a profile a high-trust action, and a profile is now published only by whoever runs the deployment's publication with the database's credentials (ADR 0056). A template's publication checks no actor beyond its operation authority yet.
 - **What placing an agent elsewhere does.** An agent moved away from a controller is absent from its next answer, and is released to its new controller once reconfigured there. The placement itself is issue #218.

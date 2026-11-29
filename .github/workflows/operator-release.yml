@@ -7,8 +7,8 @@ name: operator release
 # garam-bot/operator-tool-proxy (garam-bot ADR 0041), each tagged with the version
 # its git tag names without the operator/v, from an operator/v0.1.0-dev.N,
 # operator/v0.1.0-rc.N or operator/v0.1.0 tag on main (operator ADR 0051, ADR 0081,
-# operator/docs/architecture/delivery.md). Modelled on sherlock's release
-# workflow (garamsh/sherlock@b3c05c2:.github/workflows/release.yml), which garam's
+# operator/docs/architecture/delivery.md). Modelled on the in-house agent's release
+# workflow (garamsh/garam-bot@b3c05c2:.github/workflows/release.yml), which garam's
 # shares (garamsh/garam@9a3f8a6:.github/workflows/release.yml, its ADR-0039).
 #
 # Action pins are a full commit SHA with the version it resolved to as the line's
@@ -145,7 +145,7 @@ jobs:
       #
       # `aws ecr batch-get-image` needs ecr:BatchGetImage alone, which the push
       # role holds because a push calls it; reading through `docker buildx
-      # imagetools` would also need ecr:GetDownloadUrlForLayer (sherlock#960). A
+      # imagetools` would also need ecr:GetDownloadUrlForLayer (garam-bot#960). A
       # tag that resolves to nothing returns no image, so a missing digest is
       # refused before the media type is read.
       - env:

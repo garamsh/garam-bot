@@ -27,7 +27,7 @@ import (
 
 const (
 	namespace = "default"
-	image     = "example.com/sherlock:v1"
+	image     = "example.com/agent:v1"
 
 	// requiredTool and otherTool are tools a revision pins, and firstPin and
 	// secondPin the pins the first and second revisions give them.

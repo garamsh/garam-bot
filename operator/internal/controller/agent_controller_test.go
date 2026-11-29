@@ -46,7 +46,7 @@ func modelKeySecretName(agent string) string {
 }
 
 // newModel returns a model the API server accepts for the Agent of that name,
-// with the values a sherlock agent was measured answering with through the
+// with the values an in-house agent was measured answering with through the
 // tool-calling path.
 func newModel(agent string) *agentv1alpha1.ModelSpec {
 	return &agentv1alpha1.ModelSpec{
@@ -77,7 +77,7 @@ func newAgent(name string) *agentv1alpha1.Agent {
 			Namespace: agentNamespace,
 		},
 		Spec: agentv1alpha1.AgentSpec{
-			Image:                 "example.com/sherlock:v0.1.0",
+			Image:                 "example.com/agent:v0.1.0",
 			CredentialsSecretName: credentialsSecretName(name),
 			StorageSize:           resource.MustParse("1Gi"),
 			Resources: corev1.ResourceRequirements{
@@ -257,7 +257,7 @@ var _ = Describe("Agent", func() {
 		By("reading the Agent back")
 		readBack := &agentv1alpha1.Agent{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(accepted), readBack)).To(Succeed())
-		Expect(readBack.Spec.Image).To(Equal("example.com/sherlock:v0.1.0"))
+		Expect(readBack.Spec.Image).To(Equal("example.com/agent:v0.1.0"))
 		Expect(readBack.Spec.CredentialsSecretName).To(Equal(credentialsSecretName("stores-its-spec")))
 		Expect(readBack.Spec.StorageSize.String()).To(Equal("1Gi"))
 
@@ -298,7 +298,7 @@ var _ = Describe("Agent", func() {
 		rejected.Spec.Model.Embedding = nil
 		Expect(k8sClient.Create(ctx, rejected)).To(MatchError(ContainSubstring("embedding is required")))
 
-		By("the mock, which sherlock runs with no embeddings endpoint")
+		By("the mock, which the in-house agent runs with no embeddings endpoint")
 		mock := newAgent("mock-names-no-embedding")
 		mock.Spec.Model = newModel(mock.Name)
 		mock.Spec.Model.Provider, mock.Spec.Model.Embedding = testMockProvider, nil

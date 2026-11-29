@@ -167,7 +167,7 @@ spec:
               model:
                 description: |-
                   model is the chat model the agent answers with. Unset leaves the agent on
-                  its own default, which for sherlock is a scripted mock that answers
+                  its own default, which for the in-house agent is a scripted mock that answers
                   nothing. The settings are delivered to the agent in its config file, and
                   the key is delivered from the Secret apiKeySecretRef names, as an
                   environment variable of the agent's container only.
@@ -240,7 +240,7 @@ spec:
                   provider:
                     description: |-
                       provider is the wire protocol the endpoint speaks, in the agent's own
-                      words: for sherlock, openai-compatible or anthropic-compatible. It is
+                      words: for the in-house agent, openai-compatible or anthropic-compatible. It is
                       delivered to the agent and read nowhere here.
                     minLength: 1
                     type: string
@@ -252,7 +252,7 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: embedding is required with a provider other than mock,
-                    because sherlock refuses to start without one
+                    because the in-house agent refuses to start without one
                   rule: self.provider == 'mock' || has(self.embedding)
               resources:
                 description: |-
@@ -390,7 +390,8 @@ spec:
                   — sherlock, claude-code and codex — and each maps to a different
                   environment-variable prefix and a different per-type default. Unset
                   defaults to sherlock, which is what every Agent before this field was
-                  already.
+                  already. sherlock is the in-house agent root ADR 0040 removed, and the
+                  value goes with it (garam-bot#1330).
 
                   An unknown type is refused at admission; an admitted type that the
                   controller has not yet learned to build is refused on reconcile, with

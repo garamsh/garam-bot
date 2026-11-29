@@ -26,9 +26,9 @@ func digestPtr(s string) *string { return &s }
 func TestConfiguredImagesLeaveOutAnUnsetFlagAndTakeADigestOnlyFromAPin(t *testing.T) {
 	g := NewWithT(t)
 
-	g.Expect(ConfiguredImages("registry.example/sherlock:1.2.0@"+pinned, "", copyRef, "registry.example/ws@sha256:short")).
+	g.Expect(ConfiguredImages("registry.example/agent:1.2.0@"+pinned, "", copyRef, "registry.example/ws@sha256:short")).
 		To(Equal([]Image{
-			{Name: imageAgent, Ref: "registry.example/sherlock:1.2.0@" + pinned, Digest: digestPtr(pinned)},
+			{Name: imageAgent, Ref: "registry.example/agent:1.2.0@" + pinned, Digest: digestPtr(pinned)},
 			{Name: imageCopy, Ref: copyRef},
 			{Name: imageWorkspace, Ref: "registry.example/ws@sha256:short"},
 		}))

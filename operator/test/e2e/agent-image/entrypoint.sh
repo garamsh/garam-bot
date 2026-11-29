@@ -1,7 +1,7 @@
 #!/bin/sh
-# Accepts the command line this operator gives sherlock's agent, refuses one
-# without the agent ID sherlock refuses to start without, and then waits. Given
-# --require-store it refuses, as sherlock does, a memory store that is absent.
+# Accepts the command line this operator gives the in-house agent, refuses one
+# without the agent ID the in-house agent refuses to start without, and then waits. Given
+# --require-store it refuses, as the in-house agent does, a memory store that is absent.
 # Given no arguments at all it stands in for the workspace instead, which this
 # operator starts with no command, and only waits.
 set -eu
@@ -37,6 +37,7 @@ if [ -z "$agent_id" ]; then
   exit 64
 fi
 
+# The memory path's variable is the removed in-house agent's (root ADR 0040).
 if [ -n "$require_store" ] && [ ! -s "${SHERLOCK_MEMORY_PATH:-}" ]; then
   echo "agent-stand-in: memory store is not initialized: --require-store refuses to start without one" >&2
   exit 1

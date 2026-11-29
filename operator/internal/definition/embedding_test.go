@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// mockProvider is the model provider sherlock runs offline, with no embeddings endpoint.
+	// mockProvider is the model provider the in-house agent runs offline, with no embeddings endpoint.
 	mockProvider = "mock"
 	// otherEmbeddingName is an embedding model other than config's.
 	otherEmbeddingName = "text-embedding-3-small"

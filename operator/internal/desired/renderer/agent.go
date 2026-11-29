@@ -132,7 +132,7 @@ func (a *Agent) specOf(agent desired.Agent) (agentv1alpha1.AgentSpec, error) {
 		Stopped:               agent.Stopped,
 	}
 	// An empty pin set is no pin set: the API refuses an empty one, which
-	// sherlock refuses to start under.
+	// the in-house agent refuses to start under.
 	if len(agent.Configuration.Tools) > 0 {
 		spec.Tools = agentv1alpha1.ToolSet{Pins: agent.Configuration.Tools}
 	}
@@ -157,7 +157,7 @@ func modelOf(model desired.Model) (*agentv1alpha1.ModelSpec, error) {
 	spec := &agentv1alpha1.ModelSpec{
 		Provider: model.Provider, BaseURL: model.BaseURL, Name: model.Name, APIKeySecretRef: *keyRef,
 	}
-	// sherlock starts with no embeddings endpoint on the mock alone (ADR 0052).
+	// The in-house agent starts with no embeddings endpoint on the mock alone (ADR 0052).
 	if model.Embedding == nil {
 		if model.Provider != mockProvider {
 			return nil, fmt.Errorf("%w: a model other than mock with no embedding", desired.ErrMalformed)
@@ -178,7 +178,7 @@ func modelOf(model desired.Model) (*agentv1alpha1.ModelSpec, error) {
 	return spec, nil
 }
 
-// mockProvider is the model provider sherlock runs offline, with no embeddings
+// mockProvider is the model provider the in-house agent runs offline, with no embeddings
 // endpoint.
 const mockProvider = "mock"
 

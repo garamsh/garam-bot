@@ -69,6 +69,8 @@ var _ = Describe("Message issuer", func() {
 		Expect(err).NotTo(HaveOccurred())
 		pod := statefulSetFor(name).Spec.Template.Spec
 
+		// keys-ca-file is under the removed in-house agent's path (root ADR 0040),
+		// which goes with it (garam-bot#1330).
 		Expect(renderedConfig(pod)).To(HaveKeyWithValue("issuers", ConsistOf(map[string]any{
 			"issuer":       testGaramIssuer,
 			"keys-url":     "https://" + testGaramAddress + "/message-signing-keys",
@@ -77,8 +79,8 @@ var _ = Describe("Message issuer", func() {
 
 		By("the keys-ca-file in the server root the agent container mounts, and nothing else of its credential")
 		Expect(containerOf(pod, agentContainerName).VolumeMounts).To(ContainElement(
-			corev1.VolumeMount{Name: serverRootVolumeName, MountPath: agentTypeSherlock.credentialsMountPath, ReadOnly: true}))
-		Expect(agentTypeSherlock.credentialsMountPath).To(Equal("/run/sherlock/credentials"))
+			corev1.VolumeMount{Name: serverRootVolumeName, MountPath: agentTypeInHouse.credentialsMountPath, ReadOnly: true}))
+		Expect(agentTypeInHouse.credentialsMountPath).To(Equal("/run/sherlock/credentials"))
 		Expect(volumeNamed(pod, serverRootVolumeName).Secret.Items).To(Equal(
 			[]corev1.KeyToPath{{Key: garam.ServerRootKey, Path: garam.ServerRootKey}}))
 		By("the same file the adapter reads as its server root, from the same Secret")
@@ -89,7 +91,7 @@ var _ = Describe("Message issuer", func() {
 			To(Equal(volumeNamed(pod, serverRootVolumeName).Secret.SecretName))
 	})
 
-	It("renders the issuer byte for byte, normalising nothing sherlock compares exactly", func() {
+	It("renders the issuer byte for byte, normalising nothing the in-house agent compares exactly", func() {
 		// A value any URL normalisation would change: a trailing slash and an
 		// upper-case host.
 		const unnormalised = "https://Machine.Dev.Garam.sh/"
