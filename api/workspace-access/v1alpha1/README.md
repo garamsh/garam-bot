@@ -71,7 +71,7 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 413 | `invalid` | The files' content is above 64 KiB (FILE-1) |
 | 422 | `unsupported` | The server cannot serve the attachment as declared: its form, its class or its harness (WS-1) |
 | 429 | `temporarily_unavailable` | A limit of the bot or of its instance is reached: try again after `Retry-After` (LIMIT-1 to LIMIT-3) |
-| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, holds no view yet of the tools of a bot that declares tools, or the call carries no subject for a tool WS-1's answer names `federated` (TOK-1) |
+| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, holds no view yet of the tools of a bot that declares tools, or the call carries no subject for a tool WS-1's answer names `federated` (WS-1, WS-2, TOK-1) |
 | 503 | `temporarily_unavailable` | The server, a provider or an issuer cannot answer now: try again after `Retry-After` where it is given |
 
 Interface 3's errors reach the client so:
@@ -132,7 +132,8 @@ Interface 3's errors reach the client so:
   - **Naming.** The server names the workspace from the bot's identity and the attachment, so no bot reaches another's, and a bot made again under the same name, with a new identity, gets a new workspace.
   - **The spec.** It builds the workspace's interface 3 spec from the attachment's WorkspaceClass and the place's configuration: the image for the bot's harness, interface 2's `Port`, and the egress the place gives that provider's workspaces.
   - **What it refuses.** An attachment the server cannot serve is answered 422 `unsupported` with its reason: a provider the place does not run, a harness with no image, a class interface 3 refuses, or a form of attachment this release does not serve.
-- **WS-2.** `GET` answers the same `Workspace` and changes nothing. It answers 404 `not_found` before the first acquire.
+  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After` in place of the workspace, as TOK-1 does. The acquire is still made, and a later one changes nothing more. An answer of no tools would have a client that reads it once run without the tools it waits on.
+- **WS-2.** `GET` answers the same `Workspace` and changes nothing. It answers 404 `not_found` before the first acquire, and waits as WS-1 does while the place holds no view of the bot's tools.
 - **The answer.** `Workspace` is:
   - `attachment`: the attachment's name;
   - `phase`: one of interface 3's phases;
@@ -191,7 +192,7 @@ Interface 3's errors reach the client so:
   Each token lives at most an hour, and grants nothing outside its own service and this bot's workspace.
   - **The issuers.** The server obtains the tokens from the place's model gateway (interface 5) and tool proxy for the bot, and MUST NOT keep them past its answer.
   - **No issuer.** A server with no issuer configured MUST answer 503 `waiting_for_gateway`.
-  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After`, and no token is issued. A tool absent from a view the place holds is unavailable, and is not waited for. WS-1 answers no tool until the place holds the view.
+  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After`, and no token is issued. A tool absent from a view the place holds is unavailable, and is not waited for. WS-1 and WS-2 wait the same way.
   - **The body.** The call carries no body, or `TokensRequest`, `{"subjects": {<tool>: <token>}}`.
     - **What a subject is.** For each tool WS-1's answer names `federated`, the client sends the bot's own token issued for that tool's `audience`. The server passes it to the tool proxy, which exchanges it at the tool's issuer (interface 8's FED-1).
     - **What the server takes.** A subject is a JWT the place issued for the calling workload, as it issues the call's credential (CRED-2), and the server MUST check that it:
@@ -255,7 +256,7 @@ Interface 3's errors reach the client so:
   - **No earlier server is sent one.** A client sends it only to a server whose answer names that member.
   - **No earlier client loses a tool it had.** A tool answers `federated` only where its declaration names a `federated` credential, which no declaration before interface 1's release 0.2.0 does. A bot whose declaration names one waits, the model's token with its tools', until its client sends the subject, as TOK-1 states.
 - **CRED-2's single audience** is a tightening of release 0.4.0: a credential whose `aud` names the server's own audience with another is refused. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
-- **TOK-1's wait for a view of the bot's tools** is a tightening of release 0.5.0: a server that answered such a bot its model token alone answers 503 `waiting_for_gateway` with `Retry-After`, which every client of an earlier release already waits on (REN-1).
+- **The wait for a view of the bot's tools** of WS-1, WS-2 and TOK-1 is a tightening of release 0.5.0: a server that answered such a bot no tools and its model token alone answers 503 `waiting_for_gateway` with `Retry-After`, which every client of an earlier release already waits on (REN-1).
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.

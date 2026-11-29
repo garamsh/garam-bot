@@ -81,6 +81,7 @@ func TestServer(t *testing.T) {
 		{"TRUST-1/a tool's trust, where answered, is PEM roots, as CheckTrust takes them", toolTrustAnswered},
 		{"WS-1/a tool the place obtains by exchange names its audience", federatedAnswered},
 		{"WS-1/a tool the place holds unavailable is absent, and session tokens wait on none", unavailableAbsent},
+		{"WS-1/a bot whose tools the place holds no view of yet waits, its workspace and its session tokens alike", toolsNotKnown},
 		{"TOK-1/session tokens name the model and every tool", tokensAnswered},
 		{"TOK-1/a federated tool's token is answered for its subject, and waits without one", tokensForSubject},
 		{"TOK-1/a subject for another tool, empty, too long, of another audience, too long-lived, expired or another bot's is refused", subjectRefused},
@@ -382,6 +383,12 @@ func federatedAnswered(t *testing.T) {
 	require.NotNil(t, tools["deploy"].Federated, "the federated tool names no audience")
 	assert.Equal(t, "sts.example.com", tools["deploy"].Federated.Audience)
 	assert.Nil(t, tools["github"].Federated, "control: a tool not obtained by exchange names none")
+}
+
+// toolsNotKnown is pending: no fixture subcommand withholds the place's view of a bot's tools, so the
+// wait of WS-1, WS-2 and TOK-1 for it is the connector's tests' until one does.
+func toolsNotKnown(t *testing.T) {
+	t.Skip("pending: no fixture subcommand withholds the place's view of a bot's tools; the connector's tests hold the wait")
 }
 
 // toolNames answers the names of the tools a workspace answer carries.

@@ -130,23 +130,27 @@ func TestTokens_AnswersAFederatedToolWithNoSubjectWaitingForGatewayAndIssuesNoth
 	h.issuer.mu.Unlock()
 }
 
-func TestTokens_AnswersABotWhoseToolsThePlaceHoldsNoViewOfYetWaitingForGatewayWithRetryAfter(t *testing.T) {
+func TestWorkspaceAndTokens_WaitForGatewayWithRetryAfterUntilThePlaceHoldsAViewOfTheBotsTools(t *testing.T) {
 	h, p := federated(t)
 	h.issuer.mu.Lock()
 	h.issuer.toolsErr = workspaceaccess.RetryError{Err: workspaceaccess.ErrToolsNotKnown, Wait: 3 * time.Second}
 	h.issuer.mu.Unlock()
 
-	refused := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
-	assert.Equal(t, http.StatusServiceUnavailable, refused.status, refused.raw)
-	assert.Equal(t, access.CodeWaitingForGateway, refused.code)
-	assert.Equal(t, "3", refused.header.Get(access.HeaderRetryAfter))
-	assert.Empty(t, workspaceOf(t, p.call(http.MethodGet, mainPath, nil)).Tools,
-		"WS-1 answers no tool until the place holds the Bot's")
+	for name, refused := range map[string]answered{
+		"WS-1":  p.acquire(),
+		"WS-2":  p.call(http.MethodGet, mainPath, nil),
+		"TOK-1": p.tokensWith(map[string]string{deployTool: p.subject(deployAud)}),
+	} {
+		assert.Equal(t, http.StatusServiceUnavailable, refused.status, "%s: %s", name, refused.raw)
+		assert.Equal(t, access.CodeWaitingForGateway, refused.code, name)
+		assert.Equal(t, "3", refused.header.Get(access.HeaderRetryAfter), name)
+	}
 	h.issuer.mu.Lock()
 	assert.Empty(t, h.issuer.issued, "no token is issued, the model's among them")
 	h.issuer.toolsErr = nil
 	h.issuer.mu.Unlock()
 
+	assert.NotEmpty(t, workspaceOf(t, p.acquire()).Tools, "control: once the place holds them")
 	answered := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
 	assert.Equal(t, http.StatusOK, answered.status, "control: once the place holds them: %s", answered.raw)
 }
