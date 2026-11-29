@@ -32,7 +32,7 @@ The code ships one binary, `garam-bot`, with subcommands `run` (one Bot of inter
 - `security.md` — trust domains, secret custody, egress
 - `structure.md` — the structural rules of the domain shape: what a unit is and is named for, what may reference what, where concrete implementations are constructed, where shared code goes, when a new domain is earned
 - `packages.md` — the package partition: which layout of `stack-go.md` §Directory layout this project is under, the three cuts that produce every package, which way imports run across them, and where a new package goes
-- `runtime.md` — the runtime that runs one Bot: what `garam-bot run` reads, the status contract a manager reads through `garam-bot probe`, and what the runtime image asks of its Pod
+- `runtime.md` — the runtime that runs one Bot, and the host of several it is decided to become: what `garam-bot run` reads, the status contract a manager reads through `garam-bot probe`, and what the runtime image asks of its Pod
 - `bot-system.md` — the whole bot system across its repositories: where a bot is declared and runs, one connector per execution place pulling from garam, the authentication standards and key management, workspaces, agents and external apps, the repository layout, what exists and what is to build, and the auth inventory
 - `interfaces.md` — garam-bot's public interfaces: the `api/` module, one directory per interface version holding its specification, conformance list, schemas and harness, and which interfaces exist
 
@@ -86,6 +86,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0044` — Interface 5 is a model gateway at the place that issues its own token and holds the organization's own key
 - `0045` — Interface 8 is a tool proxy at the place that issues its own token per tool and adds each tool's own credential
 - `0046` — A bot's availability is one condition of interface 1 that its place writes and reports, and garam ages by its own clock
+- `0047` — One bot's process hosts several Bots of one namespace, each with its own key, workspace, status and availability
 
 ### Modules
 

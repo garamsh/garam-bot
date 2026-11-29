@@ -22,7 +22,7 @@ What exists, at garam-bot `c18ca63a026a52f3c6566aff3406e345e4fb0f77` and garam `
 Options considered for each part:
 
 - **Where the format lives.** A member of the status file alone; a new interface of its own; or a condition of interface 1 beside STA-1, which every place's manager already writes and every report already carries in `status`. The condition is a Kubernetes condition, so a cluster shows it with no new reader.
-- **How a place learns its bot's reason.** At a PC and a naru host the daemon is the parent and reads the child's status file. At a cluster nothing reads the file from outside the Pod: the manager has no `pods/exec`, and the runtime opens no port (ADR 0033). The options were a new call from the process to its connector carrying its availability, or the container's readiness, which the kubelet already carries, with a coarser reason.
+- **How a place learns its bot's reason.** At a cluster nothing reads the status file from outside the Pod: the manager has no `pods/exec`, and the runtime opens no port (ADR 0033). The options were a call from the process to its connector carrying its availability, or the container's readiness, which the kubelet already carries, with a coarser reason. Readiness was chosen while one Pod held one bot. ADR 0047 puts several bots in one process, whose one readiness cannot answer for each, so the call is taken: interface 9's report.
 - **Who decides a silent place.** The place's own clocks (`observedAt`, `lastTransitionTime`), which skew and stop with the place; or garam's clock against `lastContactAt` and the time a report arrived, which garam writes itself.
 - **Presence by the bot itself.** A call from each bot's process to garam, as garam's agents report state; or availability read from mailbox polls. The first is a second path beside reports, needs a garam identity that a place-declared bot lacks, and gives nothing without garam. The second sees only bots with a garam identity, gives no reason, and reads a bot working a long task, which polls nothing meanwhile, as gone.
 - **Messages to an unavailable bot.** A queue of its own; refusing them; or the mailbox and the inbox as they are, which already keep a message until its bot takes it.
@@ -39,11 +39,14 @@ Options considered for each part:
 
    Its `observedGeneration` is the generation run, and its `message` display text. A reader that does not know a reason acts on the `status` alone (VER-2).
 
-2. **The bot's process states it, in the status file.** `garam-bot run` writes `availability`: `available`, `reason` and `since`, the process's time of its last change. `garam-bot probe --available` exits 0 only while it is available and the heartbeat is at most 30 seconds old. That is the Pod's readiness probe. `garam-bot probe` stays its liveness probe, so an unavailable bot is not restarted.
+2. **The bot's process states it, in the status file.** `garam-bot run` writes `availability`: `available`, `reason` and `since`, the process's time of its last change. In a host of several Bots, each bot's goes in its own status file (ADR 0047 decision 3). `garam-bot probe --available` exits 0 only while the bot is available and the heartbeat is at most 30 seconds old, with `--bot NAME` in a host of several. It serves a manager outside garam-bot. `garam-bot probe` stays the liveness probe, so an unavailable bot is not restarted.
 
-3. **The place's manager writes the condition.**
-   - **At a cluster,** the Bot reconciler writes `Available` from the container's readiness: `True` while it is ready, and otherwise the termination reason where the container last terminated, `Starting` where it has not been ready since it started, and `NotReady` otherwise. `Running` is written from the container running rather than from its readiness. The exact reason is the status file's, read by `kubectl exec <pod> -- /garam-bot status`.
-   - **At a PC and a naru host,** the daemon writes it from each child's status file, with `Unresponsive` for a stale heartbeat and the termination reason for a child that exited.
+3. **The place's manager writes the condition, from the host's reports** (ADR 0047 decision 4). Each bot's part reports its `availability` to its connector by interface 9, on each change and at least every 30 seconds. The place writes `Available` from it, with the exact reason, at a cluster as at a PC and a naru host:
+   - the termination reason, or `Stopped`, where the host stopped;
+   - `Starting` where the host runs and has not reported the bot yet;
+   - `Unresponsive` where the latest report is more than 60 seconds old.
+
+   At a cluster `Running` is written from the container running. The Pod's readiness is `garam-bot probe --hosting`, the host running a part for every Bot assigned to it, and does not mean available.
 
 4. **Reports carry it unchanged, and garam may read it** (interface 4 `v1alpha1`, a release adding REP-10 and REP-11; `v1alpha2` carries both for every place, 5.2):
    - **REP-10.** A Bot's `Available` condition in a report is the place's statement of its availability. The server may read its `status`, `reason` and `observedGeneration` to answer availability, and for nothing else. Its `message` stays display data under REP-9.
@@ -81,13 +84,13 @@ Options considered for each part:
 
    No place falls silent to a reader at the place itself. The heartbeat's 30 seconds is the staleness there.
 
-Implementation: garam-bot#1350 (the status file and the probe), garam-bot#1351 (interface 1's and interface 4's releases), garam-bot#1352 (the cluster's manager and connector), garam#2129 (availability read, aged, answered and watched), garam#2130 (the mailbox's bound and the sender's view). The daemon writes the condition in 5.4 and answers it in garam-bot#1234.
+Implementation: garam-bot#1350 (the status file and the probe), garam-bot#1351 (interface 1's and interface 4's releases), garam-bot#1352 (the cluster's manager and connector, its condition from interface 9's reports as garam-bot#1357 builds them), garam#2129 (availability read, aged, answered and watched), garam#2130 (the mailbox's bound and the sender's view). The daemon writes the condition in 5.4 and answers it in garam-bot#1234.
 
 ## Consequences
 
 - One condition reads the same at a cluster, a PC, a naru host and in garam. A reader without garam reads it where the bot runs.
-- A cluster's reason is coarse: `NotReady` hides which session reason holds until someone runs `garam-bot status`. A PC's and a naru host's are exact.
-- Readiness now means available. A bot waiting on its workspace is not ready, so `kubectl rollout status` and a StatefulSet's update wait on it. Liveness is unchanged, so no bot restarts for it.
+- Every place's reason is exact, since it comes from the bot's own part. A place's view lags its bot by up to 30 seconds where nothing changed.
+- Readiness does not mean available, so no rollout waits on a bot's availability, and liveness does not either, so no bot restarts for it.
 - garam reads one member of a report it read none of. That needs a garam record beside ADR-0188's decision 3, which is append-only, and a validated, enumerated read of an untrusted member.
 - garam detects a silent place within its `contactInterval` and 60 seconds, about 2 minutes for the cluster connector and 6 minutes for a client that sends none. A dead bot at a live place shows within REP-4's 10 seconds.
 - garam evaluates every bot's availability at least every 30 seconds, which costs a sweep over every place record.
@@ -96,9 +99,8 @@ Implementation: garam-bot#1350 (the status file and the probe), garam-bot#1351 (
 
 ## Signs the decision was wrong
 
-- People at a cluster ask why a bot shows `NotReady` often enough that the exact reason must reach garam. The rejected call from the process to its connector, carrying its availability, is then the fix.
 - garam shows `PlaceUnreachable` for a place that is up, because its contact is sparser than it promised or the one-second write of `lastContactAt` hides a request.
 - A bot shows `True` while it takes no message, because a failure the driver does not name in its status keeps it from tasks. The reasons then miss a case.
-- Readiness meaning availability stalls rollouts or alarms whoever watches Pod readiness, and the condition has to move off the probe.
+- A report lost between a part and its connector shows a live bot `Unresponsive`, often enough that the place must read the bot another way.
 - A manager outside garam-bot needs the status file pinned by a version. The status contract then becomes an interface under `api/`.
 - Senders keep posting to bots that stay unavailable for days, and the bound per bot or the 30 days turns out to be the wrong measure of what to keep.

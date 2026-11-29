@@ -4,7 +4,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 
 ## Current decisions
 
-- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are eight: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access and the tool proxy.
+- **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are nine: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access, the tool proxy and hosting, the last decided and not built.
 - **The interfaces are the Go module `github.com/garamsh/garam-bot/api`,** apart from the root module the binary ships from, so a consumer imports an interface and not garam-bot (ADR 0032). It imports nothing from the root module, and the root module requires a published version of it, as any consumer does.
 - **Each interface version is a directory, `api/<interface>/<version>/`,** holding:
   - `README.md`, the normative specification, with numbered requirements, its compatibility rules and its open questions;
@@ -79,11 +79,17 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **Its implementations** are the reference proxy in `toolproxyfake/` and `pkg/toolproxy`, built and passing the suite over a place in memory. The operator's `cmd/tool-proxy` runs `pkg/toolproxy` at a cluster, and its `TestCluster_PassesInterface8sSuite` runs the suite over the cluster's place on a fake API server (operator ADR 0101). The daemon will link it (garam-bot#1213).
   - **Its suite** is the package `conformance/`, which an implementation's test runs with `conformance.Run`, as interface 2's is. The suite runs each case's tool servers and federated issuer itself. `toolproxyfake`'s and `pkg/toolproxy`'s tests run it in `make test`.
 
+- **Interface 9, hosting, is to be `api/hosting/v1alpha1/`:** the protocol between a host of several Bots, `garam-bot run`, and the place's connector that assigns them (ADR 0047). Decided, not built: garam-bot#1356.
+  - **The assignment** is a long poll with a cursor, held up to 50 seconds as DECL-3 holds, answering the Bots assigned to the calling host instance in interface 1's file form, with each one's GRN where garam declared it.
+  - **Availability** is each bot's report of its `availability`, on each change and at least every 30 seconds, from which the place writes the Bot's `Available` condition (ADR 0046 decision 3 as ADR 0047 changes it).
+  - **The credential** is a place credential of the host instance, of the audience `garam-hosting`, with interface 7's proof and limits. Its reference server is the second implementation.
+  - **Interfaces 6 and 7 take the host's credential** in a release of each `v1alpha1`, also garam-bot#1356: a request names its bot in `Garam-Bot: <name>`, which selects among the bots the place assigned to the instance and never widens them, and keys, pins, spent credentials and limits hold per instance and bot. Interfaces 5 and 8 change nothing.
+
 - **The `api/` module is tagged `api/vX.Y.Z`, and both modules that require it pin a tag.** The tag is the module's own semver (declaration spec VER-1): a release of any version package in it moves it, and it equals no one version's release. Its first tag is `api/v0.4.0`, on `db41d959`, the highest `SpecRelease` in the module at the time (workspace and workspace access, 0.4.0); `api/` had no tag before it. A release of an interface is these steps, in order: the pull request that changes `api/` merges to `dev`; the maintainer pushes the tag on the `dev` commit that carries the release, so `dev` never requires a tag that does not exist; then a pull request moves the `github.com/garamsh/garam-bot/api` require in the root `go.mod` and in `operator/go.mod` to that tag and brings each `go.sum` with it by `go mod tidy`. The tag is pushed by hand, as the release workflow's `v*` tag is, and a tag names one commit and never moves.
 
 - **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
 
-- **The audiences `garam-workspace`, `garam-connector`, `garam-model-gateway` and `garam-tool-proxy`, and the path `/run/garam-bot/`, are fixed protocol names of garam-bot, the product family, not of the garam service.** A place without garam uses them as they are. They change only by a new version of the interface that names them.
+- **The audiences `garam-workspace`, `garam-connector`, `garam-model-gateway`, `garam-tool-proxy` and, once interface 9 is built, `garam-hosting`, and the path `/run/garam-bot/`, are fixed protocol names of garam-bot, the product family, not of the garam service.** A place without garam uses them as they are. They change only by a new version of the interface that names them.
 
 ## Rationale
 
@@ -97,6 +103,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - ADR 0044: why the model gateway issues its own token at the place, why it holds the organization's own key alone in v1, and why it is a program apart from the connector.
 - ADR 0045: why the tool proxy is an interface of its own beside the model gateway, why its token names a bot and a tool, and why a federated tool's subject is the bot's own token.
 - ADR 0046: why a bot's availability is a condition of interface 1 rather than an interface of its own, and why interface 4 lets the server read that one condition.
+- ADR 0047: why a host of several Bots learns them and reports their availability by an interface of its own, and why interfaces 6 and 7 name the bot in a header beside the host's credential.
 
 ## Open questions
 
