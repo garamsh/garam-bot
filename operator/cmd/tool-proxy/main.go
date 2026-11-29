@@ -211,7 +211,7 @@ type assembled struct {
 func build(o options, d deps) (assembled, error) {
 	_, account, _ := strings.Cut(o.issuer, "/")
 	config := proxy.Config{
-		Place:  toolkube.ToolSecrets{Kube: d.kube, Namespace: o.credentials},
+		Place:  toolkube.ToolSecrets{Kube: d.kube, Namespace: o.credentials, Log: d.log},
 		Keys:   toolproxy.Keys{APIServer: apiServerKeys{botkube.Keys{Kube: d.kube}}},
 		Pods:   toolproxy.Pods{Pods: credentialkube.Pods{Kube: d.kube}, ServiceAccount: account},
 		Issuer: issuerSubject(o.issuer), SigningKey: d.signingKey, Own: o.own, Allowed: o.allowed,

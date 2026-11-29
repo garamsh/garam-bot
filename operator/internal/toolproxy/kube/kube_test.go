@@ -1,8 +1,10 @@
 package kube_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,4 +117,29 @@ func TestToolSecrets_AnswersNoCredentialWhereTheSecretHoldsNoneAndAnErrorForAnUn
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, proxy.ErrUnknown, "an unread API server refuses no Bot: the proxy is unavailable")
 	assert.Empty(t, credential)
+}
+
+func TestToolSecrets_LogsASecretOfAnotherFormByItsNameAndWhyAlone(t *testing.T) {
+	var logged bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logged, nil))
+	malformed := &corev1.Secret{
+		Namespace: namespace, Name: toolsecret.Name(bot.UID),
+		Data: map[string][]byte{
+			toolsecret.DataBot: []byte(`{"namespace":"team-a","name":"reviewer","uid":"uid-1","token":"` + githubToken + `"}`),
+		},
+	}
+	s := kube.ToolSecrets{Kube: fake.NewClientset(malformed), Namespace: namespace, Log: log}
+	_, _, err := s.Tool(context.Background(), bot, githubTool)
+	require.ErrorIs(t, err, proxy.ErrUnknown)
+	assert.Contains(t, logged.String(), namespace+"/"+toolsecret.Name(bot.UID), "the Secret is named")
+	assert.Contains(t, logged.String(), "does not parse", "why it is refused")
+	assert.NotContains(t, logged.String(), githubToken, "no value the Secret holds")
+
+	logged.Reset()
+	other := held
+	other.Name = "another"
+	s.Kube = fake.NewClientset(toolSecret(t, other, map[string]string{githubTool: githubToken}))
+	_, _, err = s.Tool(context.Background(), bot, githubTool)
+	require.ErrorIs(t, err, proxy.ErrUnknown)
+	assert.Empty(t, logged.String(), "control: a Secret of its form, of another Bot, is no malformed one")
 }

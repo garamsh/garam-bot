@@ -4,6 +4,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 
@@ -18,10 +19,12 @@ import (
 
 // ToolSecrets reads the tool Secret of a Bot in Namespace, the tool credentials' namespace, by its name,
 // for each call: a Bot's whole view at the place is that Secret (operator ADR 0101). It gets Secrets by
-// name and lists none.
+// name and lists none. Log takes a tool Secret not of toolsecret's form, by its name and why, never its
+// data; nil discards it.
 type ToolSecrets struct {
 	Kube      kubernetes.Interface
 	Namespace string
+	Log       *slog.Logger
 }
 
 var _ proxy.Place = ToolSecrets{}
@@ -60,8 +63,15 @@ func (s ToolSecrets) read(ctx context.Context, bot proxy.Bot) (toolsecret.Bot, m
 		return toolsecret.Bot{}, nil, fmt.Errorf("read the tool Secret %s/%s: %w", s.Namespace, name, err)
 	}
 	held, credentials, err := toolsecret.Decode(secret.Data)
-	if err != nil || held.Namespace != bot.Namespace || held.Name != bot.Name || held.UID != bot.UID {
-		// A Secret of another form, or of another Bot under the name, names this Bot to no one.
+	if err != nil {
+		// A Secret of another form names this Bot to no one. Decode's reason names no value it holds.
+		if s.Log != nil {
+			s.Log.Warn("a tool Secret is not of its form", "secret", s.Namespace+"/"+name, "reason", err.Error())
+		}
+		return toolsecret.Bot{}, nil, proxy.ErrUnknown
+	}
+	if held.Namespace != bot.Namespace || held.Name != bot.Name || held.UID != bot.UID {
+		// Nor does a Secret of another Bot under the name.
 		return toolsecret.Bot{}, nil, proxy.ErrUnknown
 	}
 	return held, credentials, nil
