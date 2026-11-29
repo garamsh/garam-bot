@@ -21,6 +21,8 @@ images:
   workspaceHelper: ""
   # modelGateway is garam-bot/operator-model-gateway. Required where modelGateway is enabled.
   modelGateway: ""
+  # toolProxy is garam-bot/operator-tool-proxy. Required where toolProxy is enabled.
+  toolProxy: ""
   # agents are the workspace images, one per harness: a Bot's spec.agent.harness picks one, and a
   # harness with none is answered unsupported (ADR 0099 decision 8). For example
   # {claude-code: <repository>:<tag>@sha256:<digest>}.
@@ -131,7 +133,8 @@ workspaces:
     # is false, a workspace with egress rules is refused, and so every Pod workspace is.
     enforcesNetworkPolicy: true
     # modelGatewayURL and toolProxyURL are the model gateway and tool proxy a Pod workspace reaches.
-    # Both are required, except modelGatewayURL where modelGateway is enabled, which then is unset.
+    # Both are required, except modelGatewayURL where modelGateway is enabled and toolProxyURL where
+    # toolProxy is, each of which then is unset.
     modelGatewayURL: ""
     toolProxyURL: ""
     # egress are the addresses a Pod workspace reaches: a list of {cidr, protocol, port, endPort},
@@ -184,6 +187,49 @@ modelGateway:
     limits:
       # The gateway holds at most 32 model calls at once, each with up to 32 MiB of its body.
       memory: 1536Mi
+
+# toolProxy is interface 8's tool proxy, which the chart runs for the Pod workspaces where enabled
+# (operator ADR 0101): the workspaces call their tools' MCP servers through it with short-lived tool
+# tokens, and it adds each tool's own credential, which never reaches a workspace. It reads each Bot's
+# tools and credentials from the one Secret the manager writes per Bot into its namespace. It needs the
+# bots' workspaces on, and workspaces.pod.toolProxyURL then is unset, since the chart gives the Pod
+# workspaces this proxy, and needs workspaces.pod.enforcesNetworkPolicy. A naru Machine runs outside
+# the cluster and cannot reach it, so workspaces.naru.toolProxyURL still names a proxy of yours.
+toolProxy:
+  enabled: false
+  # namespace is the proxy's own, which the chart renders and keeps on uninstall with the proxy's keys
+  # and roots. Required where enabled, and refused where it is the release namespace, a watched one, the
+  # workspace namespace or the model gateway's.
+  namespace: ""
+  # credentialsNamespace holds the Bots' tool Secrets, one per Bot, which the manager writes and the
+  # proxy reads, apart from the proxy's keys and roots, where the manager has no right. The chart renders
+  # it and keeps it on uninstall. Required where enabled, and refused where it is the proxy's namespace,
+  # the release namespace, a watched one, the workspace namespace or the model gateway's.
+  credentialsNamespace: ""
+  # replicas share one signing key and one serving certificate. Each holds its own limits, so the
+  # proxy admits replicas times each limit in all.
+  replicas: 2
+  # ownRanges are the cluster's Service and Pod CIDRs, which the proxy connects to no address of beside
+  # the ranges interface 8 refuses (SEC-4), so a tool's server URL cannot reach the cluster's own
+  # endpoints. Required where enabled. allowedRanges are CIDRs it connects to despite both: a tool you
+  # serve on the cluster's own network on purpose.
+  ownRanges: []
+  allowedRanges: []
+  # egress are the address ranges and ports the tools' MCP servers and federated issuers are reached
+  # at: a list of {cidr, port}. The default admits any IPv4 or IPv6 address on 443; the proxy itself
+  # refuses ownRanges and the ranges SEC-4 names whatever egress admits.
+  egress:
+    - cidr: 0.0.0.0/0
+      port: 443
+    - cidr: ::/0
+      port: 443
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      # A call's body is at most 4 MiB, and an answer streams through unbuffered.
+      memory: 512Mi
 
 # proxy is the forward proxy the connector reaches garam through. Where url is set, the connector's
 # egress to garam goes to cidr:port alone, and a garam-owned Bot's Pod reaches garam's mailbox through it

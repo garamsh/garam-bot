@@ -392,10 +392,10 @@ func TestChart_AdmitsTheConnectorAndThePodWorkspacesToTheGatewayAlone(t *testing
 	}
 	if workspacePeer.NamespaceSelector == nil || workspacePeer.PodSelector == nil ||
 		workspacePeer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != workspaceNamespace ||
-		fmt.Sprint(workspacePeer.PodSelector.MatchExpressions) != "[{garam-bot.garam.sh/workspace Exists []}]" {
+		fmt.Sprint(workspacePeer.PodSelector.MatchExpressions) != everyWorkspacePod {
 		t.Errorf("the gateway's model surface admits %+v, want the workspace namespace's workspace Pods", workspacePeer)
 	}
-	wantEgress := []string{"0.0.0.0/0[] TCP/443", dnsEgress, apiEgress}
+	wantEgress := []string{anyAddressOn443, dnsEgress, apiEgress}
 	if got := egress(gateway.Spec.Egress); strings.Join(got, "; ") != strings.Join(wantEgress, "; ") {
 		t.Errorf("the gateway's egress = %v, want %v", got, wantEgress)
 	}
@@ -426,7 +426,7 @@ func TestChart_GivesThePodWorkspacesEgressToTheGatewayAlone(t *testing.T) {
 	if fmt.Sprint(peer.Spec.PolicyTypes) != "[Egress]" {
 		t.Errorf("the workspaces' peer rule governs %v, want [Egress] alone, so it narrows no ingress", peer.Spec.PolicyTypes)
 	}
-	if fmt.Sprint(peer.Spec.PodSelector.MatchExpressions) != "[{garam-bot.garam.sh/workspace Exists []}]" ||
+	if fmt.Sprint(peer.Spec.PodSelector.MatchExpressions) != everyWorkspacePod ||
 		len(peer.Spec.PodSelector.MatchLabels) != 0 {
 		t.Errorf("the workspaces' peer rule selects %+v, want every workspace Pod", peer.Spec.PodSelector)
 	}
@@ -463,7 +463,7 @@ func TestChart_RefusesAnIncompleteModelGateway(t *testing.T) {
 		args []string
 		want string
 	}{
-		"without the workspaces": {
+		withoutWorkspaces: {
 			[]string{"--set=modelGateway.enabled=true", "--set=images.modelGateway=" + gatewayImage},
 			"modelGateway.enabled needs the bots' workspaces",
 		},
@@ -496,7 +496,7 @@ func TestChart_RefusesAnIncompleteModelGateway(t *testing.T) {
 			overlapRefusal,
 		},
 		"where the release namespace is watched, as by default": {
-			[]string{"--set-json=watchNamespaces=[]"},
+			[]string{releaseNamespaceAlone},
 			"modelGateway.enabled needs watchNamespaces that leave out the release namespace",
 		},
 		"in the workspace namespace": {
@@ -510,7 +510,7 @@ func TestChart_RefusesAnIncompleteModelGateway(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			args := append(slices.Clone(gatewayValues), c.args...)
-			if name == "without the workspaces" {
+			if name == withoutWorkspaces {
 				args = c.args
 			}
 			_, err := template(t, args...)

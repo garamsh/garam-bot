@@ -16,7 +16,8 @@ type Mode int
 const (
 	// ModeGaram is a tool whose token garam issues. This release answers it unsupported.
 	ModeGaram Mode = iota
-	// ModeSecretRef is a tool whose credential is a bearer token the place holds, read through Secrets.
+	// ModeSecretRef is a tool whose credential is a bearer token the place holds, answered with the tool
+	// by Place.Tool.
 	ModeSecretRef
 	// ModeFederated is a tool whose credential is exchanged at its issuer for the bot's own token.
 	ModeFederated

@@ -70,8 +70,8 @@ type credentials struct {
 	mu    sync.Mutex
 	set   jose.JSONWebKeySet
 	// readAt is when the keys were last read, and failedAt when the last read failed, zero once one
-	// succeeds. Until keysRetry has passed, no credential reads the keys again, so a failing place is
-	// not read for every call.
+	// succeeds. Until keysRetry has passed after a failure, no credential reads the keys again, so a
+	// failing place is not read for every call; a key held and fresh is still used.
 	readAt, failedAt time.Time
 }
 
@@ -125,15 +125,17 @@ func (c *credentials) keysFor(ctx context.Context, kid string) (jose.JSONWebKeyS
 	set, readAt, failedAt := c.set, c.readAt, c.failedAt
 	c.mu.Unlock()
 	now := c.now()
+	held := len(set.Key(kid)) > 0
+	// A key held and fresh is used though a later read failed, so a failing place refuses no credential
+	// it could already check.
+	if held && !readAt.IsZero() && now.Sub(readAt) < keysFresh {
+		return set, nil
+	}
 	if !failedAt.IsZero() && now.Sub(failedAt) < keysRetry {
 		return jose.JSONWebKeySet{}, fmt.Errorf("%w: the last read of the keys failed less than %v ago", errUnread, keysRetry)
 	}
-	held := len(set.Key(kid)) > 0
-	if !readAt.IsZero() && (held && now.Sub(readAt) < keysFresh || !held && now.Sub(readAt) < keysRetry) {
-		if !held {
-			return jose.JSONWebKeySet{}, fmt.Errorf("%w: its key is not the place's", errCredential)
-		}
-		return set, nil
+	if !held && !readAt.IsZero() && now.Sub(readAt) < keysRetry {
+		return jose.JSONWebKeySet{}, fmt.Errorf("%w: its key is not the place's", errCredential)
 	}
 	read, err, _ := c.reads.Do("keys", func() (any, error) {
 		// The read is shared by every caller waiting on it, so the first one's hanging up ends none.

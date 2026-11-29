@@ -117,6 +117,30 @@ type jwtIssuers struct {
 	// keysUnread and podsUnread fail the reads, and gone answers the connector's Pod as not live.
 	keysUnread, podsUnread, gone bool
 	keyReads, podReads           int
+	// holdKeys and holdPods hold each read of the keys or a Pod until hold is closed, or the read's
+	// context ends, and tell entered that one is held.
+	holdKeys, holdPods bool
+	hold, entered      chan struct{}
+}
+
+// wait holds a read where held says so.
+func (j *jwtIssuers) wait(ctx context.Context, held func() bool) error {
+	j.mu.Lock()
+	hold, entered, on := j.hold, j.entered, held()
+	j.mu.Unlock()
+	if !on {
+		return nil
+	}
+	select {
+	case entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-hold:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (j *jwtIssuers) issue(issuer, audience string, issuedAt time.Time, life time.Duration, also ...string) (string, error) {
@@ -140,7 +164,10 @@ func (j *jwtIssuers) issue(issuer, audience string, issuedAt time.Time, life tim
 	}}).Serialize()
 }
 
-func (j *jwtIssuers) Keys(context.Context) (jose.JSONWebKeySet, error) {
+func (j *jwtIssuers) Keys(ctx context.Context) (jose.JSONWebKeySet, error) {
+	if err := j.wait(ctx, func() bool { return j.holdKeys }); err != nil {
+		return jose.JSONWebKeySet{}, err
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.keyReads++
@@ -152,7 +179,10 @@ func (j *jwtIssuers) Keys(context.Context) (jose.JSONWebKeySet, error) {
 	}}, nil
 }
 
-func (j *jwtIssuers) PodLive(_ context.Context, namespace, name, uid string) (bool, error) {
+func (j *jwtIssuers) PodLive(ctx context.Context, namespace, name, uid string) (bool, error) {
+	if err := j.wait(ctx, func() bool { return j.holdPods }); err != nil {
+		return false, err
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.podReads++

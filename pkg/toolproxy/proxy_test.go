@@ -165,14 +165,15 @@ func TestNew_RefusesAConfigWithoutItsPortsIssuerOrKeyOrOfATokenUnderASecond(t *t
 	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	require.NoError(t, err)
 	for name, change := range map[string]func(*toolproxy.Config){
-		"no place":              func(c *toolproxy.Config) { c.Place = nil },
-		"no keys":               func(c *toolproxy.Config) { c.Keys = nil },
-		"no Pods":               func(c *toolproxy.Config) { c.Pods = nil },
-		"no issuer":             func(c *toolproxy.Config) { c.Issuer = "" },
-		"no signing key":        func(c *toolproxy.Config) { c.SigningKey = nil },
-		"a P-384 signing key":   func(c *toolproxy.Config) { c.SigningKey = p384 },
-		"a token of 500 ms":     func(c *toolproxy.Config) { c.TokenLife = 500 * time.Millisecond },
-		"a token of a negative": func(c *toolproxy.Config) { c.TokenLife = -time.Second },
+		"no place":                 func(c *toolproxy.Config) { c.Place = nil },
+		"no keys":                  func(c *toolproxy.Config) { c.Keys = nil },
+		"no Pods":                  func(c *toolproxy.Config) { c.Pods = nil },
+		"no issuer":                func(c *toolproxy.Config) { c.Issuer = "" },
+		"no signing key":           func(c *toolproxy.Config) { c.SigningKey = nil },
+		"a P-384 signing key":      func(c *toolproxy.Config) { c.SigningKey = p384 },
+		"a token of 500 ms":        func(c *toolproxy.Config) { c.TokenLife = 500 * time.Millisecond },
+		"a token of a negative":    func(c *toolproxy.Config) { c.TokenLife = -time.Second },
+		"Pods and the binding off": func(c *toolproxy.Config) { c.PodBindingOff = true },
 	} {
 		config := whole
 		change(&config)
@@ -183,6 +184,10 @@ func TestNew_RefusesAConfigWithoutItsPortsIssuerOrKeyOrOfATokenUnderASecond(t *t
 	second.TokenLife = time.Second
 	_, err = toolproxy.New(second)
 	assert.NoError(t, err, "control: a token of a second")
+	off := whole
+	off.Pods, off.PodBindingOff = nil, true
+	_, err = toolproxy.New(off)
+	assert.NoError(t, err, "control: no Pods and the binding off")
 }
 
 func TestProxy_AnswersACredentialItCannotCheck503(t *testing.T) {
@@ -206,6 +211,9 @@ func TestProxy_RefusesACredentialOfAPodThatIsNotLiveAndReadsItOnlyForTheServedIs
 	answer := r.issue("github", "")
 	assert.Equal(t, http.StatusUnauthorized, answer.Code, answer.Body.String())
 	assert.Equal(t, 1, issuers.podReads)
+	again := r.issue("github", "")
+	assert.Equal(t, http.StatusUnauthorized, again.Code, "a Pod found not live was taken within ten seconds: %s", again.Body.String())
+	assert.Equal(t, 1, issuers.podReads, "a Pod found not live was read again within ten seconds")
 	another, err := issuers.issue("system:serviceaccount:elsewhere:someone", "", time.Now(), 0)
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, toolproxyapi.TokensPath, strings.NewReader("{}"))

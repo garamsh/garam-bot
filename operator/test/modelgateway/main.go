@@ -46,8 +46,10 @@ import (
 
 	"github.com/garamsh/garam-bot/operator/internal/certificate"
 
+	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
-	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
+	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 )
 
 // The files serve writes in its directory for the suite and the fixture.
@@ -182,8 +184,8 @@ type apiServer struct {
 	key *ecdsa.PrivateKey
 }
 
-func (a apiServer) Keys(context.Context) (modelgateway.Issuer, error) {
-	return modelgateway.Issuer{URL: apiIssuer, Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
+func (a apiServer) Keys(context.Context) (issuercredential.Issuer, error) {
+	return issuercredential.Issuer{URL: apiIssuer, Keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 		{Key: &a.key.PublicKey, KeyID: keyID, Algorithm: string(jose.ES256), Use: "sig"},
 	}}}, nil
 }
@@ -203,11 +205,11 @@ type named struct {
 // connectorPods stands in for the API server's Pods: it holds the connector's Pod alone.
 type connectorPods struct{}
 
-func (connectorPods) Pod(_ context.Context, ns, name string) (modelgateway.Pod, bool, error) {
+func (connectorPods) Pod(_ context.Context, ns, name string) (issuercredential.Pod, bool, error) {
 	if ns != namespace || name != connectorPod {
-		return modelgateway.Pod{}, false, nil
+		return issuercredential.Pod{}, false, nil
 	}
-	return modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connector}, true, nil
+	return issuercredential.Pod{UID: connectorPodUID, ServiceAccount: connector}, true, nil
 }
 
 // credential is a projected ServiceAccount token of the ServiceAccount name in namespace, bound to
@@ -258,7 +260,7 @@ func (p *place) record(u modelgateway.Usage) {
 func (p *place) config(secrets *fake.Clientset) modelgateway.Config {
 	return modelgateway.Config{
 		BasePath: p.basePath, Upstream: p.upstream, Key: modelgateway.StaticKey(providerKey),
-		SigningKeys: gatewaykube.SigningKeys{Kube: secrets, Namespace: namespace, Name: secretName},
+		SigningKeys: servingkube.SigningKeys{Kube: secrets, Namespace: namespace, Name: secretName},
 		Keys:        p.api, Issuer: namespace + "/" + connector, Pods: connectorPods{}, Record: p.record, Now: p.now,
 		Limits: modelgateway.Limits{
 			Bot:    modelgateway.Limit{Burst: botBurst, Every: botEvery},
@@ -333,7 +335,7 @@ func serve(dir, basePath string, apart bool) error {
 		}
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { surface(p.current()).ServeHTTP(w, r) })
 		go func() {
-			_ = modelgateway.Serve(context.Background(), listener, handler, certificates.GetCertificate,
+			_ = replicaserving.Serve(context.Background(), listener, handler, certificates.GetCertificate,
 				slog.New(slog.DiscardHandler))
 		}()
 		return "https://" + listener.Addr().String() + basePath, nil

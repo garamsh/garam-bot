@@ -33,10 +33,14 @@ const maxIssueBody = toolproxy.MaxSubjectBytes + 8<<10
 type Config struct {
 	// Place is the place's bots and their tools' credentials (DECL-1, CALL-3).
 	Place Place
-	// Keys are the keys the place's issuer credentials are signed with, and Pods whether the Pod one is
-	// bound to is live (ISS-1).
+	// Keys are the keys the place's issuer credentials are signed with (ISS-1).
 	Keys Keys
-	Pods Pods
+	// Pods is whether the Pod a credential is bound to is live. Interface 8 does not require the
+	// binding, and this implementation does unless PodBindingOff is set: at a cluster it is required,
+	// and a place whose credentials name no Pod, as a PC's daemon, sets PodBindingOff and gives no
+	// Pods.
+	Pods          Pods
+	PodBindingOff bool
 	// Issuer is the one issuer the proxy serves, compared exactly with a credential's sub (ISS-1): at a
 	// cluster, system:serviceaccount:<namespace>:<name> of the connector.
 	Issuer string
@@ -83,8 +87,10 @@ type Proxy struct {
 // New returns the Proxy under cfg.
 func New(cfg Config) (*Proxy, error) {
 	switch {
-	case cfg.Place == nil || cfg.Keys == nil || cfg.Pods == nil || cfg.Issuer == "" || cfg.SigningKey == nil:
-		return nil, errors.New("a tool proxy needs its place, the place's keys and Pods, its issuer and its signing key")
+	case cfg.Place == nil || cfg.Keys == nil || cfg.Issuer == "" || cfg.SigningKey == nil:
+		return nil, errors.New("a tool proxy needs its place, the place's keys, its issuer and its signing key")
+	case (cfg.Pods == nil) != cfg.PodBindingOff:
+		return nil, errors.New("a tool proxy is given the place's Pods, or its Pod binding is off, and not both")
 	case cfg.SigningKey.Curve != elliptic.P256():
 		return nil, errors.New("the signing key is not a P-256 key, as ES256 signs with")
 	case cfg.TokenLife < 0 || cfg.TokenLife > 0 && cfg.TokenLife < time.Second:
@@ -183,7 +189,7 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, toolproxy.CodeForbidden, "the credential names no issuer the proxy serves")
 		return
 	}
-	if err == nil {
+	if err == nil && !p.cfg.PodBindingOff {
 		// The Pod is read for the served issuer's credentials alone, whose namespace the place lets the
 		// proxy read.
 		err = p.pods.check(r.Context(), verified)

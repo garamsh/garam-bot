@@ -17,6 +17,12 @@ ConfigMap names are its flags' defaults, which the manager's flags name too.
 {{- define "garam-connector.modelGatewayPort" -}}8443{{- end -}}
 {{- define "garam-connector.modelGatewayIssuePort" -}}8444{{- end -}}
 {{- define "garam-connector.modelGatewayAudience" -}}garam-model-gateway{{- end -}}
+{{- define "garam-connector.toolProxyService" -}}garam-tool-proxy{{- end -}}
+{{- define "garam-connector.toolProxySigningSecret" -}}garam-tool-proxy-signing-key{{- end -}}
+{{- define "garam-connector.toolProxyServingSecret" -}}garam-tool-proxy-serving{{- end -}}
+{{- define "garam-connector.toolProxyTrustConfigMap" -}}garam-tool-proxy-trust{{- end -}}
+{{- define "garam-connector.toolProxyPort" -}}8443{{- end -}}
+{{- define "garam-connector.toolProxyIssuePort" -}}8444{{- end -}}
 {{/* The label the Pod provider gives every workspace Pod (pkg/podworkspace). */}}
 {{- define "garam-connector.workspaceLabel" -}}garam-bot.garam.sh/workspace{{- end -}}
 
@@ -223,6 +229,47 @@ enforces no NetworkPolicy would leave both surfaces open to every Pod, and is re
 {{- fail "modelGateway.enabled needs watchNamespaces that leave out the release namespace: the manager could run a Pod there as the connector and take its credential" -}}
 {{- else if not .Values.workspaces.pod.enforcesNetworkPolicy -}}
 {{- fail "modelGateway.enabled needs workspaces.pod.enforcesNetworkPolicy: the gateway's NetworkPolicy keeps its surfaces to the connector and the workspaces" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+toolProxyOn answers "true" where the chart runs the tool proxy for the Pod workspaces (operator ADR
+0101): toolProxy.enabled, with the bots' workspaces on. The proxy then is the Pod workspaces' tool
+proxy, so workspaces.pod.toolProxyURL, which names another, is refused. Its namespace is its own: one
+the release, a watched, the workspace or the model gateway's namespace is would give another program
+rights over the tools' credentials, the proxy's keys or its roots. So is a watched release namespace,
+where the manager could run a Pod as the connector and take its credential. A cluster that enforces no
+NetworkPolicy would leave both surfaces open to every Pod, and is refused too. The Bots' tool Secrets
+are in toolProxy.credentialsNamespace, apart from the proxy's keys and roots, so the manager, which
+writes them, holds no right where those are. It is refused where it is the proxy's namespace or one of
+those its own is refused as.
+*/}}
+{{- define "garam-connector.toolProxyOn" -}}
+{{- if .Values.toolProxy.enabled -}}
+{{- $namespace := .Values.toolProxy.namespace -}}
+{{- $watched := include "garam-connector.watched" . | fromJsonArray -}}
+{{- $taken := append (append $watched .Release.Namespace) .Values.workspaces.namespace -}}
+{{- if .Values.modelGateway.enabled -}}
+{{- $taken = append $taken .Values.modelGateway.namespace -}}
+{{- end -}}
+{{- if not (include "garam-connector.workspacesOn" .) -}}
+{{- fail "toolProxy.enabled needs the bots' workspaces: set workspaces.namespace, with the connector on" -}}
+{{- else if .Values.workspaces.pod.toolProxyURL -}}
+{{- fail "workspaces.pod.toolProxyURL is set where toolProxy is enabled: the Pod workspaces use the chart's proxy" -}}
+{{- else if not $namespace -}}
+{{- fail "toolProxy.namespace is required where toolProxy is enabled: the proxy runs in a namespace of its own" -}}
+{{- else if has $namespace $taken -}}
+{{- fail (printf "toolProxy.namespace %s is the release namespace, a watched one, the workspace namespace or the model gateway's" $namespace) -}}
+{{- else if has .Release.Namespace $watched -}}
+{{- fail "toolProxy.enabled needs watchNamespaces that leave out the release namespace: the manager could run a Pod there as the connector and take its credential" -}}
+{{- else if not .Values.toolProxy.credentialsNamespace -}}
+{{- fail "toolProxy.credentialsNamespace is required where toolProxy is enabled: the Bots' tool Secrets are in a namespace of their own" -}}
+{{- else if has .Values.toolProxy.credentialsNamespace (append $taken $namespace) -}}
+{{- fail (printf "toolProxy.credentialsNamespace %s is the proxy's namespace, the release namespace, a watched one, the workspace namespace or the model gateway's" .Values.toolProxy.credentialsNamespace) -}}
+{{- else if not .Values.workspaces.pod.enforcesNetworkPolicy -}}
+{{- fail "toolProxy.enabled needs workspaces.pod.enforcesNetworkPolicy: the proxy's NetworkPolicy keeps its surfaces to the connector and the workspaces" -}}
 {{- end -}}
 true
 {{- end -}}

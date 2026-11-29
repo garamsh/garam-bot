@@ -23,8 +23,10 @@ type Keys interface {
 	Keys(ctx context.Context) (jose.JSONWebKeySet, error)
 }
 
-// Pods reads whether the Pod a credential is bound to is live (ISS-1): at a cluster, a Pod of the
-// issuer's namespace, of that name and UID, that has not ended and is not being deleted.
+// Pods reads whether the Pod a credential is bound to is live: at a cluster, a Pod of the issuer's
+// namespace, of that name and UID, that has not ended and is not being deleted. Interface 8 does not
+// require the binding (ISS-1); this implementation does at a cluster, and a place whose credentials
+// name no Pod switches the check off with Config.PodBindingOff.
 type Pods interface {
 	PodLive(ctx context.Context, namespace, name, uid string) (bool, error)
 }

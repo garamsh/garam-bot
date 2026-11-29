@@ -130,7 +130,8 @@ func TestChart_GrantsTheConnectorOnlyItsRightsInAWatchedNamespace(t *testing.T) 
 }
 
 // TestChart_NarrowsEveryRule checks what holds of the programs' Roles in every render: no wildcard;
-// no right on a Secret outside the release namespace and the model gateway's, and there by name alone;
+// no right on a Secret outside the release namespace, the model gateway's and the tool proxy's, and
+// there by name alone but the proxy's read of the tool Secrets;
 // ConfigMaps by name alone outside the watched namespaces; and the claim read alone, by name.
 func TestChart_NarrowsEveryRule(t *testing.T) {
 	for name, args := range valueSets {
@@ -160,9 +161,15 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 	for _, resource := range rule.Resources {
 		switch resource {
 		case "secrets":
-			if namespace != releaseNamespace && namespace != gatewayNamespace {
-				t.Errorf("Role %s grants %v on Secrets outside the release and the gateway's namespaces", key, rule.Verbs)
-			} else if len(rule.ResourceNames) == 0 || slices.ContainsFunc(rule.Verbs, unnarrowable) {
+			switch {
+			case key == credentialsNamespace+"/"+proxyName+"-credentials" && fmt.Sprint(rule.Verbs) == "[get]" &&
+				len(rule.ResourceNames) == 0:
+				// The proxy reads each Bot's tool Secret, named by the Bot's UID, which RBAC cannot name
+				// ahead (ADR 0101).
+			case namespace != releaseNamespace && namespace != gatewayNamespace && namespace != proxyNamespace:
+				t.Errorf("Role %s grants %v on Secrets outside the release, the gateway's and the proxy's namespaces",
+					key, rule.Verbs)
+			case len(rule.ResourceNames) == 0 || slices.ContainsFunc(rule.Verbs, unnarrowable):
 				t.Errorf("Role %s grants %v on Secrets, not by name", key, rule.Verbs)
 			}
 		case "configmaps":

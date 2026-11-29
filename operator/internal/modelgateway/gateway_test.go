@@ -28,6 +28,7 @@ import (
 	gateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	"github.com/garamsh/garam-bot/api/model-gateway/v1alpha1/gatewayfake"
 
+	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
 )
 
@@ -47,7 +48,7 @@ type apiServer struct {
 	gate chan struct{}
 }
 
-func (a *apiServer) Keys(ctx context.Context) (modelgateway.Issuer, error) {
+func (a *apiServer) Keys(ctx context.Context) (issuercredential.Issuer, error) {
 	a.mu.Lock()
 	gate := a.gate
 	a.mu.Unlock()
@@ -55,20 +56,20 @@ func (a *apiServer) Keys(ctx context.Context) (modelgateway.Issuer, error) {
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return modelgateway.Issuer{}, ctx.Err()
+			return issuercredential.Issuer{}, ctx.Err()
 		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reads++
 	if a.fail {
-		return modelgateway.Issuer{}, errors.New("the API server is unreachable")
+		return issuercredential.Issuer{}, errors.New("the API server is unreachable")
 	}
 	set := jose.JSONWebKeySet{}
 	for kid, key := range a.keys {
 		set.Keys = append(set.Keys, jose.JSONWebKey{Key: &key.PublicKey, KeyID: kid, Algorithm: string(jose.ES256), Use: "sig"})
 	}
-	return modelgateway.Issuer{URL: apiIssuer, Keys: set}, nil
+	return issuercredential.Issuer{URL: apiIssuer, Keys: set}, nil
 }
 
 func (a *apiServer) set(kid string, key *ecdsa.PrivateKey, fail bool) {
@@ -127,24 +128,24 @@ func boundIn(namespace, sub, pod, uid string) map[string]any {
 // reads.
 type podsServer struct {
 	mu    sync.Mutex
-	pods  map[string]modelgateway.Pod
+	pods  map[string]issuercredential.Pod
 	fail  bool
 	reads int
 }
 
-func (p *podsServer) Pod(_ context.Context, namespace, name string) (modelgateway.Pod, bool, error) {
+func (p *podsServer) Pod(_ context.Context, namespace, name string) (issuercredential.Pod, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reads++
 	if p.fail {
-		return modelgateway.Pod{}, false, errors.New("the API server is unreachable")
+		return issuercredential.Pod{}, false, errors.New("the API server is unreachable")
 	}
 	pod, ok := p.pods[namespace+"/"+name]
 	return pod, ok, nil
 }
 
 // put holds pod as the connector's Pod in namespace, or deletes it where pod is nil.
-func (p *podsServer) put(namespace string, pod *modelgateway.Pod) {
+func (p *podsServer) put(namespace string, pod *issuercredential.Pod) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if pod == nil {
@@ -224,7 +225,7 @@ func (r *rig) advance(d time.Duration) {
 
 func newRig(t *testing.T, api *apiServer, changes ...func(*modelgateway.Config)) *rig {
 	t.Helper()
-	r := &rig{api: api, provider: &gatewayfake.Provider{}, now: time.Now(), pods: &podsServer{pods: map[string]modelgateway.Pod{
+	r := &rig{api: api, provider: &gatewayfake.Provider{}, now: time.Now(), pods: &podsServer{pods: map[string]issuercredential.Pod{
 		"garam-system/" + connectorPod: {UID: connectorPodUID, ServiceAccount: connectorAccount},
 	}}}
 	provider := httptest.NewServer(r.provider)
@@ -408,13 +409,13 @@ func TestIssue_TakesACredentialOfALivePodOfTheIssuerAlone(t *testing.T) {
 	assert.Equal(t, gateway.CodeInvalidCredential, refusal.Error)
 
 	// A Pod of the same name and UID that runs under another ServiceAccount.
-	r.pods.put("garam-system", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: "another"})
+	r.pods.put("garam-system", &issuercredential.Pod{UID: connectorPodUID, ServiceAccount: "another"})
 	r.advance(10 * time.Second)
 	status, _ = r.issue(t, bound(connectorPod, connectorPodUID))
 	assert.Equal(t, http.StatusUnauthorized, status, "a credential of a Pod of another ServiceAccount")
 
 	// The API server cannot be read: the credential is not refused, and the call is answered 503.
-	r.pods.put("garam-system", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
+	r.pods.put("garam-system", &issuercredential.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
 	r.advance(10 * time.Second)
 	r.pods.failing(true)
 	status, refusal = r.issue(t, bound(connectorPod, connectorPodUID))
@@ -795,7 +796,7 @@ func TestIssue_RefusesACredentialBoundInAnotherNamespaceThanItsSub(t *testing.T)
 	}
 	status, _ := r.issue(t, signed("garam-system"))
 	require.Equal(t, http.StatusOK, status, "control: bound in its sub's namespace")
-	r.pods.put("another-ns", &modelgateway.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
+	r.pods.put("another-ns", &issuercredential.Pod{UID: connectorPodUID, ServiceAccount: connectorAccount})
 	status, refusal := r.issue(t, signed("another-ns"))
 	assert.Equal(t, http.StatusUnauthorized, status, "bound in another namespace than its sub")
 	assert.Equal(t, gateway.CodeInvalidCredential, refusal.Error)

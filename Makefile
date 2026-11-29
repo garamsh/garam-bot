@@ -63,12 +63,23 @@ SETUP_ENVTEST = sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.24.1
 ENVTEST_K8S_VERSION = 1.36.2
 envtest_assets = go run $(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(CURDIR)/.cache/envtest -p path
 
-lint:
+# golangci-lint is built from source at the version tools.mk pins, into a
+# directory named for that version, so a changed pin builds anew and no one's
+# PATH decides what lint ran. `go install` takes its toolchain from the tool's
+# own go.mod, and the GOTOOLCHAIN above makes this module's directive the floor.
+include tools.mk
+GOLANGCI_LINT_DIR = $(CURDIR)/.cache/golangci-lint-bin/$(GOLANGCI_LINT_VERSION)
+GOLANGCI_LINT = $(GOLANGCI_LINT_DIR)/golangci-lint
+
+$(GOLANGCI_LINT):
+	GOBIN="$(GOLANGCI_LINT_DIR)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+lint: $(GOLANGCI_LINT)
 	@for module in $(go_modules); do \
 		(cd $$module && $(go_packages); echo "go vet ./... under $$PWD"; go vet ./...) || exit $$?; \
 	done
 	@for module in $(go_modules); do \
-		(cd $$module && echo "golangci-lint run ./... under $$PWD" && golangci-lint run ./...) || exit $$?; \
+		(cd $$module && echo "golangci-lint $(GOLANGCI_LINT_VERSION) run ./... under $$PWD" && $(GOLANGCI_LINT) run ./...) || exit $$?; \
 	done
 
 # The Go files a commit could carry: tracked, plus untracked files git does not
