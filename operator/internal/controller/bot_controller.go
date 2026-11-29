@@ -61,6 +61,10 @@ type BotReconciler struct {
 	Mailbox   *Mailbox
 	RootCache cache.Cache
 
+	// Tools is where each Bot's tools are copied for the chart's tool proxy, and nil where the proxy is
+	// off. Where it is set, every claimed Bot is reconciled again each toolRefresh.
+	Tools *Tools
+
 	// unclaimed holds each Bot already logged as standing in a namespace not claimed for Release, so
 	// it is logged once while that lasts.
 	unclaimed sync.Map
@@ -99,11 +103,12 @@ type botMailbox struct {
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch
 
 // Reconcile builds a Bot's ServiceAccount, Bot file, trust copy and StatefulSet, each owned by the Bot,
-// and writes its Running condition from its Pod.
+// copies its tools where Tools is set, and writes its Running condition from its Pod.
 func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	bot := &botv1.Bot{}
 	if err := r.Get(ctx, req.NamespacedName, bot); err != nil {
@@ -125,6 +130,11 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, nil
 	}
 	r.unclaimed.Delete(bot.UID)
+	if r.Tools != nil {
+		if err := r.copyTools(ctx, bot); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	// Every Bot reaches the connector for its workspace, so each waits for its trust; only a garam-owned
 	// one also has a garam identity (garam-bot-operator ADR 0099 decision 12). With no connector, a Bot
@@ -139,7 +149,7 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if bundle = trust.Data[r.TrustKey]; bundle == "" {
 			setBotCondition(bot, metav1.ConditionFalse, reasonWaitingForTrust,
 				"The connector has published no trust bundle in "+r.TrustNamespace+"/"+r.TrustConfigMap+" yet.")
-			return ctrl.Result{}, r.writeBotStatus(ctx, bot)
+			return r.refresh(), r.writeBotStatus(ctx, bot)
 		}
 	}
 	management, err := botv1.ManagementOf(bot)
@@ -152,7 +162,7 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if mailbox == nil {
 			setBotCondition(bot, metav1.ConditionFalse, reasonWaitingForGaramRoot,
 				"The release has published no garam root in "+r.TrustNamespace+"/"+r.Mailbox.RootConfigMap+" yet.")
-			return ctrl.Result{}, r.writeBotStatus(ctx, bot)
+			return r.refresh(), r.writeBotStatus(ctx, bot)
 		}
 	}
 	set, err := r.reconcileObjects(ctx, bot, bundle, garamOwned, mailbox)
@@ -171,7 +181,16 @@ func (r *BotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		pod = nil
 	}
 	setRunning(bot, pod)
-	return ctrl.Result{}, r.writeBotStatus(ctx, bot)
+	return r.refresh(), r.writeBotStatus(ctx, bot)
+}
+
+// refresh is the result of a claimed Bot's reconcile: again within toolRefresh where its tools are
+// copied, as no Secret it names is watched, and on its changes alone otherwise.
+func (r *BotReconciler) refresh() ctrl.Result {
+	if r.Tools == nil {
+		return ctrl.Result{}
+	}
+	return ctrl.Result{RequeueAfter: toolRefresh}
 }
 
 // mailboxOf is what the garam-owned Bot management names is given of the mailbox, and nil while

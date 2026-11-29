@@ -99,6 +99,9 @@ func main() {
 	flag.StringVar(&bots.workspaceAudience, "workspace-audience", "garam-workspace",
 		"The audience of the ServiceAccount token projected into every Bot's Pod for the connector's "+
 			"workspace access (interface 7). It matches the connector's --workspace-audience.")
+	flag.StringVar(&bots.toolCredentialsNamespace, "tool-credentials-namespace", "",
+		"The namespace the manager copies each Bot's tool Secret and tool catalog into for the chart's tool proxy. "+
+			"Unset where the proxy is off: no Bot's tools are then copied.")
 	flag.StringVar(&bots.mailbox.URL, "mailbox-url", "",
 		"garam's machine listener as a Bot's Pod dials it, which a garam-owned Bot long-polls its mailbox at for its "+
 			"tasks. Unset gives a garam-owned Bot no task. Given with mailbox-origin and garam-root-configmap.")
@@ -284,7 +287,7 @@ func servedKinds(config *rest.Config) (served, error) {
 // botOptions are the flags the Bot reconciler is built from.
 type botOptions struct {
 	image, watchNamespaces, releaseNamespace, releaseName, connectorURL, trustConfigMap, audience string
-	workspaceAudience                                                                             string
+	workspaceAudience, toolCredentialsNamespace                                                   string
 	mailbox                                                                                       controller.Mailbox
 }
 
@@ -361,5 +364,17 @@ func setupBots(mgr ctrl.Manager, bots botOptions) error {
 		}
 		r.RootCache = root
 	}
+	if bots.toolCredentialsNamespace != "" {
+		if err := setupTools(mgr, r, bots); err != nil {
+			return err
+		}
+	}
 	return r.SetupWithManager(mgr)
+}
+
+// setupTools has r copy each Bot's tools into the tool credentials' namespace. It reads that namespace,
+// and a secretRef tool's Secret, live, so the manager caches no Secret (operator ADR 0101 decision 3).
+func setupTools(mgr ctrl.Manager, r *controller.BotReconciler, bots botOptions) error {
+	r.Tools = &controller.Tools{Namespace: bots.toolCredentialsNamespace, Reader: mgr.GetAPIReader()}
+	return nil
 }
