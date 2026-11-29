@@ -246,6 +246,11 @@ components:
           properties:
             version: { type: string }
             mode: { enum: [apply, reportOnly] }
+            contactInterval:
+              type: integer
+              minimum: 30
+              maximum: 300
+              description: Seconds. The client makes an authenticated request at least this often while it runs (REP-11).
             namespaces:
               type: array
               description: The watched namespaces whose claim names the client's release (CLAIM-2).

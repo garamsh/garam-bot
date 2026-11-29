@@ -14,7 +14,7 @@ import (
 // +kubebuilder:printcolumn:name="Placement",type=string,JSONPath=`.spec.placement`
 // +kubebuilder:printcolumn:name="Running",type=string,JSONPath=`.status.conditions[?(@.type=="Running")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.2.0"
+// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.3.0"
 type Bot struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -235,6 +235,12 @@ type EgressPermission struct {
 
 // ConditionRunning is the Bot condition that is True while the bot's process runs.
 const ConditionRunning = "Running"
+
+// ConditionAvailable is the Bot condition that is True while the bot can take a message (STA-2).
+const ConditionAvailable = "Available"
+
+// ReasonAvailable is the reason of a True Available condition.
+const ReasonAvailable = "Available"
 
 // BotStatus is the observed state of a Bot, written by what runs it.
 type BotStatus struct {

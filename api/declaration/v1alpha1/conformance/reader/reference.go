@@ -124,15 +124,21 @@ func knowsEveryEnum(bot v1alpha1.Bot) bool {
 
 // Status implements StatusWriter.
 func (ReferenceReader) Status(_ context.Context, bot v1alpha1.Bot, running bool) v1alpha1.BotStatus {
-	status, reason := metav1.ConditionFalse, "Stopped"
+	status, reason, availableReason := metav1.ConditionFalse, "Stopped", "Stopped"
 	if running {
-		status, reason = metav1.ConditionTrue, "Running"
+		status, reason, availableReason = metav1.ConditionTrue, "Running", v1alpha1.ReasonAvailable
+	}
+	condition := func(conditionType string, reason string) metav1.Condition {
+		return metav1.Condition{
+			Type: conditionType, Status: status, Reason: reason,
+			ObservedGeneration: bot.Generation, LastTransitionTime: metav1.NewTime(time.Now()),
+		}
 	}
 	return v1alpha1.BotStatus{
 		ObservedGeneration: bot.Generation,
-		Conditions: []metav1.Condition{{
-			Type: v1alpha1.ConditionRunning, Status: status, Reason: reason,
-			ObservedGeneration: bot.Generation, LastTransitionTime: metav1.NewTime(time.Now()),
-		}},
+		Conditions: []metav1.Condition{
+			condition(v1alpha1.ConditionRunning, reason),
+			condition(v1alpha1.ConditionAvailable, availableReason),
+		},
 	}
 }

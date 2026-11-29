@@ -28,6 +28,7 @@ func Cases() []Case {
 		{Requirement: "VER-2", Name: "a reader does not act on a lifetime it does not know", run: ignoresAnUnknownLifetime, group: groupWorkspaces},
 
 		{Requirement: "STA-1", Name: "Running is True while the bot's process runs, False otherwise, for the generation run", run: setsRunning, group: groupStatus},
+		{Requirement: "STA-2", Name: "an Available condition a writer sets is True with reason Available while the process runs, and False with a named reason otherwise, for the generation run", run: setsAvailableAsNamed, group: groupStatus},
 	}
 }
 
@@ -317,6 +318,53 @@ func setsRunning(t *testing.T, r Readers) {
 		if status.ObservedGeneration != step.generation || running[0].ObservedGeneration != step.generation {
 			t.Fatalf("STA-1: observedGeneration is %d, and the condition's %d, the generation run is %d",
 				status.ObservedGeneration, running[0].ObservedGeneration, step.generation)
+		}
+	}
+}
+
+// availableFalseReasons are the reasons STA-2 names for a False Available condition.
+var availableFalseReasons = []string{
+	"Starting", "WaitingForWorkspace", "WaitingForGateway", "HarnessMismatch", "AdapterUnavailable",
+	"MessageSourceUnavailable", "NoWorkspace", "NoMessageSource", "Stopped", "BotInvalid", "Failed",
+	"Unresponsive", "NotReady",
+}
+
+// setsAvailableAsNamed holds a writer that sets Available to STA-2 (the condition is optional, so a
+// writer that sets none passes). While the process does not run, no writer can take a message.
+func setsAvailableAsNamed(t *testing.T, r Readers) {
+	bot := botOf("mira", 0, specOf(nil))
+	for _, step := range []struct {
+		generation int64
+		running    bool
+	}{{3, false}, {3, true}, {4, true}, {4, false}} {
+		bot.Generation = step.generation
+		status := r.Status.Status(context.Background(), bot, step.running)
+		var available []metav1.Condition
+		for _, c := range status.Conditions {
+			if c.Type == v1alpha1.ConditionAvailable {
+				available = append(available, c)
+			}
+		}
+		if len(available) == 0 {
+			continue
+		}
+		if len(available) != 1 {
+			t.Fatalf("STA-2: the Available conditions are %v, not one", available)
+		}
+		c := available[0]
+		if c.ObservedGeneration != step.generation {
+			t.Fatalf("STA-2: Available's observedGeneration is %d, the generation run is %d", c.ObservedGeneration, step.generation)
+		}
+		switch {
+		case c.Status == metav1.ConditionTrue && (!step.running || c.Reason != v1alpha1.ReasonAvailable):
+			t.Fatalf("STA-2: with the process running %v, Available is True with reason %q, and it is True only while the process runs, with reason %s",
+				step.running, c.Reason, v1alpha1.ReasonAvailable)
+		case c.Status == metav1.ConditionFalse && !slices.Contains(availableFalseReasons, c.Reason):
+			t.Fatalf("STA-2: Available is False with reason %q, which STA-2 does not name", c.Reason)
+		case c.Status == metav1.ConditionFalse && step.running && c.Reason == "Stopped":
+			t.Fatalf("STA-2: Available is False with reason Stopped while the process runs")
+		case c.Status != metav1.ConditionTrue && c.Status != metav1.ConditionFalse:
+			t.Fatalf("STA-2: Available is %s, True or False only", c.Status)
 		}
 	}
 }
