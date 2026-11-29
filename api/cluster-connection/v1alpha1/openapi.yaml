@@ -106,6 +106,7 @@ components:
       headers:
         Retry-After:
           required: true
+          description: Seconds. A client waits at most 60 of them (T-6); a server that needs longer answers 429 again.
           schema: { type: integer, minimum: 1 }
       content:
         application/json:
@@ -239,7 +240,7 @@ components:
       type: object
       required: [observedAt, connector, declarations, objects]
       properties:
-        observedAt: { type: string, format: date-time }
+        observedAt: { type: string, format: date-time, description: When the client observed the view, by its own clock. It orders nothing (REP-5). }
         connector:
           type: object
           required: [version, mode, namespaces]
@@ -265,3 +266,9 @@ components:
         objects:
           type: array
           items: { $ref: "#/components/schemas/ReportedObject" }
+        objectsOmitted:
+          type: integer
+          minimum: 1
+          description: >-
+            The degraded form (REP-6): the number of own objects the client left out of a report that would
+            be over 4 MiB. Then objects is empty, and the objects are unknown, not gone.

@@ -370,7 +370,7 @@ func TestRun_WaitsRetryAfterFromTheAnswer(t *testing.T) {
 	}, eventually, tick, "T-6: Retry-After runs from the answer, which arrived 10 s after the send")
 }
 
-func TestRun_LeavesUnsentAReportOver4MiB(t *testing.T) {
+func TestRun_SendsTheDegradedFormOfAReportOver4MiB(t *testing.T) {
 	h := newHarness(t)
 	var logged syncBuffer
 	cfg := h.config()
@@ -378,15 +378,17 @@ func TestRun_LeavesUnsentAReportOver4MiB(t *testing.T) {
 	h.declare(poolA, pool(watched, "a", 1))
 	service := h.run(cfg)
 	h.lastReport(carries("a"))
-	sent := len(h.reportsSent())
 	huge := object(watched, "huge", nil)
 	huge.Object["spec"] = map[string]any{maxField: int64(1), "padding": strings.Repeat("x", 5<<20)}
 
 	h.objects.put(huge)
 
-	require.Eventually(t, func() bool { return strings.Contains(logged.String(), "the report is too large for garam") },
-		eventually, tick, "REP-6: the error is reported")
-	assert.Len(t, h.reportsSent(), sent, "a report garam need not take is not uploaded")
+	degraded := h.lastReport(func(r map[string]any) bool { return r["objectsOmitted"] != nil })
+	assert.Empty(t, degraded["objects"], "REP-6: no object is sent")
+	status, _ := service.Status()
+	assert.EqualValues(t, len(status.Objects), degraded["objectsOmitted"], "REP-6: the count of own objects left out")
+	assert.NotEmpty(t, degraded["declarations"], "REP-6: the outcomes are kept")
+	assert.Contains(t, logged.String(), "sending its degraded form")
 	h.declare("pool-b", pool(watched, "b", 1))
 	h.settled(service, hasOutcome("pool-b", declaration.Applied))
 }

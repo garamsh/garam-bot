@@ -5,6 +5,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -208,12 +209,50 @@ func reportsWaitRetryAfter(t *testing.T) {
 		"T-6: a change during the wait sends nothing before Retry-After")
 }
 
+// reportsWaitRetryAfterUpTo60 requires a Retry-After over 60 seconds to be waited as 60: the next request
+// comes no sooner than 60 seconds after the answer, and soon after.
+func reportsWaitRetryAfterUpTo60(t *testing.T) {
+	h := newHarness(t)
+	h.setIntercept(answeringReports(http.StatusTooManyRequests, "throttled", "3600"))
+	h.start()
+	require.Eventually(t, func() bool { return len(h.sent(reportsPath)) > 0 }, eventually, tick)
+	first := h.sent(reportsPath)[0]
+
+	require.Eventually(t, func() bool { return len(h.sent(reportsPath)) >= 2 }, 2*time.Minute, tick,
+		"T-6: a Retry-After of an hour is waited as 60 seconds, and the request is sent again")
+
+	assert.GreaterOrEqual(t, h.sent(reportsPath)[1].at.Sub(first.at), 59*time.Second, "T-6: the 60 seconds waited")
+}
+
+// reportsSendDegradedFormWhenOver4MiB requires a view that would encode over 4 MiB to be sent as the
+// degraded form (REP-6): no object, the count of objects left out, and the outcomes.
+func reportsSendDegradedFormWhenOver4MiB(t *testing.T) {
+	h := newHarness(t)
+	ns := h.watched[0]
+	h.declare("", bot(ns, "a", "reviewer"))
+	h.start()
+	h.applied(ns, "a")
+	pad := strings.Repeat("x", 60000)
+	for i := range 80 {
+		h.put(ns, fmt.Sprintf("big-%d", i), "reviewer", func(o *unstructured.Unstructured) {
+			require.NoError(t, unstructured.SetNestedField(o.Object, pad, "spec", "persona", "instructions"))
+		})
+	}
+
+	degraded := h.report(func(r map[string]any) bool { return r["objectsOmitted"] != nil },
+		"REP-6: a report over 4 MiB is sent in the degraded form")
+
+	assert.Empty(t, degraded["objects"], "REP-6: no object is sent")
+	assert.GreaterOrEqual(t, degraded["objectsOmitted"], float64(80), "REP-6: the count of objects left out")
+	assert.NotEmpty(t, degraded["declarations"], "REP-6: the outcomes are kept")
+}
+
 func reportsAfterRestart(t *testing.T) {
 	h := newHarness(t)
 	ns := h.watched[0]
 	h.declare("", bot(ns, "a", "reviewer"))
 	client := h.start()
-	before := h.report(carries("a"), "a first report")
+	h.report(carries("a"), "a first report")
 	client.stop()
 	stopped := len(h.sent(reportsPath))
 
@@ -223,7 +262,5 @@ func reportsAfterRestart(t *testing.T) {
 		"the restarted client reports")
 	after := h.reports()[stopped]
 	assert.True(t, carries("a")(after), "REP-1: the whole view again")
-	was, _ := time.Parse(time.RFC3339Nano, before["observedAt"].(string))
-	is, _ := time.Parse(time.RFC3339Nano, after["observedAt"].(string))
-	assert.True(t, is.After(was), "REP-5: observedAt is later than the last report's")
+	assert.NotEmpty(t, after["observedAt"], "REP-1: observedAt")
 }

@@ -79,22 +79,37 @@ func TestReport_AcceptsReport(t *testing.T) {
 	assert.Equal(t, []string{"a", "mine"}, names(t, rep, "objects", "name"))
 }
 
-func TestReport_KeepsLatestObserved(t *testing.T) {
+func TestReport_KeepsTheLastReceivedWhateverItsObservedAt(t *testing.T) {
 	h := newHarness(t)
 	grn, bearer := h.connected()
 	now := h.clock.Now()
 	require.Equal(t, http.StatusNoContent,
-		h.post(repPath, bearer, report(now, nil, []map[string]any{clusterObject("Bot", "newer")})).status)
+		h.post(repPath, bearer, report(now, nil, []map[string]any{clusterObject("Bot", "first")})).status)
 
-	older := h.post(repPath, bearer, report(now.Add(-time.Second), nil, []map[string]any{clusterObject("Bot", "older")}))
-	same := h.post(repPath, bearer, report(now, nil, []map[string]any{clusterObject("Bot", "same")}))
+	behind := h.post(repPath, bearer, report(now.Add(-time.Hour), nil, []map[string]any{clusterObject("Bot", "behind")}))
 
-	assert.Equal(t, http.StatusNoContent, older.status, "an older report is answered 204 and ignored")
-	assert.Equal(t, http.StatusNoContent, same.status)
-	assert.Equal(t, []string{"newer"}, names(t, h.latest(grn), "objects", "name"))
-	require.Equal(t, http.StatusNoContent,
-		h.post(repPath, bearer, report(now.Add(time.Second), nil, []map[string]any{clusterObject("Bot", "latest")})).status)
-	assert.Equal(t, []string{"latest"}, names(t, h.latest(grn), "objects", "name"), "control: a newer one replaces it")
+	assert.Equal(t, http.StatusNoContent, behind.status)
+	assert.Equal(t, []string{"behind"}, names(t, h.latest(grn), "objects", "name"),
+		"REP-5: a replacement whose clock is behind is kept, and observedAt orders nothing")
+}
+
+func TestReport_AcceptsADegradedReportAndRefusesOneThatCarriesObjects(t *testing.T) {
+	h := newHarness(t)
+	grn, bearer := h.connected()
+	degraded := func(omitted int, objects ...map[string]any) answer {
+		body := report(h.clock.Now(), nil, objects)
+		body["objectsOmitted"] = omitted
+		return h.post(repPath, bearer, body)
+	}
+
+	taken := degraded(3)
+	withObject := degraded(3, clusterObject("Bot", "named"))
+	none := degraded(0)
+
+	assert.Equal(t, http.StatusNoContent, taken.status)
+	assert.EqualValues(t, 3, h.latest(grn)["objectsOmitted"], "REP-6: the count is kept")
+	assert.Equal(t, http.StatusBadRequest, withObject.status, "REP-6: objectsOmitted with an object is refused")
+	assert.Equal(t, http.StatusBadRequest, none.status, "REP-6: objectsOmitted is 1 or more")
 }
 
 func TestReport_RecordsLastContact(t *testing.T) {
@@ -222,12 +237,10 @@ func TestReport_WritesNoTombstoneForAnOrphanNobodyAskedToDelete(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now, nil,
 		[]map[string]any{orphan("live", live), orphan("never-placed", "decl-never"), orphan("theirs", foreign),
 			garamObject("deleted", deleted)})).status)
-	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now.Add(-time.Second), nil,
-		[]map[string]any{orphan("deleted", deleted)})).status, "an older report is ignored")
 
 	got := h.poll(bearer, cursor, 0).page(t)
 
-	assert.Empty(t, got.Changes, "DECL-16: a live declaration, one never placed, another record's, one not orphaned, an ignored report")
+	assert.Empty(t, got.Changes, "DECL-16: a live declaration, one never placed, another record's, one not orphaned")
 	require.Equal(t, http.StatusNoContent, h.post(repPath, bearer, report(now.Add(time.Second), nil,
 		[]map[string]any{orphan("deleted", deleted)})).status)
 	assert.Equal(t, []string{"delete:" + deleted}, h.poll(bearer, cursor, 0).page(t).ids(),

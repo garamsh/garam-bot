@@ -90,11 +90,15 @@ func (s *service) post(ctx context.Context, client *http.Client, path string, bo
 	return answer{outcome: lost, status: status}
 }
 
-// retryAfter reads Retry-After as seconds, and as T-6's first wait where it is missing or unreadable.
+// retryAfter reads Retry-After as seconds, as T-6's first wait where it is missing or unreadable, and as
+// T-6's last where it asks for more: a server that needs longer answers 429 again.
 func retryAfter(value string) time.Duration {
 	seconds, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || seconds < 1 {
+	switch {
+	case err != nil || seconds < 1:
 		return firstBackoff
+	case seconds > int(lastBackoff/time.Second):
+		return lastBackoff
 	}
 	return time.Duration(seconds) * time.Second
 }

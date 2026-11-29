@@ -173,6 +173,8 @@ var tests = []suite.Test{
 	{Name: "client/reports/goes-on-after-413", Run: goesOnAfter413},
 	{Name: "client/reports/backs-off-on-5xx", Run: reportsBackOffOn5xx},
 	{Name: "client/reports/waits-retry-after", Run: reportsWaitRetryAfter},
+	{Name: "client/reports/waits-retry-after-up-to-60s", Run: reportsWaitRetryAfterUpTo60},
+	{Name: "client/reports/sends-degraded-form-over-4mib", Run: reportsSendDegradedFormWhenOver4MiB},
 	{Name: "client/reports/after-restart", Run: reportsAfterRestart},
 }
 

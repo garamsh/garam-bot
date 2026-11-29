@@ -35,7 +35,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **T-3.** Every path in this document is relative to the base URL the client is configured with. It begins `/cluster-connection/v1alpha1/`.
 - **T-4.** Bodies are JSON (`application/json`). Both sides MUST ignore a member they do not know.
 - **T-5.** An error answer carries `{"error": <code>, "message": <text>}`. A client MUST act on the HTTP status when it does not know the code.
-- **T-6.** On 429 the client MUST wait at least the `Retry-After` the server sent. On 5xx or no answer it MUST wait at least 1 second, doubling to at least 60 seconds, before the same request.
+- **T-6.** On 429 the client MUST wait at least the `Retry-After` the server sent, up to 60 seconds: a `Retry-After` of more than 60 seconds is waited as 60. It then sends the same request, and a server that needs longer answers 429 again. On 5xx or no answer it MUST wait at least 1 second, doubling to at least 60 seconds, before the same request.
 
 ## Registration
 
@@ -92,7 +92,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **DECL-14.** The client MUST NOT change or delete a cluster-owned object, or a garam-owned object of another record, on any change.
 - **DECL-15.** A client configured to report only applies nothing and deletes nothing, and still reports.
 - **DECL-16.** A client loses a tombstone it has not carried out when it reads a full set, at a restart or after a 410 (DECL-6), and the object it names is then reported `orphaned`. The server tells that orphan from one it never asked to delete:
-  - when it accepts a report (REP-5) naming a garam-owned object with `orphaned: true` and the `declarationId` of a declaration it has deleted on this record, it writes a `delete` change for that identifier again, with a generation past the last it wrote for it. It writes one such change per identifier per accepted report, and none for a report it ignores as older;
+  - when it accepts a report (REP-5) naming a garam-owned object with `orphaned: true` and the `declarationId` of a declaration it has deleted on this record, it writes a `delete` change for that identifier again, with a generation past the last it wrote for it. It writes one such change per identifier per accepted report;
   - it writes none for an orphan whose declaration it never deleted, whether the declaration is live or was never placed on the record (REP-8), and none for an identifier whose deletion it no longer holds. Such an orphan stays reported and in place (DECL-13).
 
   The client needs no rule of its own: the re-sent tombstone is a `delete` change for the identifier, which DECL-13 has it carry out in the claimed namespaces, and the object's marker names the identifier.
@@ -108,15 +108,15 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 `POST /cluster-connection/v1alpha1/clusters/self/reports`
 
 - **REP-1.** A report is the client's whole view, never a delta. It carries:
-  - `observedAt`;
+  - `observedAt`, when the client observed the view;
   - `connector`, with its `version`, its `mode` (`apply` or `reportOnly`), the `namespaces` whose claim names its release, and the watched namespaces it found `claimedElsewhere`;
   - `declarations`, the outcome of each identifier the client last received: `applied`, `conflict`, `invalid` or `namespaceNotWatched`, with the generation and a message;
   - `objects`, every own object (see Terms) of a declared kind in the namespaces whose claim names its release.
 - **REP-2.** Each object carries `apiVersion`, `kind`, `namespace`, `name`, `uid`, `owner`, `generation` and `status`. A garam-owned object also carries its `declarationId` and `orphaned`. A cluster-owned object also carries its `spec`.
 - **REP-3.** A report MUST NOT carry a Secret, a ConfigMap, or any object of a kind that is not declared. A secret is named only as DECL-8 names it.
-- **REP-4.** The client MUST send a report within 10 seconds of a change it observed, and at least every 5 minutes.
-- **REP-5.** The server answers 204 to a report it accepts. It keeps only the report with the latest `observedAt` and ignores an older one. It records the time of every authenticated request as the record's `lastContactAt`.
-- **REP-6.** A body over 4 MiB MAY be answered 413 `report_too_large`. The client then reports the error and goes on applying declarations.
+- **REP-4.** The client MUST send a report within 10 seconds of a change it observed, and at least every 5 minutes. It MUST NOT send a report while an earlier one is unanswered, unless it has given that request up.
+- **REP-5.** The server answers 204 to a report it accepts. It keeps the report it accepted last, whatever its `observedAt`: `observedAt` is the client's clock, which a replacement Pod may have set behind its predecessor's, and orders nothing. It records the time of every authenticated request as the record's `lastContactAt`.
+- **REP-6.** A body over 4 MiB MAY be answered 413 `report_too_large`. The client then reports the error and goes on applying declarations. A client whose report, in the form REP-1 gives, would be over 4 MiB MUST send the degraded form instead: the same report with `objects` empty and `objectsOmitted` the number of own objects it left out, a whole number of 1 or more. The server MUST accept a degraded report as it accepts any report, and MUST NOT take it as a statement that an object is absent; the objects it names none of are unknown, not gone. A server MUST refuse, with 400 `invalid_request`, a report that carries `objectsOmitted` with any object. A degraded report that is still over 4 MiB is answered and handled as the first sentence says.
 - **REP-7.** A report is untrusted input. The server MUST refuse, with 400 `invalid_request`, a report carrying an object of a kind that is not declared, or a Secret or ConfigMap.
 - **REP-8.** The server MUST ignore an outcome or an object that names a declaration identifier not placed on the reporting record. It records nothing of either.
 - **REP-9.** The server MUST treat a cluster-owned object's `spec` and every `status` and `message` as display data. It never acts on them as a declaration, and it renders them only as text. REP-10 is the one exception.
@@ -130,11 +130,12 @@ REP-10 and REP-11 are the requirements of release 0.2.0 (garam-bot ADR 0046).
   - `Unknown`, reason `NotReported`, where the latest report holds no `Available` condition for the bot;
   - otherwise the reported condition's `status` and `reason`.
 
-  A report's `observedAt` and a condition's `lastTransitionTime` are the client's clock. The server MUST NOT compare them with its own.
+  A report's `observedAt` and a condition's `lastTransitionTime` are the client's clock. The server MUST NOT compare them with its own, nor an `observedAt` with another report's.
 
 ## Compatibility
 
 - **Within `v1alpha1`,** a release of either side MAY add an optional member, an error code or an outcome value. It MUST NOT remove or rename a member, or change what one means.
+- **A correction is not a break.** A release MAY change what a member means where the earlier meaning could not be implemented correctly. Release notes name each such change. REP-5 is one: no conforming server could order reports by a client's clock across the replacement of a Pod, so it keeps the report it accepted last.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A change that breaks the rule above is a new version at a new path,** `v1alpha2` or `v1`. A server serving the new version SHOULD keep serving the earlier one for 30 days.
 - **A deprecated member** is marked so in this document with the date it is removed, and is removed only by a new version.

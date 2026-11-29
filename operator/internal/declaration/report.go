@@ -26,8 +26,8 @@ const (
 	largestReport = 4 << 20
 )
 
-// errReportTooLarge is a report over largestReport: garam answered 413, or the connector found it too
-// large before sending it (REP-6).
+// errReportTooLarge is a report over largestReport even in REP-6's degraded form: garam answered 413, or
+// the connector found it too large before sending it.
 var errReportTooLarge = errors.New("the report is over 4 MiB")
 
 // report and its members are Report of openapi.yaml (REP-1, REP-2).
@@ -36,6 +36,8 @@ type report struct {
 	Connector    reportConnector  `json:"connector"`
 	Declarations []reportOutcome  `json:"declarations"`
 	Objects      []reportedObject `json:"objects"`
+	// ObjectsOmitted is REP-6's degraded form: the own objects left out of a report that would be over 4 MiB.
+	ObjectsOmitted int `json:"objectsOmitted,omitempty"`
 }
 
 type reportConnector struct {
@@ -150,6 +152,15 @@ func (s *service) send(ctx context.Context, status Status) error {
 	body, err := json.Marshal(s.reportOf(status))
 	if err != nil {
 		return fmt.Errorf("encode the report: %w", err)
+	}
+	if len(body) > largestReport {
+		// REP-6: the degraded form keeps the outcomes and names how many objects it leaves out.
+		degraded := s.reportOf(status)
+		degraded.Objects, degraded.ObjectsOmitted = []reportedObject{}, len(status.Objects)
+		if body, err = json.Marshal(degraded); err != nil {
+			return fmt.Errorf("encode the degraded report: %w", err)
+		}
+		s.cfg.Log.Warn("the report is over 4 MiB; sending its degraded form", "objects", len(status.Objects))
 	}
 	if len(body) > largestReport {
 		return fmt.Errorf("%w: %d bytes encoded, not sent", errReportTooLarge, len(body))
