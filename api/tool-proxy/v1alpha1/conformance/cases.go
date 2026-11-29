@@ -3,10 +3,14 @@ package conformance
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strconv"
@@ -38,6 +42,7 @@ var cases = []testCase{
 	{"FED-1/a federated tool's subject is exchanged as RFC 8693 states, and the exchanged token is the tool's credential", federatedExchange},
 	{"FED-1/an exchange refused, redirected, unreachable, or answered with no Bearer token is answered exchange_failed and issues nothing", exchangeFailed},
 	{"FED-1/a federated tool's token expires no later than its exchanged token, and is refused past it", federatedLife},
+	{"TOKEN-1/a federated tool's token lives at most an hour whatever expires_in its exchanged token carries", federatedCapped},
 	{"FED-2/a second issue for a federated tool replaces the token held for it", heldReplaced},
 	{"FED-2/a federated tool whose exchanged token is lost is answered 503 and sent nowhere until it is issued again", federatedLost},
 	{"CALL-1/a path below a tool, a path of no tool and another method are refused and sent nowhere", callPath},
@@ -45,10 +50,13 @@ var cases = []testCase{
 	{"CALL-2/a token of another tool, or of a bot or tool the place no longer holds, is forbidden", callForbidden},
 	{"CALL-3/a call is forwarded with its method and body, no header but MCP's own, the tool's credential and the transport's", callForwarded},
 	{"CALL-3/the server's answer is passed on with its status and headers, its cookies dropped", answerPassed},
+	{"CALL-3/a call's trailers reach no server, and its Host is the tool's server's", callTrailersAndHost},
+	{"CALL-3/a server's 1xx answers and trailers reach no harness", answerNoExtras},
 	{"CALL-3/a server's 202 and 404 pass with their status, its WWW-Authenticate dropped", statusPassed},
 	{"CALL-3/a streamed answer is passed on as each part arrives", streamPassed},
 	{"CALL-3/a secretRef credential the place changes is the one sent next, and one it removes is answered 503", secretChanged},
 	{"CALL-4/a server's redirect is answered 502 and no call reaches its Location, nor does a hang-up", redirectRefused},
+	{"CALL-4/a server or issuer that never answers its TLS handshake, or never reads the call's body, is answered within the header timeout", upstreamStalled},
 	{"CALL-5/a body above 4 MiB is refused and sent nowhere, and one of 4 MiB is forwarded", bodySize},
 	{"CALL-6/a server that hangs up in the middle of a stream breaks the answer off", streamBroken},
 	{"CALL-7/the tool surface refuses the path and method, then the token, the tool, the limit, the size and the credential", callOrder},
@@ -587,15 +595,35 @@ func toolURLRefused(t *testing.T, e *env) {
 		})
 		requests["a server at "+host] = request(bot, name, "")
 	}
+	// Userinfo names a client the tool's issuer is to authenticate, which FED-1 sends none of, so a URL
+	// that carries it is held unavailable, not sent with the userinfo dropped.
+	userinfo := func(raw string) string { return strings.Replace(raw, "https://", "https://client:client-secret@", 1) }
+	held.Tools = append(held.Tools,
+		Tool{Name: "serveruser", Server: userinfo(e.tools.server("serveruser")), Secret: secretOf(bot.UID, "serveruser")},
+		Tool{Name: "tokenuser", Server: e.tools.server("tokenuser"), Federated: &Federated{
+			TokenURL: userinfo(e.issuer.tokenURL()), Audience: "conformance.example.com",
+		}},
+	)
+	requests["a server with userinfo"] = request(bot, "serveruser", "")
+	requests["a token URL with userinfo"] = request(bot, "tokenuser", subjectOf(bot.UID))
 	e.SetBot(held)
 	credential := e.credential(t, CredentialOptions{})
 	for name, r := range requests {
 		refused(t, e.issue(t, credential, r), http.StatusUnprocessableEntity, v1alpha1.CodeUnsupported, name)
 	}
-	assert.Empty(t, e.issuer.taken(), "an issuer at an IP literal is sent the subject")
+	assert.Empty(t, e.issuer.taken(), "an issuer at an IP literal, or a token URL with userinfo, is sent the subject")
 	refused(t, e.call(t, secretTool, token), http.StatusServiceUnavailable, v1alpha1.CodeTemporarilyUnavailable,
 		"a token issued before the tool's server became an IP literal")
 	e.sentNothing(t, 0)
+	// Control: the same URLs without userinfo are served.
+	served := bot
+	served.Tools = []Tool{
+		{Name: secretTool, Server: e.tools.server(secretTool), Secret: secretOf(bot.UID, secretTool)},
+		{Name: federatedTool, Server: e.tools.server(federatedTool), Federated: &Federated{TokenURL: e.issuer.tokenURL(), Audience: "conformance.example.com"}},
+	}
+	e.SetBot(served)
+	e.token(t, served, federatedTool, subjectOf(bot.UID))
+	assert.Equal(t, http.StatusOK, e.call(t, secretTool, e.token(t, served, secretTool, "").Token).status)
 }
 
 func streamPassed(t *testing.T, e *env) {
@@ -790,7 +818,7 @@ func dialRefused(t *testing.T, allowed *env) {
 	bot := allowed.place(t, "dial")
 	assert.Equal(t, http.StatusOK, allowed.call(t, secretTool, allowed.token(t, bot, secretTool, "").Token).status,
 		"control: a server the place allows is reached")
-	e := newEnv(t, allowed.subject, false)
+	e := newEnv(t, allowed.subject, false, 0)
 	bot = e.place(t, "dial")
 	refused(t, e.call(t, secretTool, e.token(t, bot, secretTool, "").Token), http.StatusBadGateway, v1alpha1.CodeBadGateway,
 		"a server at a loopback address")
@@ -798,4 +826,155 @@ func dialRefused(t *testing.T, allowed *env) {
 	refused(t, e.issue(t, e.credential(t, CredentialOptions{}), request(bot, federatedTool, subjectOf(bot.UID))),
 		http.StatusBadGateway, v1alpha1.CodeExchangeFailed, "an issuer at a loopback address")
 	assert.Empty(t, e.issuer.taken(), "an issuer at a loopback address is sent the subject")
+}
+
+// callTrailersAndHost shows a call's trailers stop at the proxy and the server is sent its own Host.
+func callTrailersAndHost(t *testing.T, e *env) {
+	bot := e.place(t, "trailers")
+	token := e.token(t, bot, secretTool, "").Token
+	// The call is chunked, as a body of no known length is, so it can carry trailers.
+	trailed := func(rawURL, token, host string) *http.Request {
+		request := e.build(t, http.MethodPost, rawURL, token, unsized{strings.NewReader(initialize)},
+			http.Header{"Content-Type": {"application/json"}})
+		request.Trailer = http.Header{"X-Call-Trailer": {"workspace"}, "Set-Cookie": {"workspace=1"}}
+		request.Host = host
+		return request
+	}
+	// Control: a server the call reaches directly sees the trailers, and the Host the call names.
+	e.send(t, e.direct(), trailed(e.tools.server(secretTool), "", "workspace.example"))
+	direct := e.tools.taken()
+	require.Len(t, direct, 1)
+	require.Equal(t, "workspace", direct[0].Trailer.Get("X-Call-Trailer"), "the call's trailers did not reach the server it was sent to")
+	require.Equal(t, "workspace.example", direct[0].Host, "the call's Host did not reach the server it was sent to")
+
+	a := e.send(t, e.Client, trailed(e.toolURL(secretTool), token, "workspace.example"))
+	require.Equal(t, http.StatusOK, a.status, "%s", a.body)
+	taken := e.tools.taken()
+	require.Len(t, taken, 2)
+	assert.Empty(t, taken[1].Trailer, "the call's trailers reach the server")
+	assert.Empty(t, taken[1].Header.Values("Trailer"), "the call's Trailer header reaches the server")
+	assert.Equal(t, strings.TrimPrefix(e.tools.base, "https://"), taken[1].Host, "the server is not sent its own Host")
+	assert.Equal(t, initialize, string(taken[1].Body))
+}
+
+// answerNoExtras shows the 1xx answers and trailers of a server stop at the proxy.
+func answerNoExtras(t *testing.T, e *env) {
+	bot := e.place(t, "extras")
+	token := e.token(t, bot, secretTool, "").Token
+	// Control: a server's script, answered to the suite directly, shows what the proxy is to hold back.
+	e.tools.next(&script{informational: true})
+	var early []int
+	traced := e.build(t, http.MethodPost, e.tools.server(secretTool), "", strings.NewReader(initialize), nil)
+	traced = traced.WithContext(httptrace.WithClientTrace(traced.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			if code == http.StatusEarlyHints && header.Get("Set-Cookie") != "" && header.Get("Www-Authenticate") != "" {
+				early = append(early, code)
+			}
+			return nil
+		},
+	}))
+	e.send(t, e.direct(), traced)
+	require.Equal(t, []int{http.StatusEarlyHints}, early, "the script's 103 did not reach a client that reads it")
+	e.tools.next(&script{trailers: true})
+	direct := e.send(t, e.direct(), e.build(t, http.MethodPost, e.tools.server(secretTool), "", strings.NewReader(initialize), nil))
+	require.Equal(t, "trailed", direct.trailer.Get("X-Server-Trailer"), "the script's trailers did not reach a client that reads them")
+
+	e.tools.next(&script{informational: true})
+	var informational []int
+	request := e.build(t, http.MethodPost, e.toolURL(secretTool), token, strings.NewReader(initialize), nil)
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			informational = append(informational, code)
+			return nil
+		},
+	}))
+	a := e.send(t, e.Client, request)
+	assert.Equal(t, http.StatusOK, a.status)
+	assert.Empty(t, informational, "the server's 1xx answers reach the harness")
+	assert.Empty(t, a.header.Values("Set-Cookie"))
+	assert.Empty(t, a.header.Values("WWW-Authenticate"))
+	assert.Contains(t, string(a.body), `"serverInfo"`, "the answer after the 1xx")
+
+	e.tools.next(&script{trailers: true})
+	a = e.send(t, e.Client, e.build(t, http.MethodPost, e.toolURL(secretTool), token, strings.NewReader(initialize), nil))
+	assert.Equal(t, http.StatusOK, a.status)
+	assert.Empty(t, a.trailer, "the server's trailers reach the harness")
+	assert.Empty(t, a.header.Values("Trailer"), "the server's Trailer header reaches the harness")
+	assert.Contains(t, string(a.body), `"serverInfo"`, "the answer with trailers")
+}
+
+// stallMargin is how long beyond the header timeout a stalled call may take to be answered.
+const stallMargin = 10 * time.Second
+
+// upstreamStalled shows a server that takes the connection and never answers its TLS handshake, one
+// that never reads the call's body, and an issuer that never answers its handshake, are each answered
+// within the header timeout.
+func upstreamStalled(t *testing.T, first *env) {
+	e := newEnv(t, first.subject, true, 2*time.Second)
+	timeout := e.HeaderTimeout
+	if timeout == 0 {
+		timeout = v1alpha1.UpstreamHeaderTimeout
+	}
+	require.LessOrEqual(t, timeout, v1alpha1.UpstreamHeaderTimeout, "the proxy gives upstreams longer than UpstreamHeaderTimeout")
+	bot := Bot{Namespace: "conformance", Name: "bot-stalled", UID: "stalled", Tools: []Tool{
+		{Name: secretTool, Server: e.tools.server(secretTool), Secret: secretOf("stalled", secretTool)},
+		{Name: otherTool, Server: e.stalls.handshake + "/mcp", Secret: secretOf("stalled", otherTool)},
+		{Name: "bodyless", Server: e.stalls.body + "/mcp", Secret: secretOf("stalled", "bodyless")},
+		{Name: federatedTool, Server: e.tools.server(federatedTool), Federated: &Federated{
+			TokenURL: e.stalls.handshake + "/token", Audience: "conformance.example.com",
+		}},
+	}}
+	e.SetBot(bot)
+	within := func(request *http.Request, what string) answer {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(request.Context(), timeout+stallMargin)
+		defer cancel()
+		response, err := e.Client.Do(request.WithContext(ctx))
+		require.NoError(t, err, "%s: not answered within %s", what, timeout+stallMargin)
+		defer func() { _ = response.Body.Close() }()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err, what)
+		a := answer{status: response.StatusCode, header: response.Header, body: body}
+		var refusal v1alpha1.ErrorBody
+		if json.Unmarshal(body, &refusal) == nil {
+			a.code, a.refusal = refusal.Error, true
+		}
+		assert.Less(t, time.Since(start), timeout+stallMargin, what)
+		return a
+	}
+	post := func(tool, token string, body []byte) *http.Request {
+		return e.build(t, http.MethodPost, e.toolURL(tool), token, bytes.NewReader(body), http.Header{"Content-Type": {"application/json"}})
+	}
+	// Control: a server that answers is reached in the same place.
+	assert.Equal(t, http.StatusOK, e.call(t, secretTool, e.token(t, bot, secretTool, "").Token).status, "control: a server that answers")
+	taken := len(e.tools.taken())
+
+	a := within(post(otherTool, e.token(t, bot, otherTool, "").Token, []byte(initialize)), "a server that never answers its TLS handshake")
+	refused(t, a, http.StatusBadGateway, v1alpha1.CodeBadGateway, "a server that never answers its TLS handshake")
+	// The body is the largest one taken, so what the server's window does not hold stalls its sending.
+	a = within(post("bodyless", e.token(t, bot, "bodyless", "").Token, bytes.Repeat([]byte(" "), v1alpha1.MaxRequestBody)),
+		"a server that never reads the call's body")
+	refused(t, a, http.StatusBadGateway, v1alpha1.CodeBadGateway, "a server that never reads the call's body")
+	e.sentNothing(t, taken)
+
+	issue := e.build(t, http.MethodPost, e.IssueBase+v1alpha1.TokensPath, e.credential(t, CredentialOptions{}),
+		bytes.NewReader(mustJSON(t, request(bot, federatedTool, subjectOf(bot.UID)))), http.Header{"Content-Type": {"application/json"}})
+	refused(t, within(issue, "an issuer that never answers its TLS handshake"), http.StatusBadGateway, v1alpha1.CodeExchangeFailed,
+		"an issuer that never answers its TLS handshake")
+}
+
+// federatedCapped shows a federated tool's token lives at most an hour whatever life its exchanged
+// token claims.
+func federatedCapped(t *testing.T, e *env) {
+	for _, claimed := range []int64{7200, 18446744074, math.MaxInt64} {
+		bot := e.place(t, "capped-"+strconv.FormatInt(claimed, 10))
+		e.issuer.set(func(i *issuer) { i.expiresIn = claimed })
+		token := e.token(t, bot, federatedTool, subjectOf(bot.UID))
+		assert.Positive(t, token.ExpiresIn, "expires_in %d", claimed)
+		assert.LessOrEqual(t, token.ExpiresIn, int64(3600), "expires_in %d: the tool token lives longer than an hour", claimed)
+		assert.Equal(t, http.StatusOK, e.call(t, federatedTool, token.Token).status, "expires_in %d: a call within the hour", claimed)
+		e.Advance(time.Hour + time.Second)
+		refused(t, e.call(t, federatedTool, token.Token), http.StatusUnauthorized, v1alpha1.CodeInvalidToken,
+			"a call past the hour, expires_in %d", claimed)
+	}
 }

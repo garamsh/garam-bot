@@ -35,10 +35,8 @@ func exchange(ctx context.Context, client *http.Client, f Federated, subject str
 	if f.Scope != "" {
 		form.Set("scope", f.Scope)
 	}
-	tokenURL := *f.TokenURL
-	// A user in the URL would be sent as Basic authentication, which FED-1 sends none of.
-	tokenURL.User = nil
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL.String(), strings.NewReader(form.Encode()))
+	// A token URL with a user is held unavailable (DECL-2), so none is sent as Basic authentication.
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, f.TokenURL.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return exchanged{}, errors.New("the exchange could not be made")
 	}

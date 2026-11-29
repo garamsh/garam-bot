@@ -61,7 +61,7 @@ func serveTools(t *testing.T, mux *http.ServeMux, change func(*toolproxy.Config)
 	place.set(r.bot, map[string]toolproxy.Tool{
 		"github": {Name: "github", Server: mustURL(t, base+"/mcp"), Mode: toolproxy.ModeSecretRef},
 		"deploy": {Name: "deploy", Server: mustURL(t, base+"/mcp"), Mode: toolproxy.ModeFederated,
-			Federated: toolproxy.Federated{TokenURL: mustURL(t, "https://user:password@"+strings.TrimPrefix(base, "https://")+"/token"), Audience: "unit.example.com"}},
+			Federated: toolproxy.Federated{TokenURL: mustURL(t, base+"/token"), Audience: "unit.example.com"}},
 	})
 	place.setSecret(r.bot.UID, "github", toolSecret)
 	front := httptest.NewServer(r.proxy.ToolSurface())
@@ -224,7 +224,7 @@ func TestProxy_HoldsAnExchangedTokenForTheLifeOfTheToolTokenCappedAtAnHour(t *te
 		require.NoError(t, json.Unmarshal(answer.Body.Bytes(), &token))
 		assert.Equal(t, int64(life/time.Second), token.ExpiresIn, "expires_in %d", expiresIn)
 		assert.Equal(t, now.Add(life), toolproxy.HeldUntil(s.proxy, s.bot.UID, "deploy"), "expires_in %d", expiresIn)
-		assert.Empty(t, authorization.Load(), "the token URL's user was sent to the issuer (FED-1)")
+		assert.Empty(t, authorization.Load(), "the issuer was sent a credential (FED-1)")
 	}
 }
 
@@ -347,7 +347,6 @@ func stalled(t *testing.T, certificate tls.Certificate, handshake bool) string {
 }
 
 func TestProxy_BreaksOffAServerThatDoesNotBeginItsAnswerInTime(t *testing.T) {
-	defer toolproxy.SetHeaderTimeout(headerTimeout)()
 	certificate, roots := localhost(t)
 	for name, at := range map[string]struct {
 		server string
@@ -356,7 +355,7 @@ func TestProxy_BreaksOffAServerThatDoesNotBeginItsAnswerInTime(t *testing.T) {
 		"a TLS handshake that stalls":   {server: stalled(t, certificate, false), body: 2},
 		"a body the server never reads": {server: stalled(t, certificate, true), body: toolproxyapi.MaxRequestBody},
 	} {
-		r := newRig(t, nil, func(c *toolproxy.Config) { c.Roots = roots })
+		r := newRig(t, nil, func(c *toolproxy.Config) { c.Roots, c.HeaderTimeout = roots, headerTimeout })
 		r.place.add(r.bot.UID, toolproxy.Tool{Name: "stalled", Server: mustURL(t, at.server), Mode: toolproxy.ModeSecretRef})
 		r.place.setSecret(r.bot.UID, "stalled", toolSecret)
 		request := httptest.NewRequest(http.MethodPost, toolproxyapi.ToolsPath+"stalled", bytes.NewReader(bytes.Repeat([]byte("{}"), at.body/2)))
@@ -378,7 +377,6 @@ func TestProxy_BreaksOffAServerThatDoesNotBeginItsAnswerInTime(t *testing.T) {
 }
 
 func TestProxy_LetsAnAnswerBegunInTimeTakeLongerThanTheHeaderDeadline(t *testing.T) {
-	defer toolproxy.SetHeaderTimeout(headerTimeout)()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -386,7 +384,7 @@ func TestProxy_LetsAnAnswerBegunInTimeTakeLongerThanTheHeaderDeadline(t *testing
 		time.Sleep(3 * headerTimeout)
 		_, _ = io.WriteString(w, "the rest")
 	})
-	s := serveTools(t, mux, nil)
+	s := serveTools(t, mux, func(c *toolproxy.Config) { c.HeaderTimeout = headerTimeout })
 	response, body := s.send(newRequest(t, strings.NewReader("{}")), "github")
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	assert.Equal(t, "the rest", body, "an answer begun in time was cut at the header deadline")

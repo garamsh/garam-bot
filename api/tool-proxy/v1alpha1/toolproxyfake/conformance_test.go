@@ -55,8 +55,8 @@ func start(t *testing.T, place conformance.Place) *conformance.Proxy {
 	limits := conformance.Limits{BotBurst: 5, IssuerBurst: 20}
 	config := toolproxyfake.Config{
 		Place: bots, Roots: place.Roots, SigningKey: signing, Credentials: credentials, Issuers: []string{issuer},
-		Allowed: place.Allowed,
-		Now:     now.Now, BotBurst: limits.BotBurst, BotEvery: 2 * time.Second, IssuerBurst: limits.IssuerBurst, IssuerEvery: time.Second,
+		Allowed: place.Allowed, HeaderTimeout: place.HeaderTimeout,
+		Now: now.Now, BotBurst: limits.BotBurst, BotEvery: 2 * time.Second, IssuerBurst: limits.IssuerBurst, IssuerEvery: time.Second,
 	}
 	var proxy atomic.Pointer[toolproxyfake.Proxy]
 	restart := func() error {
@@ -76,7 +76,7 @@ func start(t *testing.T, place conformance.Place) *conformance.Proxy {
 	}))
 	t.Cleanup(issue.Close)
 	return &conformance.Proxy{
-		ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(),
+		ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(), HeaderTimeout: place.HeaderTimeout,
 		Credential: func(o conformance.CredentialOptions) (string, error) {
 			named, by := issuer, credentials
 			if o.Issuer != "" {

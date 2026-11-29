@@ -64,6 +64,9 @@ type Config struct {
 	// for a bot, and 600, ten back a second, for the issuer, which renews every tool of every bot.
 	BotBurst, IssuerBurst int
 	BotEvery, IssuerEvery time.Duration
+	// HeaderTimeout is how long a tool's server or issuer may take to begin its answer (CALL-4, FED-1),
+	// from the dial on. Zero, or above toolproxy.UpstreamHeaderTimeout, is that bound.
+	HeaderTimeout time.Duration
 	// Log takes the proxy's failures, never a credential, a token, a subject or a call's content
 	// (SEC-1). Nil discards them.
 	Log *slog.Logger
@@ -108,6 +111,9 @@ func New(cfg Config) (*Proxy, error) {
 	if cfg.IssuerBurst <= 0 || cfg.IssuerEvery <= 0 {
 		cfg.IssuerBurst, cfg.IssuerEvery = 600, 100*time.Millisecond
 	}
+	if cfg.HeaderTimeout <= 0 || cfg.HeaderTimeout > toolproxy.UpstreamHeaderTimeout {
+		cfg.HeaderTimeout = toolproxy.UpstreamHeaderTimeout
+	}
 	control := toolproxy.DialControl(cfg.Own, cfg.Allowed)
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}
 	transport := upstream{base: &http.Transport{
@@ -118,7 +124,7 @@ func New(cfg Config) (*Proxy, error) {
 		TLSClientConfig: &tls.Config{RootCAs: cfg.Roots, MinVersion: tls.VersionTLS12},
 		// The answer's body passes on as the server encoded it.
 		DisableCompression: true, ForceAttemptHTTP2: true,
-	}}
+	}, timeout: cfg.HeaderTimeout}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -369,7 +375,6 @@ type forward struct {
 func rewrite(pr *httputil.ProxyRequest) {
 	f := pr.In.Context().Value(forwardKey{}).(forward)
 	server := *f.tool.Server
-	server.User = nil
 	pr.Out.URL = &server
 	pr.Out.Host = server.Host
 	// A call's trailers would reach the server after its body, past the headers CALL-3 lists.
