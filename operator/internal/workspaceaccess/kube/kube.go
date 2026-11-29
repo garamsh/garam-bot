@@ -1,5 +1,5 @@
-// Package kube is the workspace access domain's Pods and Bots, and its model gateway's roots, over a
-// Kubernetes API server.
+// Package kube is the workspace access domain's Pods and Bots, its model gateway's and tool proxy's
+// roots, and the Bots' tool catalogs, over a Kubernetes API server.
 package kube
 
 import (
@@ -16,8 +16,10 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
-	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/issuertrust"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/proxyissuer"
 )
 
 // RuntimeContainer is the container of a Bot's Pod its process runs in, whose ID names the workload
@@ -192,7 +194,7 @@ type PublishedRoots struct {
 	Key       string
 }
 
-var _ gatewayissuer.Roots = PublishedRoots{}
+var _ issuertrust.Roots = PublishedRoots{}
 
 func (g PublishedRoots) Roots(ctx context.Context) (string, error) {
 	held, err := g.Kube.CoreV1().ConfigMaps(g.Namespace).Get(ctx, g.Name, metav1.GetOptions{})
@@ -200,4 +202,34 @@ func (g PublishedRoots) Roots(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("read the ConfigMap %s/%s: %w", g.Namespace, g.Name, err)
 	}
 	return held.Data[g.Key], nil
+}
+
+// ToolCatalogs are the Bots' tool catalogs in Namespace, the tool credentials' namespace, which the
+// manager writes (garam-bot-operator ADR 0103). The connector gets each by name and lists none.
+type ToolCatalogs struct {
+	Kube      kubernetes.Interface
+	Namespace string
+}
+
+var _ proxyissuer.Catalogs = ToolCatalogs{}
+
+// Catalog answers the tool catalog of the Bot of uid, and false where there is none, or the ConfigMap of
+// its name is not of toolcatalog's form: no tool is held available for that Bot.
+func (c ToolCatalogs) Catalog(ctx context.Context, uid string) (toolcatalog.Catalog, bool, error) {
+	name := toolcatalog.Name(uid)
+	if name == "" {
+		return toolcatalog.Catalog{}, false, nil
+	}
+	held, err := c.Kube.CoreV1().ConfigMaps(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return toolcatalog.Catalog{}, false, nil
+	case err != nil:
+		return toolcatalog.Catalog{}, false, fmt.Errorf("read the tool catalog %s/%s: %w", c.Namespace, name, err)
+	}
+	catalog, err := toolcatalog.Decode(held.Data)
+	if err != nil {
+		return toolcatalog.Catalog{}, false, nil
+	}
+	return catalog, true, nil
 }
