@@ -45,14 +45,21 @@ func (pods) Pod(_ context.Context, ns, name string) (issuercredential.Pod, bool,
 
 func sign(t *testing.T, key *ecdsa.PrivateKey, audiences ...string) string {
 	t.Helper()
+	now := time.Now()
+	return signed(t, key, jwt.Claims{
+		Audience: audiences, IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now),
+		Expiry: jwt.NewNumericDate(now.Add(10 * time.Minute)),
+	})
+}
+
+// signed is a credential of the connector's ServiceAccount and Pod, of claims' audience and times.
+func signed(t *testing.T, key *ecdsa.PrivateKey, claims jwt.Claims) string {
+	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
 	require.NoError(t, err)
-	now := time.Now()
-	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: apiIssuer, Subject: "system:serviceaccount:" + namespace + ":" + account, Audience: audiences,
-		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(10 * time.Minute)),
-	}).Claims(map[string]any{"kubernetes.io": map[string]any{
+	claims.Issuer, claims.Subject = apiIssuer, "system:serviceaccount:"+namespace+":"+account
+	raw, err := jwt.Signed(signer).Claims(claims).Claims(map[string]any{"kubernetes.io": map[string]any{
 		"namespace": namespace, "pod": map[string]any{"name": pod, "uid": podUID},
 		"serviceaccount": map[string]any{"name": account},
 	}}).Serialize()
@@ -104,21 +111,13 @@ func TestNew_RefusesAVerifierWithoutItsKeysPodsAudienceOrLife(t *testing.T) {
 	assert.NoError(t, err, "control: the whole config")
 }
 
-// signAt is sign's credential of the service's own audience, issued at iat and valid from nbf to exp.
+// signAt is a credential of the service's own audience, issued at iat and valid from nbf to exp.
 func signAt(t *testing.T, key *ecdsa.PrivateKey, iat, nbf, exp time.Time) string {
 	t.Helper()
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
-	require.NoError(t, err)
-	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: apiIssuer, Subject: "system:serviceaccount:" + namespace + ":" + account, Audience: jwt.Audience{audience},
-		IssuedAt: jwt.NewNumericDate(iat), NotBefore: jwt.NewNumericDate(nbf), Expiry: jwt.NewNumericDate(exp),
-	}).Claims(map[string]any{"kubernetes.io": map[string]any{
-		"namespace": namespace, "pod": map[string]any{"name": pod, "uid": podUID},
-		"serviceaccount": map[string]any{"name": account},
-	}}).Serialize()
-	require.NoError(t, err)
-	return raw
+	return signed(t, key, jwt.Claims{
+		Audience: jwt.Audience{audience}, IssuedAt: jwt.NewNumericDate(iat), NotBefore: jwt.NewNumericDate(nbf),
+		Expiry: jwt.NewNumericDate(exp),
+	})
 }
 
 func TestVerifier_ReadsIatAndNbfWithItsLeewayAndRefusesALifePastItsMaximum(t *testing.T) {
