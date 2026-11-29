@@ -154,7 +154,8 @@ func IsToolName(name string) bool {
 }
 
 // CheckToolURL refuses a tool's server or token URL that DECL-2 holds unavailable: one that is not
-// an https URL, whose host is an IP literal, or whose host's last label does not begin with a letter.
+// an https URL, that carries userinfo, whose host is an IP literal, or whose host's last label does not
+// begin with a letter.
 func CheckToolURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -165,6 +166,8 @@ func CheckToolURL(raw string) error {
 	switch {
 	case u.Scheme != "https" || u.Host == "":
 		return errors.New("the URL is not https")
+	case u.User != nil:
+		return errors.New("the URL carries userinfo")
 	case net.ParseIP(host) != nil:
 		return errors.New("the URL's host is an IP literal")
 	case last == "" || !isLetter(last[0]):

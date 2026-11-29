@@ -49,7 +49,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - `secretRef`: a bearer token the place holds, which is the tool's credential;
     - `federated`: `{tokenURL, audience, scope}`, an exchange at the tool's issuer (FED-1);
     - `garam`: neither. A later release serves it (interface 1's TOOL-1).
-- **DECL-2.** The proxy MUST hold a tool unavailable where its `server` or its `tokenURL` is not an `https` URL, or names as its host an IP literal or a name whose last label does not begin with a letter, as `2130706433`, `127.1` and `0x7f000001` do, which some resolvers read as addresses. `CheckToolURL` is the check. Interface 1 admits none of them, so a place's declaration never names one, and a proxy that meets one is fed by a place that broke its rules.
+- **DECL-2.** The proxy MUST hold a tool unavailable where its `server` or its `tokenURL` is not an `https` URL, or carries userinfo, `user:password@`, or names as its host an IP literal or a name whose last label does not begin with a letter, as `2130706433`, `127.1` and `0x7f000001` do, which some resolvers read as addresses. `CheckToolURL` is the check. Interface 1 admits none of them, so a place's declaration never names one, and a proxy that meets one is fed by a place that broke its rules. A URL with userinfo is held unavailable and never cleaned of it, since a proxy that stripped the userinfo would send where the place's declaration did not name, and one that sent it would authenticate with a credential FED-1 does not allow.
 - **A tool the place holds unavailable** is absent from interface 7's WS-1 answer, so its issuer never asks for it. Among them are a `garam` tool until B6, a `secretRef` tool whose Secret does not opt in for its server and its bot (interface 1's TOOL-2), and a `federated` tool of an audience a service of the place's own accepts.
 - **How a place holds them** is the place's own. At a cluster, g4's operator ADR (garam-bot#1213) decides it. The proxy reads a `secretRef` tool's credential at the place for each call, so a credential the place changes is the one sent next.
 
@@ -121,7 +121,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 
   It carries no other member and no client authentication, and no header but `Content-Type` and those its HTTP transport sets. No header carries the subject.
   - **What is taken.** The answer is taken where it is 200 with a JSON body whose `access_token` is not empty and whose `token_type` is `Bearer` in any case. Any other 200, an empty `access_token`, another `token_type` such as `N_A`, or a body that is not JSON among them, is refused as below.
-  - **What is refused.** Any other answer, a redirect among them, which the proxy MUST NOT follow, or an issuer that cannot be reached or does not begin its answer within `UpstreamHeaderTimeout`, is answered 502 `exchange_failed`. The proxy issues no token then.
+  - **What is refused.** Any other answer, a redirect among them, which the proxy MUST NOT follow, or an issuer that cannot be reached or does not begin its answer within `UpstreamHeaderTimeout` of the connection's start, as CALL-4 reads it, is answered 502 `exchange_failed`. The proxy issues no token then.
   - **The token's life.** The tool token MUST expire no later than the exchanged token. It lives at most the answer's `expires_in` where it is given, and at most an hour. An `expires_in` of 0 is taken as absent.
   - **The subject** MUST NOT be kept past the exchange, nor sent anywhere but the tool's `tokenURL`.
 - **FED-2.** The proxy holds the exchanged token for the life of the tool token it issued with it, and sends it as the tool's credential (CALL-3). A new issue for the same bot and tool replaces it.
@@ -156,13 +156,13 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
     - `Authorization: Bearer <credential>`, the tool's own credential, the `secretRef` token the place holds now or FED-2's exchanged token;
     - those its HTTP transport sets, `Host`, `Content-Length`, `Transfer-Encoding`, `Accept-Encoding` and `User-Agent`.
 
-    So the tool token, cookies, proxy and forwarding headers reach no server, and the proxy adds no header of its own, a caller's address among them;
+    So the tool token, cookies, proxy and forwarding headers reach no server, and the proxy adds no header of its own, a caller's address among them. Its `Host` is the `server`'s own, never the call's. The call's trailers, which follow its body, are no header of the list and reach no server either;
   - send its own `User-Agent` and `Accept-Encoding`, or none, never the call's, so a harness's own header reaches no server;
-  - answer with the server's status, body and headers, its 202 and its 404 among them, except `Set-Cookie`, `WWW-Authenticate` and the hop-by-hop headers, so `Mcp-Session-Id` reaches the harness. A server's `WWW-Authenticate` is dropped so that no harness starts an OAuth discovery at the tool's server, which the proxy, not the workspace, authenticates to;
+  - answer with the server's status, body and headers, its 202 and its 404 among them, except `Set-Cookie`, `WWW-Authenticate` and the hop-by-hop headers, so `Mcp-Session-Id` reaches the harness. No informational (1xx) answer of the server, and no trailer of its answer, is passed on, so none of what is dropped reaches the harness before the answer or after its body. A server's `WWW-Authenticate` is dropped so that no harness starts an OAuth discovery at the tool's server, which the proxy, not the workspace, authenticates to;
   - pass a streamed answer (`text/event-stream`) on as each part arrives, unbuffered.
 
   A tool whose credential the place no longer holds, a `secretRef` Secret gone among other causes, or that DECL-2 holds unavailable, is answered 503 `temporarily_unavailable`, and the call is sent nowhere.
-- **CALL-4.** The proxy MUST NOT follow a redirect a tool's server answers, nor pass it on. No call reaches a redirect's `Location`, so neither the call nor the tool's credential does. The answer is 502 `bad_gateway`. A server that cannot be reached, or does not begin its answer within `UpstreamHeaderTimeout`, 2 minutes, is answered the same.
+- **CALL-4.** The proxy MUST NOT follow a redirect a tool's server answers, nor pass it on. No call reaches a redirect's `Location`, so neither the call nor the tool's credential does. The answer is 502 `bad_gateway`. A server that cannot be reached, or does not begin its answer within `UpstreamHeaderTimeout`, 2 minutes, is answered the same. The time runs from the connection's start, so a server that never completes its TLS handshake, or never reads the call's body, is answered the same within it.
 - **CALL-5.** A request body above `MaxRequestBody`, 4 MiB, is answered 413 `too_large`, and is sent nowhere, whether or not the call states its `Content-Length`. A body of 4 MiB or less MUST NOT be refused for its size.
 - **CALL-6.** An answer broken after the proxy has begun it, a server's hang-up in the middle of a stream among them, MUST end abnormally: the proxy ends the connection, or the HTTP/2 stream, so the harness reads a broken answer.
 - **CALL-7.** A call is refused in this order, the first that applies answering:
@@ -218,7 +218,10 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
   - widen TOKEN-1's life or reach.
 
   A new version is served at a new path, beside the earlier one while callers move.
-- **A new requirement of the proxy** that no conforming caller relies on, a tightening, is a release. One a caller must act on is a new version.
+- **A new requirement of the proxy** that no conforming caller relies on, a tightening, is a release. One a caller must act on is a new version. Release 0.2.0 is one, of the three below (cdp#605):
+  - CALL-3's call trailers, its `Host`, and the server's 1xx answers and trailers. No conforming caller relies on a trailer or an informational answer passing through, which MCP's Streamable HTTP does not use, and a server was never to see a `Host` that is not its own;
+  - CALL-4's time running from the connection's start, which the earlier wording left open. A caller meets a 502 where a proxy waited longer on a server that stalled, which it met no answer from before;
+  - DECL-2's userinfo. Interface 1 admits none, so no declaration a conforming place makes names one.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite: the cluster's and the daemon's.

@@ -51,6 +51,9 @@ type Config struct {
 	// Own are the place's own ranges SEC-4 refuses beside v1alpha1.RefusedPrefixes, and Allowed the
 	// addresses it lets the proxy connect to despite them.
 	Own, Allowed []netip.Prefix
+	// HeaderTimeout is how long a tool's server or issuer may take to begin its answer, from the
+	// connection's start on (CALL-4). Zero, or above v1alpha1.UpstreamHeaderTimeout, is that.
+	HeaderTimeout time.Duration
 }
 
 // Proxy serves both surfaces of interface 8.
@@ -89,28 +92,31 @@ func New(cfg Config) (*Proxy, error) {
 	if cfg.IssuerBurst <= 0 {
 		cfg.IssuerBurst, cfg.IssuerEvery = 60, time.Second
 	}
+	if cfg.HeaderTimeout <= 0 || cfg.HeaderTimeout > v1alpha1.UpstreamHeaderTimeout {
+		cfg.HeaderTimeout = v1alpha1.UpstreamHeaderTimeout
+	}
 	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: v1alpha1.DialControl(cfg.Own, cfg.Allowed)}
 	transport := &http.Transport{
 		// No HTTP proxy, so the address SEC-4 checks is the one reached.
-		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
-		TLSClientConfig:       &tls.Config{RootCAs: cfg.Roots, MinVersion: tls.VersionTLS12},
-		ResponseHeaderTimeout: v1alpha1.UpstreamHeaderTimeout,
+		Proxy:           nil,
+		DialContext:     dialer.DialContext,
+		TLSClientConfig: &tls.Config{RootCAs: cfg.Roots, MinVersion: tls.VersionTLS12},
 		// The answer's body passes on as the server encoded it.
 		DisableCompression: true,
 	}
+	carrier := bounded{base: transport, timeout: cfg.HeaderTimeout}
 	p := &Proxy{
 		cfg: cfg, held: map[[2]string]heldToken{},
 		bots: map[string]*rate.Limiter{}, issuers: map[string]*rate.Limiter{},
 		client: &http.Client{
-			Transport: transport, Timeout: v1alpha1.UpstreamHeaderTimeout,
+			Transport: carrier, Timeout: v1alpha1.UpstreamHeaderTimeout,
 			// A redirect of a tool's issuer is answered, never followed (FED-1).
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 	p.upstream = &httputil.ReverseProxy{
 		Rewrite:        rewrite,
-		Transport:      transport,
+		Transport:      carrier,
 		FlushInterval:  -1,
 		ModifyResponse: answered,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -205,7 +211,7 @@ func (p *Proxy) issue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if expiresIn > 0 {
-			life = min(life, time.Duration(expiresIn)*time.Second)
+			life = min(life, time.Duration(min(expiresIn, int64(v1alpha1.MaxTokenLife/time.Second)))*time.Second)
 		}
 		p.mu.Lock()
 		p.held[[2]string{request.UID, request.Tool}] = heldToken{token: exchanged, expires: now.Add(life)}
@@ -339,6 +345,7 @@ func rewrite(pr *httputil.ProxyRequest) {
 	out := *f.server
 	pr.Out.URL = &out
 	pr.Out.Host = f.server.Host
+	pr.Out.Trailer = nil
 	header := http.Header{}
 	for _, name := range v1alpha1.ForwardedHeaders {
 		if values := pr.In.Header.Values(name); len(values) > 0 {
@@ -415,4 +422,45 @@ func writeError(w http.ResponseWriter, status int, code v1alpha1.Code, descripti
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v1alpha1.ErrorBody{Error: code, Description: description})
+}
+
+// bounded carries a call to a tool's server or issuer on a context of its own, which holds the call's
+// cancellation and none of its values, so httputil's 1xx trace never relays an answer's 103 (CALL-3). A
+// server that has not begun its answer within timeout of the call, the dial, the TLS handshake and the
+// sending of the body included, is broken off (CALL-4), and an answer is passed on with no trailers.
+type bounded struct {
+	base    http.RoundTripper
+	timeout time.Duration
+}
+
+func (b bounded) RoundTrip(r *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := context.AfterFunc(r.Context(), cancel)
+	deadline := time.AfterFunc(b.timeout, cancel)
+	response, err := b.base.RoundTrip(r.WithContext(ctx))
+	deadline.Stop()
+	if err != nil {
+		stop()
+		cancel()
+		return nil, err
+	}
+	answer := *response
+	answer.Trailer = nil
+	answer.Header = response.Header.Clone()
+	answer.Header.Del("Trailer")
+	answer.Body = &endsWith{ReadCloser: response.Body, end: func() { stop(); cancel() }}
+	return &answer, nil
+}
+
+// endsWith calls end once its body is closed.
+type endsWith struct {
+	io.ReadCloser
+	once sync.Once
+	end  func()
+}
+
+func (e *endsWith) Close() error {
+	err := e.ReadCloser.Close()
+	e.once.Do(e.end)
+	return err
 }

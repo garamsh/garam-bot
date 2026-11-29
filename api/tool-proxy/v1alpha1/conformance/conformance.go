@@ -55,9 +55,15 @@ type Bot struct {
 // certificates chain to, which the proxy trusts for its upstreams, and the addresses the place lets
 // the proxy connect to despite SEC-4, which are the loopback addresses the suite's servers listen on.
 // A SEC-4 case gives none.
+//
+// HeaderTimeout is how long the proxy gives a tool's server or issuer to begin its answer (CALL-4,
+// FED-1), in place of UpstreamHeaderTimeout. Zero gives it that. The suite cannot wait two minutes for
+// each stall it shows, so its stall cases give a few seconds, and a proxy that does not take the
+// setting is held to the two minutes instead.
 type Place struct {
-	Roots   *x509.CertPool
-	Allowed []netip.Prefix
+	Roots         *x509.CertPool
+	Allowed       []netip.Prefix
+	HeaderTimeout time.Duration
 }
 
 // CredentialOptions shape an issuer's credential, so ISS-1's refusals can be shown.
@@ -100,6 +106,9 @@ type Proxy struct {
 	// Advance moves the proxy's clock, for tokens' and credentials' expiry and for its limits.
 	Advance func(time.Duration)
 	Limits  Limits
+	// HeaderTimeout is how long the proxy gives a tool's server or issuer to begin its answer, read and
+	// never assumed. Zero is UpstreamHeaderTimeout, which the stall cases then wait out.
+	HeaderTimeout time.Duration
 }
 
 // Subject starts a proxy for one case.
@@ -110,7 +119,7 @@ type Subject struct {
 // Run runs every case against subject, one after another.
 func Run(t *testing.T, subject Subject) {
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) { c.run(t, newEnv(t, subject, true)) })
+		t.Run(c.name, func(t *testing.T) { c.run(t, newEnv(t, subject, true, 0)) })
 	}
 }
 
@@ -126,11 +135,16 @@ type env struct {
 	issuer *issuer
 	// subject started the proxy, so a case can start another under another place.
 	subject Subject
+	// roots verify the suite's servers, so a case can read what they answer without the proxy.
+	roots *x509.CertPool
+	// stalls are the suite's servers that never answer: one that takes TCP and never speaks TLS, and one
+	// that speaks TLS and never reads the call's body.
+	stalls stalls
 }
 
 // newEnv starts a proxy for one case with the suite's servers, allowing it to connect to their
 // loopback addresses where allow is set.
-func newEnv(t *testing.T, subject Subject, allow bool) *env {
+func newEnv(t *testing.T, subject Subject, allow bool, headerTimeout time.Duration) *env {
 	certificate, roots := localhost(t)
 	var allowed []netip.Prefix
 	serve := func(h http.Handler) string {
@@ -147,7 +161,9 @@ func newEnv(t *testing.T, subject Subject, allow bool) *env {
 	tools.base = serve(tools)
 	exchange := &issuer{}
 	exchange.base = serve(exchange)
-	place := Place{Roots: roots}
+	stall := stallServers(t, certificate)
+	allowed = append(allowed, stall.allowed)
+	place := Place{Roots: roots, HeaderTimeout: headerTimeout}
 	if allow {
 		place.Allowed = allowed
 	}
@@ -160,7 +176,7 @@ func newEnv(t *testing.T, subject Subject, allow bool) *env {
 	require.Equal(t, "https", toolBase.Scheme, "T-2: the tool surface is not https")
 	require.Equal(t, "https", issueBase.Scheme, "T-2: the issue surface is not https")
 	require.NotEqual(t, toolBase.Host, issueBase.Host, "T-2: the two surfaces share a host and a port")
-	return &env{Proxy: proxy, tools: tools, issuer: exchange, subject: subject}
+	return &env{Proxy: proxy, tools: tools, issuer: exchange, subject: subject, roots: roots, stalls: stall}
 }
 
 // localhost is a certificate of localhost the suite's servers serve, and the roots that verify it.
@@ -188,12 +204,20 @@ type answer struct {
 	status int
 	header http.Header
 	body   []byte
-	code   v1alpha1.Code
+	// trailer is the trailers the answer carried after its body.
+	trailer http.Header
+	code    v1alpha1.Code
 	// refusal is whether the answer is an ErrorBody of the media type application/json (T-3).
 	refusal bool
 }
 
 func (e *env) do(t *testing.T, method, rawURL, token string, body io.Reader, header http.Header) answer {
+	t.Helper()
+	return e.send(t, e.Client, e.build(t, method, rawURL, token, body, header))
+}
+
+// build makes a request of the shape do sends.
+func (e *env) build(t *testing.T, method, rawURL, token string, body io.Reader, header http.Header) *http.Request {
 	t.Helper()
 	request, err := http.NewRequest(method, rawURL, body)
 	require.NoError(t, err)
@@ -203,12 +227,24 @@ func (e *env) do(t *testing.T, method, rawURL, token string, body io.Reader, hea
 	if token != "" {
 		request.Header.Set(v1alpha1.HeaderAuthorization, "Bearer "+token)
 	}
-	response, err := e.Client.Do(request)
+	return request
+}
+
+// direct reaches the suite's own servers, which the proxy's client does not trust, as a client of
+// their certificate does.
+func (e *env) direct() *http.Client {
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: e.roots, MinVersion: tls.VersionTLS12}}}
+}
+
+// send sends request by client and reads the whole answer.
+func (e *env) send(t *testing.T, client *http.Client, request *http.Request) answer {
+	t.Helper()
+	response, err := client.Do(request)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	read, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	a := answer{status: response.StatusCode, header: response.Header, body: read}
+	a := answer{status: response.StatusCode, header: response.Header, body: read, trailer: response.Trailer}
 	if media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type")); err == nil && media == "application/json" && response.StatusCode >= 400 {
 		var refusal v1alpha1.ErrorBody
 		if json.Unmarshal(read, &refusal) == nil {
@@ -269,8 +305,12 @@ const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 // seen is one call a tool server took.
 type seen struct {
 	Method, Path, Query string
-	Header              http.Header
-	Body                []byte
+	// Host is the Host the call named.
+	Host   string
+	Header http.Header
+	// Trailer is the trailers the call carried after its body.
+	Trailer http.Header
+	Body    []byte
 }
 
 // script is how a tool server answers its next call.
@@ -283,6 +323,11 @@ type script struct {
 	hangUp bool
 	// status, where set, is answered with no body and a WWW-Authenticate challenge of the server's own.
 	status int
+	// informational has the server answer 103 Early Hints, with a cookie and a challenge of its own,
+	// before its answer.
+	informational bool
+	// trailers has the server end its answer with trailers, a cookie among them.
+	trailers bool
 }
 
 // servers are the suite's tool servers, one per path, each recording what it takes.
@@ -314,17 +359,30 @@ func (s *servers) next(sc *script) {
 func (s *servers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	s.mu.Lock()
-	s.seen = append(s.seen, seen{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
+	s.seen = append(s.seen, seen{
+		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Host: r.Host, Header: r.Header.Clone(),
+		Trailer: r.Trailer.Clone(), Body: body,
+	})
 	sc := s.script
 	s.script = nil
 	s.mu.Unlock()
 	switch {
 	case sc == nil:
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Mcp-Session-Id", "session-1")
-		w.Header().Set("Set-Cookie", "upstream=1")
-		w.Header().Set("X-Tool-Server", "answered")
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"conformance","version":"0"}}}`)
+		s.initialized(w)
+	case sc.informational:
+		w.Header().Set("Link", "</early>; rel=preload")
+		w.Header().Set("Set-Cookie", "early=1")
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://tool.invalid/early"`)
+		w.WriteHeader(http.StatusEarlyHints)
+		for _, name := range []string{"Link", "Set-Cookie", "WWW-Authenticate"} {
+			w.Header().Del(name)
+		}
+		s.initialized(w)
+	case sc.trailers:
+		w.Header().Set("Trailer", "X-Server-Trailer, Set-Cookie")
+		s.initialized(w)
+		w.Header().Set("X-Server-Trailer", "trailed")
+		w.Header().Set("Set-Cookie", "trailer=1")
 	case sc.status != 0:
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://tool.invalid/.well-known/oauth-protected-resource"`)
 		w.Header().Set("Mcp-Session-Id", "session-1")
@@ -346,6 +404,15 @@ func (s *servers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case sc.hangUp:
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// initialized answers an MCP initialize, with a session and a cookie and a header of the server's own.
+func (s *servers) initialized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Mcp-Session-Id", "session-1")
+	w.Header().Set("Set-Cookie", "upstream=1")
+	w.Header().Set("X-Tool-Server", "answered")
+	_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"conformance","version":"0"}}}`)
 }
 
 // exchange is one exchange the issuer took.
