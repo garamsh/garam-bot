@@ -131,8 +131,9 @@ func TestChart_GrantsTheConnectorOnlyItsRightsInAWatchedNamespace(t *testing.T) 
 
 // TestChart_NarrowsEveryRule checks what holds of the programs' Roles in every render: no wildcard;
 // no right on a Secret outside the release namespace, the model gateway's and the tool proxy's, and
-// there by name alone but the proxy's read of the tool Secrets;
-// ConfigMaps by name alone outside the watched namespaces; and the claim read alone, by name.
+// there by name alone, but the proxy's read of the tool Secrets, the manager's writes of them and their
+// catalogs, and its read of a Secret in a watched namespace; ConfigMaps by name alone outside the
+// watched namespaces; and the claim read alone, by name.
 func TestChart_NarrowsEveryRule(t *testing.T) {
 	for name, args := range valueSets {
 		t.Run(name, func(t *testing.T) {
@@ -166,6 +167,13 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 				len(rule.ResourceNames) == 0:
 				// The proxy reads each Bot's tool Secret, named by the Bot's UID, which RBAC cannot name
 				// ahead (ADR 0101).
+			case key == managerToolCredentials && len(rule.ResourceNames) == 0:
+				// The manager writes each Bot's tool Secret, and deletes a removed Bot's (ADR 0101
+				// decisions 2 and 4).
+			case watchedNamespace && key == namespace+"/"+releaseName+"-manager-watched" &&
+				slices.Equal(rule.Verbs, readVerbs[:1]) && len(rule.ResourceNames) == 0:
+				// The manager reads the Secret a Bot's secretRef tool names, not known ahead, and lists
+				// none (ADR 0101 decision 3).
 			case namespace != releaseNamespace && namespace != gatewayNamespace && namespace != proxyNamespace:
 				t.Errorf("Role %s grants %v on Secrets outside the release, the gateway's and the proxy's namespaces",
 					key, rule.Verbs)
@@ -176,6 +184,10 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 			if key == credentialsNamespace+"/"+releaseName+"-connector-tool-catalogs" && fmt.Sprint(rule.Verbs) == "[get]" {
 				// The connector reads each Bot's tool catalog, named by the Bot's UID, which RBAC cannot
 				// name ahead (ADR 0103).
+				continue
+			}
+			if key == managerToolCredentials {
+				// The manager writes each Bot's tool catalog, and deletes a removed Bot's (ADR 0105).
 				continue
 			}
 			if !watchedNamespace && len(rule.ResourceNames) == 0 {
@@ -192,6 +204,9 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 		}
 	}
 }
+
+// managerToolCredentials is the manager's Role in the tool credentials' namespace.
+const managerToolCredentials = credentialsNamespace + "/" + releaseName + "-manager-tool-credentials"
 
 // readVerbs are the verbs that read, get first.
 var readVerbs = []string{"get", "list", "watch"}

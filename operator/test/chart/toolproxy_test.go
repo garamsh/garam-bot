@@ -207,7 +207,7 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 			"configmaps get [" + proxyTrust + "]",
 			"configmaps update [" + proxyTrust + "]",
 		},
-		credentialsNamespace + "/" + proxyName + "-credentials": {"secrets get []"},
+		credentialsNamespace + "/" + proxyName + "-credentials": {unnamedSecretGet},
 		releaseNamespace + "/" + proxyName + "-pods":            {"pods get []"},
 	}
 	for key, rights := range want {
@@ -222,7 +222,8 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 	}
 	for key := range all {
 		_, connectors := connectorRoles[key]
-		if _, ok := want[key]; !ok && !connectors && (strings.HasPrefix(key, proxyNamespace+"/") ||
+		_, managers := managerRoles[key]
+		if _, ok := want[key]; !ok && !connectors && !managers && (strings.HasPrefix(key, proxyNamespace+"/") ||
 			strings.HasPrefix(key, credentialsNamespace+"/")) {
 			t.Errorf("Role %s is rendered in the proxy's namespaces", key)
 		}
@@ -294,20 +295,86 @@ func TestChart_GrantsTheConnectorItsReadsOfTheProxysRootsAndTheToolCatalogsAlone
 	}
 }
 
-// TestChart_GivesNoProgramButTheProxyARightInItsNamespaces checks what ADRs 0101 and 0103 hold: with
-// the proxy on, its keys and roots lie in its namespace and the tool credentials in theirs, so no Role
-// but the proxy's own and the connector's reads is rendered in either, every RoleBinding there binds
-// each of those to its own program's ServiceAccount alone, and no Role in the release namespace lets a
-// workload be made there, which could run as the connector and take its credential.
+// unnamedSecretGet is a get of any Secret of a Role's namespace, as describedRights describes it.
+const unnamedSecretGet = "secrets get []"
+
+// managerRoles are the manager's Roles in the proxy's namespaces (ADR 0105): its writes of the Bots'
+// tool Secrets and catalogs, and its deletes of a removed Bot's.
+var managerRoles = map[string][]string{
+	managerToolCredentials: {
+		unnamedSecretGet, "secrets list []", "secrets create []", "secrets update []", "secrets delete []",
+		"configmaps get []", "configmaps list []", "configmaps create []", "configmaps update []",
+		"configmaps delete []",
+	},
+}
+
+// TestChart_GivesTheManagerItsToolRightsAndFlagOnlyWhereTheProxyIsOn checks ADR 0101 decisions 2 and
+// 3: with the proxy on, the manager is given the tool credentials' namespace, its Role there, and an
+// unnamed read of Secrets in each watched namespace; with it off, none of them.
+func TestChart_GivesTheManagerItsToolRightsAndFlagOnlyWhereTheProxyIsOn(t *testing.T) {
+	secretRights := func(role rbacv1.Role) []string {
+		return slices.DeleteFunc(describedRights(role.Rules), func(r string) bool {
+			return !strings.HasPrefix(r, "secrets ")
+		})
+	}
+	flag := "--tool-credentials-namespace=" + credentialsNamespace
+	on := render(t, proxyValues...)
+	all := roles(t, on)
+	for key, rights := range managerRoles {
+		if got := describedRights(all[key].Rules); strings.Join(got, ", ") != strings.Join(rights, ", ") {
+			t.Errorf("Role %s grants %v, want %v", key, got, rights)
+		}
+	}
+	for _, namespace := range watched {
+		key := namespace + "/" + releaseName + "-manager-watched"
+		if got := secretRights(all[key]); strings.Join(got, ", ") != unnamedSecretGet {
+			t.Errorf("with toolProxy on Role %s grants %v on Secrets, want get alone, unnamed", key, got)
+		}
+	}
+	if got := managerArgs(t, on); !slices.Contains(got, flag) {
+		t.Errorf("with toolProxy on the manager's arguments = %v, want %s", got, flag)
+	}
+
+	off := render(t, workspaceValues...)
+	all = roles(t, off)
+	for key := range managerRoles {
+		if _, ok := all[key]; ok {
+			t.Errorf("with toolProxy off the chart renders the Role %s", key)
+		}
+	}
+	for _, namespace := range watched {
+		key := namespace + "/" + releaseName + "-manager-watched"
+		if got := secretRights(all[key]); len(got) != 0 {
+			t.Errorf("with toolProxy off Role %s grants %v on Secrets, want none", key, got)
+		}
+	}
+	if got := managerArgs(t, off); slices.ContainsFunc(got, func(arg string) bool {
+		return strings.HasPrefix(arg, "--tool-credentials-namespace")
+	}) {
+		t.Errorf("with toolProxy off the manager's arguments = %v, want no tool credentials' namespace", got)
+	}
+}
+
+// TestChart_GivesNoProgramButTheProxyARightInItsNamespaces checks what ADRs 0101, 0103 and 0105 hold:
+// with the proxy on, its keys and roots lie in its namespace and the tool credentials in theirs, so no
+// Role but the proxy's own, the connector's reads and the manager's writes is rendered in either, every
+// RoleBinding there binds each of those to its own program's ServiceAccount alone, and no Role in the
+// release namespace lets a workload be made there, which could run as the connector and take its
+// credential.
 func TestChart_GivesNoProgramButTheProxyARightInItsNamespaces(t *testing.T) {
 	proxySA := rbacv1.Subject{Kind: "ServiceAccount", Name: proxyName, Namespace: proxyNamespace}
 	connectorSA := rbacv1.Subject{Kind: "ServiceAccount", Name: releaseName + "-connector", Namespace: releaseNamespace}
+	managerSA := rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: releaseName + "-manager",
+		Namespace: releaseNamespace}
 	allowed := map[string]rbacv1.Subject{
 		proxyNamespace + "/" + proxyName:                        proxySA,
 		credentialsNamespace + "/" + proxyName + "-credentials": proxySA,
 	}
 	for key := range connectorRoles {
 		allowed[key] = connectorSA
+	}
+	for key := range managerRoles {
+		allowed[key] = managerSA
 	}
 	inProxys := func(namespace string) bool { return namespace == proxyNamespace || namespace == credentialsNamespace }
 	for name, args := range valueSets {

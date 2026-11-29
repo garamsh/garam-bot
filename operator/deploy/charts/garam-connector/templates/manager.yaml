@@ -48,6 +48,10 @@ spec:
             - --release-namespace={{ .Release.Namespace }}
             - --release-name={{ .Release.Name }}
             - --bot-image={{ include "garam-connector.image" (dict "name" "runtime" "ref" .Values.images.runtime) }}
+            {{- if include "garam-connector.toolProxyOn" . }}
+            # Each Bot's tools are copied for the chart's tool proxy (operator ADR 0101 decision 2).
+            - --tool-credentials-namespace={{ .Values.toolProxy.credentialsNamespace }}
+            {{- end }}
             {{- if .Values.connector.enabled }}
             # Every Bot reaches the connector for its workspace, and a garam-owned one for its token
             # too (ADR 0099 decision 12). With the connector off, no Bot reaches one.

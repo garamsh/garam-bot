@@ -132,6 +132,13 @@ rules:
     resources: [leases]
     resourceNames: [{{ include "garam-connector.claimName" $root }}]
     verbs: [get, list, watch]
+  {{- if include "garam-connector.toolProxyOn" $root }}
+  # The Secret a Bot's secretRef tool names, read live to copy its credential for the tool proxy.
+  # Unnamed, as no tool's Secret is known ahead, and with no list or watch (operator ADR 0101 decision 3).
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
