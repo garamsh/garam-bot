@@ -113,7 +113,7 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
 Bot and Workspace have a status subresource, written by what runs them: `observedGeneration` and `conditions`.
 
 - **STA-1.** What runs a Bot MUST set its condition `Running` to `True` while the bot's process runs, and to `False` otherwise, with `observedGeneration` the generation of the spec it runs.
-- **STA-2.** Written for release 0.3.0, which is not released yet: `SpecRelease` is still 0.2.0 until garam-bot#1351 cuts it (garam-bot ADR 0046). What runs a Bot MAY set its condition `Available`, and one that sets it MUST set it as follows:
+- **STA-2.** Release 0.3.0 (garam-bot ADR 0046). What runs a Bot MAY set its condition `Available`, and one that sets it MUST set it as follows:
   - `True`, with reason `Available`, while the bot can take a message, working on one included;
   - `False` while it cannot, with one of these reasons:
     - `Starting`: the process runs and names no reason yet;

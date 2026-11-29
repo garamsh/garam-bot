@@ -1,6 +1,6 @@
 # cluster-connection v1alpha1 conformance
 
-The tests an implementation of `README.md` must pass, each named and mapped to the requirements it holds. Every requirement there appears here, except two that no black-box test observes on its own. T-1's server half is one. T-3, the path prefix, is the other, and every test exercises it. VER-1 is the package's, held by review.
+The tests an implementation of `README.md` must pass, each named and mapped to the requirements it holds. Every requirement there appears here, except three that no black-box test observes on its own. T-1's server half is one. T-3, the path prefix, is the other, and every test exercises it. REP-10 and REP-11 are the third, in part: the fixture names no clock and no availability answer, so the suite holds only the range of `connector.contactInterval` and that the server keeps it, and the availability a server derives is that server's own test. VER-1 is the package's, held by review.
 
 ## Suites
 
@@ -91,6 +91,8 @@ The suites are built under `conformance/` beside this file, as Go tests behind t
 | `server/reports/accepts-report` | REP-1, REP-5 |
 | `server/reports/keeps-latest-observed` | REP-5 |
 | `server/reports/records-last-contact` | REP-5 |
+| `server/reports/keeps-contact-interval` | REP-11 (the member's range) |
+| `server/reports/refuses-contact-interval-out-of-range` | REP-11 (the member's range) |
 | `server/reports/refuses-secret-kind` | REP-7 |
 | `server/reports/refuses-undeclared-kind` | REP-7 |
 | `server/reports/ignores-foreign-declaration-id` | REP-8 |

@@ -10,6 +10,12 @@ import (
 // maxReportBytes is REP-6's bound.
 const maxReportBytes = 4 << 20
 
+// REP-11's bounds on connector.contactInterval, in seconds.
+const (
+	minContactInterval = 30
+	maxContactInterval = 300
+)
+
 // Report is Report of openapi.yaml, as this server keeps it.
 type Report struct {
 	ObservedAt   time.Time            `json:"observedAt"`
@@ -24,6 +30,7 @@ type ReportConnector struct {
 	Mode             string   `json:"mode"`
 	Namespaces       []string `json:"namespaces"`
 	ClaimedElsewhere []string `json:"claimedElsewhere,omitempty"`
+	ContactInterval  *int     `json:"contactInterval,omitempty"`
 }
 
 // DeclarationOutcome is DeclarationOutcome of openapi.yaml.
@@ -95,6 +102,9 @@ func checkReport(report Report) error {
 		return invalid("observedAt is missing")
 	case report.Connector.Version == "" || !slices.Contains(modes, report.Connector.Mode):
 		return invalid("connector.version or connector.mode is missing or unknown")
+	case report.Connector.ContactInterval != nil &&
+		(*report.Connector.ContactInterval < minContactInterval || *report.Connector.ContactInterval > maxContactInterval):
+		return invalid("REP-11: connector.contactInterval is not from %d to %d seconds", minContactInterval, maxContactInterval)
 	case report.Connector.Namespaces == nil || report.Declarations == nil || report.Objects == nil:
 		return invalid("connector.namespaces, declarations or objects is missing")
 	}

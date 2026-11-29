@@ -3,6 +3,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -182,4 +183,40 @@ func specIsNeverADeclaration(t *testing.T) {
 	}
 	assert.Equal(t, []string{"by-kubectl"}, names(t, latest(t, record.Cluster), "objects", "name"),
 		"control: the report was kept")
+}
+
+// withContactInterval is a report whose connector member carries contactInterval (REP-11).
+func withContactInterval(interval any) map[string]any {
+	r := emptyReport()
+	r["connector"].(map[string]any)["contactInterval"] = interval
+	return r
+}
+
+func keepsContactInterval(t *testing.T) {
+	for _, interval := range []int{30, 300} {
+		t.Run(fmt.Sprint(interval), func(t *testing.T) {
+			record, bearer := target.Connect(t)
+
+			got := target.Post(t, reportsPath, bearer, withContactInterval(interval))
+
+			assert.Equal(t, http.StatusNoContent, got.Status, string(got.Body))
+			connector, _ := latest(t, record.Cluster)["connector"].(map[string]any)
+			assert.EqualValues(t, interval, connector["contactInterval"], "REP-11: the member is kept")
+		})
+	}
+}
+
+func refusesContactIntervalOutOfRange(t *testing.T) {
+	record, bearer := target.Connect(t)
+	for _, interval := range []any{29, 301, 0, -30, 30.5, "60"} {
+		t.Run(fmt.Sprint(interval), func(t *testing.T) {
+			got := target.Post(t, reportsPath, bearer, withContactInterval(interval))
+
+			assert.Equal(t, http.StatusBadRequest, got.Status, string(got.Body))
+			assert.Equal(t, "invalid_request", got.ErrorCode(t))
+		})
+	}
+	assert.Nil(t, latest(t, record.Cluster), "no refused report is kept")
+	assert.Equal(t, http.StatusNoContent, target.Post(t, reportsPath, bearer, withContactInterval(60)).Status,
+		"control: a whole number of seconds in range")
 }
