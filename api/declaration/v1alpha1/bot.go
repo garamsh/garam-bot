@@ -183,11 +183,12 @@ type ToolPermission struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
 
-	// Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL with no
-	// credentials, query or fragment.
+	// Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL whose host is
+	// a DNS name as an egress host is, never an IP literal, with a port of 1 to 65535 where it names one,
+	// and no credentials, query or fragment.
 	// +optional
 	// +kubebuilder:validation:MaxLength=2048
-	// +kubebuilder:validation:Pattern=`^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
+	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
 	Server string `json:"server,omitempty"`
 
 	// SecretRef is the Secret key whose value is the bearer token the place sends the server. It is
@@ -203,9 +204,9 @@ type ToolPermission struct {
 // FederatedCredential is an RFC 8693 token exchange at a tool's own issuer: the place presents a
 // token of the bot's own identity, issued for Audience, and sends the server the token it is given.
 type FederatedCredential struct {
-	// TokenURL is the issuer's token endpoint: an https URL with no credentials, query or fragment.
+	// TokenURL is the issuer's token endpoint: an https URL in the form of Server.
 	// +kubebuilder:validation:MaxLength=2048
-	// +kubebuilder:validation:Pattern=`^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
+	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
 	TokenURL string `json:"tokenURL"`
 
 	// Audience is the audience the bot's token is issued for, and the one the exchange names.

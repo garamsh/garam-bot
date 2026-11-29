@@ -142,9 +142,9 @@ spec:
                               type: string
                             tokenURL:
                               description: 'TokenURL is the issuer''s token endpoint:
-                                an https URL with no credentials, query or fragment.'
+                                an https URL in the form of Server.'
                               maxLength: 2048
-                              pattern: ^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
+                              pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
                               type: string
                           required:
                           - audience
@@ -171,10 +171,11 @@ spec:
                             rule: '!self.endsWith(''/.'') && !self.endsWith(''/..'')'
                         server:
                           description: |-
-                            Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL with no
-                            credentials, query or fragment.
+                            Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL whose host is
+                            a DNS name as an egress host is, never an IP literal, with a port of 1 to 65535 where it names one,
+                            and no credentials, query or fragment.
                           maxLength: 2048
-                          pattern: ^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
+                          pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
                           type: string
                       required:
                       - name

@@ -77,7 +77,9 @@ Each object has exactly one owner, `garam` or the execution place itself, marked
 A tool is an MCP server outside the workspace. The place adds the tool's own credential to each call, and the credential never enters a workspace (`api/agent/v1alpha1/` CRED-1).
 
 - **TOOL-1.** A `tools` entry MAY name these fields beside `name`:
-  - **`server`**: the tool's MCP server, over MCP's Streamable HTTP transport. It is an `https` URL with a lowercase host, no credentials, no query and no fragment, of at most 2048 characters.
+  - **`server`**: the tool's MCP server, over MCP's Streamable HTTP transport. It is an `https` URL of at most 2048 characters, with no credentials, no query and no fragment.
+    - **Its host** takes an `egress` host's rule: a DNS name of lowercase labels, none empty, whose last label begins with a letter, so it is never an IP literal.
+    - **Its port**, where it names one, is 1 to 65535.
   - **`secretRef`**: a reference (SEC-1) to the bearer token the place sends the server. It MUST also be one of `permissions.secrets`, so a bot's Secrets are all listed in one place.
   - **`federated`**: an RFC 8693 exchange at the tool's own issuer, which gives the token the place sends the server:
     - `tokenURL`: the issuer's token endpoint, an `https` URL in the form of `server`;
@@ -86,8 +88,11 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
 
   An implementation MUST refuse an entry with both `secretRef` and `federated`, or with either and no `server`. An entry with neither is the `garam` mode: garam issues the tool's token for a bot garam declared (`docs/architecture/bot-system.md` §External apps).
 - **TOOL-2.** A reader MUST add a tool's credential only to calls to that tool's `server`, and MUST NOT write it into a workspace.
-  - **`secretRef`** is resolved at the place, as SEC-2 says.
+  - **`secretRef`** is resolved at the place, as SEC-2 says, and only from a Secret that opts in to that tool.
+    - **Opting in.** The Secret carries the annotation `bot.garam.sh/tool-server`, whose value is exactly the tool's `server`. A reader MUST hold the tool unavailable where the Secret carries no such annotation, or one of another value.
+    - **Why.** A bot may name any Secret of its namespace in `permissions.secrets`. Without the opt-in, a Bot that named a Secret beside a server of its own choosing would have the place send that Secret's value there. The opt-in is the Secret owner's statement of where its value may go.
   - **`federated`** presents a token of the bot's own identity at the place, issued for `audience`, as the subject token, and asks for `audience` and `scope`.
+    - **The place's own audiences.** A reader MUST NOT issue a subject for an audience any service of its own place accepts, and MUST hold such a tool unavailable. At a cluster those are `garam-workspace` (interface 7), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8). Otherwise a Bot could name one of them and have the place hand its own credential to the tool's issuer.
   - **The `garam` mode.** A reader that does not serve it MUST hold the tool unavailable, and MUST NOT reach the server with any other credential.
 
 ## Images
@@ -141,4 +146,5 @@ These are not decided here.
 - **BotPool membership.** Whether the pool is named by each Bot or chosen by the namespace, and how many pools a namespace holds.
 - **Handover.** Moving a Workspace from one bot to another.
 - **Density targets.** How many bots one pod and workspaces one host run. `maxBotsPerPod` bounds it at 1000 for now.
+- **A subject's audience and the exchange's.** A `federated` tool's `audience` is both the `aud` of the bot's token the place presents and the `audience` parameter of the exchange. An issuer that names its target service apart from the audience it takes subjects for needs the two apart, which a later release can add as a field.
 - **Terms of service.** Whether wrapping each agent harness is allowed; that is interface 2's question, recorded here because the harness is named in a Bot.
