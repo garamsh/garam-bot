@@ -112,7 +112,7 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
 
 Bot and Workspace have a status subresource, written by what runs them: `observedGeneration` and `conditions`.
 
-- **STA-1.** What runs a Bot MUST set its condition `Running` to `True` while the bot's process runs, and to `False` otherwise, with `observedGeneration` the generation of the spec it runs.
+- **STA-1.** What runs a Bot MUST set its condition `Running` to `True` while the bot's process runs, and to `False` otherwise. Release 0.4.0: the condition's own `observedGeneration` MUST be the generation of the spec it was computed from, the generation run, as Kubernetes conditions carry it, and `status.observedGeneration`, the object's, MUST be that generation too. A reader that acts on a condition reads the condition's, and one that asks whether the status is current reads the object's. A writer that set one of the two alone met the earlier text. The reader suite's STA-1 case holds both, and the cluster's reconciler sets both (`operator/internal/controller/bot_status.go`).
 - **STA-2.** Release 0.3.0 (garam-bot ADR 0046). What runs a Bot MAY set its condition `Available`, and one that sets it MUST set it as follows:
   - `True`, with reason `Available`, while the bot can take a message, working on one included;
   - `False` while it cannot, with one of these reasons:
@@ -125,7 +125,7 @@ Bot and Workspace have a status subresource, written by what runs them: `observe
     - `Unresponsive`: the process stopped reporting it runs;
     - `NotReady`: the writer sees that the bot cannot take a message, and cannot see why.
 
-  Its `observedGeneration` is the generation of the spec run. Its `message` is display text. A release may add a reason, and a reader that does not know one acts on the condition's `status` alone (VER-2).
+  Its `observedGeneration`, the condition's own, is the generation of the spec run. Its `message` is display text. A release may add a reason, and a reader that does not know one acts on the condition's `status` alone (VER-2).
 
 No Workspace condition is defined yet. ADR 0050 decides the condition `Ready`, which a release after `0.3.0` writes here (garam-bot#1361).
 
