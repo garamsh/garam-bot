@@ -135,3 +135,41 @@ func (b *Inbox) setAside(name string) {
 		b.logger.Error("message not set aside; it is skipped while the process runs", "message", name, "error", err)
 	}
 }
+
+// PutMessage gives the inbox of dir one message: id is its task's identifier, and content its input. The file
+// is written under a name starting with ".", which an Inbox skips, and linked to id only once whole, so
+// the Inbox never reads half a message. An id that is no task identifier, a message larger than
+// MaxMessage, and an id the inbox already holds are refused, and leave nothing behind.
+func PutMessage(dir, id string, content io.Reader) (err error) {
+	if !taskID.MatchString(id) || id[0] == '.' {
+		return fmt.Errorf("%q is not a task identifier: want 1 to 128 of A-Z a-z 0-9 . _ -, not starting with a dot", id)
+	}
+	body, err := io.ReadAll(io.LimitReader(content, MaxMessage+1))
+	if err != nil {
+		return fmt.Errorf("read the message: %w", err)
+	}
+	if len(body) > MaxMessage {
+		return fmt.Errorf("the message is larger than the %d bytes an inbox takes", MaxMessage)
+	}
+	staged, err := os.CreateTemp(dir, ".put-")
+	if err != nil {
+		return fmt.Errorf("stage the message: %w", err)
+	}
+	defer func() {
+		_ = staged.Close()
+		_ = os.Remove(staged.Name())
+	}()
+	if _, err := staged.Write(body); err != nil {
+		return fmt.Errorf("stage the message: %w", err)
+	}
+	if err := staged.Chmod(0o644); err != nil {
+		return fmt.Errorf("stage the message: %w", err)
+	}
+	if err := staged.Sync(); err != nil {
+		return fmt.Errorf("stage the message: %w", err)
+	}
+	if err := os.Link(staged.Name(), filepath.Join(dir, id)); err != nil {
+		return fmt.Errorf("give the message %s to the inbox: %w", id, err)
+	}
+	return nil
+}

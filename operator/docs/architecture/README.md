@@ -151,6 +151,7 @@ A record or a title below that says `sherlock` names the in-house agent and its 
 | `adr/0101-run-the-tool-proxy-in-the-chart-for-the-pod-workspaces-and-give-it-each-bots-tools-in-one-secret-the-manager-writes.md` | Run the tool proxy in the chart for the Pod workspaces, and give it each Bot's tools in one Secret the manager writes | accepted; supersedes in part ADR-0091 decision 2; decision 1's disruption budget, and decisions 6 and 9's connector rights in the proxy's namespaces, superseded by ADR-0103 |
 | `adr/0102-remove-the-agent-kind-the-control-service-and-the-managers-garam-identity.md` | Remove the Agent kind, the control service and the manager's garam identity | accepted; supersedes in part the records the README index marks as superseded by ADR-0102 |
 | `adr/0103-obtain-each-bots-tool-tokens-at-the-connector-from-the-charts-tool-proxy-over-a-catalog-of-its-tools-that-holds-no-credential.md` | Obtain each Bot's tool tokens at the connector from the chart's tool proxy, over a catalog of its tools that holds no credential | accepted; supersedes in part ADR-0100 decision 7 and ADR-0101 decisions 1, 6 and 9 |
+| `adr/0104-give-a-bot-with-no-garam-identity-an-inbox-on-an-emptydir-and-send-it-messages-with-garam-bot-send.md` | Give a Bot with no garam identity an inbox on an emptyDir, and send it messages with `garam-bot send` | accepted |
 
 ### Templates
 

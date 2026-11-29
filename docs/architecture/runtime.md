@@ -49,6 +49,7 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
       - a name starting with `.` is skipped, so a writer can rename a file into place, and so is a name that is no task identifier;
       - a file is removed once its task is done;
       - a file larger than 1 MiB, or a message rejected, is set aside as `.<name>.rejected`.
+    - **`garam-bot send ID`** gives an inbox one message, read from standard input, under the task identifier `ID`: it stages the content under a name starting with `.` and links it to `ID` once whole. It refuses an `ID` that is no task identifier or is already in the inbox, and a message over 1 MiB, and leaves nothing behind. `--inbox-dir` defaults to `/run/garam-bot/inbox`, where a manager mounts a Bot's inbox. The image holds no shell, so `kubectl exec -i <pod> -- /garam-bot send <id>` is how a message reaches a Pod (garam-bot-operator ADR 0104).
     - With neither, the session is opened and given no task.
   - **Events.** It long-polls the session's events, holding up to 50 seconds (`MaxWait`), from the last it read, and skips a type it does not know (VER-2). It keeps the end of every task the events show.
     - A task is done at its `taskDone`, read now or earlier: one that ended while another task was current, or that an earlier process gave, is not waited on.
@@ -78,6 +79,7 @@ Governs the runtime that runs one Bot: what `garam-bot run` reads, the status co
 ### What the image asks of the Pod
 
 - **User.** It runs as uid and gid 65532 (`build/runtime.Dockerfile`), named by number in the image so the kubelet can verify it, with no capability. So the Pod can assert `runAsNonRoot` without a `runAsUser`, drop every capability, forbid privilege escalation and use the RuntimeDefault seccomp profile, which is what PodSecurity `restricted` asks.
+- **Inbox.** A Bot with no garam identity mounts an `emptyDir` at `/run/garam-bot/inbox`, writable by the Pod's group, and runs with `--inbox-dir` on it.
 - **Status directory.** `/run/garam-bot` is writable by that user in the image. A Pod with a read-only root filesystem mounts an `emptyDir` there.
 - **Files.** The Bot file, the connector's trust file, garam's root and the credential files are mounted read-only, and readable by uid 65532 or the Pod's group. At a cluster the credential is the Bot's projected ServiceAccount token (garam-bot-operator ADR 0097).
 - **Network.** It reaches its connector, at a cluster a Service in the release namespace, and for a bot garam declared garam's machine listener, through the proxy `HTTPS_PROXY` names where one stands between. Its clients of the connector use no proxy.
