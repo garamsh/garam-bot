@@ -187,6 +187,12 @@ spec:
             tcpSocket:
               port: https
             periodSeconds: 5
+          # A replica that stops accepting its tool surface's connections for a minute is restarted.
+          livenessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 10
+            failureThreshold: 6
           resources:
             {{- toYaml $p.resources | nindent 12 }}
           securityContext:

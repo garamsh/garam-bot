@@ -37,6 +37,9 @@ const (
 	proxyIssuePort     = 8444
 )
 
+// httpsPort is the name of the proxy's tool surface port, which its probes reach.
+const httpsPort = "https"
+
 // proxyObjects are the objects of a render the tool proxy's names name.
 func proxyObjects(objects []unstructured.Unstructured) []string {
 	var found []string
@@ -138,8 +141,13 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 		t.Errorf("the proxy's ports = %v, want https %d and issue %d", ports, proxyPort, proxyIssuePort)
 	}
 	probe := container.ReadinessProbe
-	if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.String() != "https" || probe.PeriodSeconds != 5 {
+	if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.String() != httpsPort || probe.PeriodSeconds != 5 {
 		t.Errorf("the proxy's readiness probe = %+v, want a TCP probe of its https port every 5 s", probe)
+	}
+	probe = container.LivenessProbe
+	if probe == nil || probe.TCPSocket == nil || probe.TCPSocket.Port.String() != httpsPort ||
+		probe.PeriodSeconds != 10 || probe.FailureThreshold != 6 {
+		t.Errorf("the proxy's liveness probe = %+v, want a TCP probe of its https port, failing after a minute", probe)
 	}
 
 	service := named[corev1.Service](t, on, "Service", proxyNamespace, proxyService)

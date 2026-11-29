@@ -191,6 +191,7 @@ These follow [ADR 0099](adr/0099-serve-every-bots-process-its-workspace-from-the
   - **Who reaches it.** It is the Pod workspaces' tool proxy, so the chart refuses `workspaces.pod.toolProxyURL` beside it. Its tool surface is on 8443, the Service's 443, and its issue surface apart on 8444. A NetworkPolicy in the workspace namespace admits every workspace Pod's egress to the proxy's Pods on 8443. The proxy admits the workspace Pods on 8443 alone and the connector on 8444 alone.
   - **What it reads.** Each Bot's tools and `secretRef` credentials from one Secret per Bot UID in its namespace, `garam-tools-<uid>`, by name for each call. Nothing writes one until the manager's copy, so every issue is answered `unknown_tool` until then.
   - **What it reaches.** The tools' servers and issuers (`toolProxy.egress`), DNS and the API server. It connects to no address of the cluster's own ranges, `toolProxy.ownRanges`, which the chart requires, beside the ranges interface 8's SEC-4 refuses, unless `toolProxy.allowedRanges` names it.
+  - **Probes.** A TCP probe of 8443 for readiness, which opens once the proxy serves a pair, and for liveness, which restarts a replica that stops accepting for a minute.
   - **naru Machines** still reach a proxy the installer names, `workspaces.naru.toolProxyURL`, since the chart opens no inbound path.
   - **Replicas.** Each holds its own limits, as the gateway's do.
 - **Limits.**
