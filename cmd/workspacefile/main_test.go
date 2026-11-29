@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,4 +121,37 @@ func TestRun_WriteThroughALinkedDirectoryExitsLink(t *testing.T) {
 
 	// Control: the same write into the directory itself is taken.
 	assert.Equal(t, 0, run([]string{"write", filepath.Join(elsewhere, "token")}, strings.NewReader("token"), &out, &errOut), errOut.String())
+}
+
+func TestRun_DialJoinsStdinAndStdoutToALoopbackPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.Copy(conn, conn)
+	}()
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+
+	var out, errOut bytes.Buffer
+	require.Equal(t, 0, run([]string{"dial", port}, strings.NewReader("ping"), &out, &errOut), errOut.String())
+
+	assert.Equal(t, "ping", out.String(), "the echo's answer reaches stdout once stdin ends")
+}
+
+func TestRun_DialToAPortNobodyListensOnExitsFailure(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, listener.Close())
+
+	var out, errOut bytes.Buffer
+	assert.Equal(t, exitFailure, run([]string{"dial", port}, strings.NewReader(""), &out, &errOut))
+	assert.Equal(t, exitFailure, run([]string{"dial", "0"}, strings.NewReader(""), &out, &errOut), "port 0 is no port")
 }

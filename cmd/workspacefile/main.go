@@ -1,7 +1,9 @@
-// Command workspacefile is the file helper of the Pod workspace provider: "workspacefile read
-// <path>" writes the file to stdout, "workspacefile write <path>" replaces the file with stdin, and
-// "workspacefile install <dir>" copies the helper into dir. The provider runs it in the workspace
-// through exec, so no image has to carry a shell or cat for the file calls (interface 3, FILE-1).
+// Command workspacefile is the guest helper of the Pod and container workspace providers:
+// "workspacefile read <path>" writes the file to stdout, "workspacefile write <path>" replaces the
+// file with stdin, "workspacefile install <dir>" copies the helper into dir, and "workspacefile dial
+// <port>" joins stdin and stdout to a TCP port on the workspace's loopback. The provider runs it in
+// the workspace through exec, so no image has to carry a shell or cat for the file calls
+// (interface 3, FILE-1), and a workspace with no network is still dialled (DIAL-1).
 package main
 
 import (
@@ -33,7 +35,7 @@ func main() {
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	if len(args) != 2 {
-		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir>")
+		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir> | dial <port>")
 		return exitFailure
 	}
 	var err error
@@ -44,6 +46,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		err = writeFile(args[1], in)
 	case "install":
 		err = install(args[1])
+	case "dial":
+		err = dial(args[1], in, out)
 	default:
 		err = fmt.Errorf("unknown command %q", args[0])
 	}

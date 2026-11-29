@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-claude-code build build-images toolchain-image proto generate ci hooks conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon
+.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto generate ci hooks conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -218,6 +218,31 @@ test-podworkspace:
 	POD_WORKSPACE_KUBECONFIG=$(PODWORKSPACE_KUBECONFIG) POD_WORKSPACE_NAMESPACE=$(PODWORKSPACE_NAMESPACE) \
 		POD_WORKSPACE_CONFORMANCE_IMAGE=$$conformance POD_WORKSPACE_HELPER_IMAGE=$$helper POD_WORKSPACE_EGRESS=true \
 		go test -tags conformance -count=1 -timeout 30m -v ./pkg/podworkspace/ -run TestConformance
+
+# The container workspace provider's conformance run (api/workspace/v1alpha1/conformance)
+# against the host's own engine, Docker or Podman: CONTAINER_CLI builds and
+# pushes the two images to a registry on loopback, whose digests the engine
+# resolves from its own store, and CONTAINER_WORKSPACE_HOST names the engine's
+# socket where the environment's is not the one (podman's, for instance). The
+# conformance image is built for this run only and no release carries it
+# (build/conformance.Dockerfile). Egress and snapshots are false, so the suite
+# skips their cases as Capabilities says. It is not part of `make ci`: it builds
+# two images and takes minutes.
+CONTAINER_CLI ?= docker
+CONTAINERWORKSPACE_REGISTRY ?= garam-bot-containerworkspace-registry
+CONTAINERWORKSPACE_REGISTRY_PORT ?= 5002
+
+test-containerworkspace:
+	@$(CONTAINER_CLI) inspect $(CONTAINERWORKSPACE_REGISTRY) >/dev/null 2>&1 || $(CONTAINER_CLI) run -d --restart=always -p 127.0.0.1:$(CONTAINERWORKSPACE_REGISTRY_PORT):5000 --name $(CONTAINERWORKSPACE_REGISTRY) docker.io/library/registry:2
+	$(BUILD_ENV) $(CONTAINER_CLI) build -f build/conformance.Dockerfile -t localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/conformance:test .
+	$(BUILD_ENV) $(CONTAINER_CLI) build -f $(WORKSPACEFILE_DOCKERFILE) -t localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/workspacefile:test .
+	@$(CONTAINER_CLI) push -q localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/conformance:test >/dev/null && $(CONTAINER_CLI) push -q localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/workspacefile:test >/dev/null
+	@conformance=$$($(CONTAINER_CLI) inspect --format '{{index .RepoDigests 0}}' localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/conformance:test) && \
+	helper=$$($(CONTAINER_CLI) inspect --format '{{index .RepoDigests 0}}' localhost:$(CONTAINERWORKSPACE_REGISTRY_PORT)/workspacefile:test) && \
+	root=$$($(CONTAINER_CLI) inspect --format '{{index .RepoDigests 0}}' docker.io/library/registry:2) && \
+	echo "conformance image $$conformance, helper image $$helper, root image $$root" && \
+	CONTAINER_WORKSPACE_CONFORMANCE_IMAGE=$$conformance CONTAINER_WORKSPACE_HELPER_IMAGE=$$helper CONTAINER_WORKSPACE_ROOT_IMAGE=$$root \
+		go test -tags conformance -count=1 -timeout 30m -v ./pkg/containerworkspace/
 
 # The claude-code adapter's conformance run (api/agent/v1alpha1/conformance)
 # against the built claude-code image, with the real Claude Code CLI in it. The
