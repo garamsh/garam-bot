@@ -13,7 +13,7 @@ Registration and identity are built, in `cmd/connector` and `internal/clusteride
   - **The manager** reconciles garam-bot's interface-1 objects into workloads. It needs no garam connection.
   - **The connector**, `cmd/connector`, holds the cluster's identity and is the only program that talks to garam. It also serves every Bot's workspace (ADR 0099), so the cluster mode that works without garam is the chart with garam off, not with the connector off: the connector then registers nothing and serves the workspaces alone.
   - **They meet only through the Kubernetes API.**
-- **The Bot reconciler is built from the Agent workload code** ([ADR 0098](adr/0098-build-the-bot-reconciler-on-the-restricted-pod-and-pull-policy-alone-and-keep-the-fence-and-claims-with-the-agent.md)). What the two share today, the restricted Pod and the pull policy, is `internal/workload`. The writer fence and the claims stay with the Agent until a Bot holds state. One Bot is one StatefulSet of one, whose runtime reads that Bot from a mounted file.
+- **The Bot reconciler builds on `internal/workload`**, the restricted Pod and the pull policy ([ADR 0098](adr/0098-build-the-bot-reconciler-on-the-restricted-pod-and-pull-policy-alone-and-keep-the-fence-and-claims-with-the-agent.md)). The `Agent` it was built from is removed, with its writer fence and claims ([ADR 0102](adr/0102-remove-the-agent-kind-the-control-service-and-the-managers-garam-identity.md)). One Bot is one StatefulSet of one, whose runtime reads that Bot from a mounted file.
 - **What the manager builds for a Bot**, in a namespace whose claim names its release, every object controlled by the Bot:
   - a ServiceAccount of the Bot's name, with no rights and no token mounted but the connector's;
   - the Bot file, the ConfigMap `<bot>-bot`;
@@ -26,8 +26,7 @@ Registration and identity are built, in `cmd/connector` and `internal/clusteride
   - **With no `--connector-url`**, which the chart gives only where the connector is on, a Bot gets no trust copy, no projected token and no connector flags, waits for no trust, and runs with no workspace.
 - **A Bot's `Running` condition** is read off its Pod's runtime container: `True` while it is ready, and otherwise the reason its termination message names, `Starting`, `WaitingForConnectorTrust`, which every Bot waits in while the connector has published no trust, or `WaitingForGaramRoot`, which a garam-owned Bot given its mailbox waits in while the release holds no garam root. In a namespace not claimed for its release the manager writes nothing and logs once per Bot why.
 - **Interface 1's kinds are garam-bot's interface.** Their Go types come from garam-bot's `api/declaration/v1alpha1`, and no second API group is scaffolded under `api/`, so `stack-kubebuilder.md` §1's single-group rule holds for this project's own APIs (garam-bot#1254).
-- **The manager starts a reconciler for each kind the cluster serves**, found by discovery at start. The chart installs no `Agent` CRD, so the chart's manager runs no `Agent` reconciler. No mode flag is added. Where `--control-address` is set, a missing `Agent` kind fails the start.
-- **The control-service path is not part of the chart.** `internal/desired`, the `Agent` refresher, the `Agent` kind and the control service stay as `agent.md` and `control.md` describe them, and do not run in a user's cluster.
+- **The manager starts the Bot reconciler where the cluster serves `Bot`**, found by discovery at start. No mode flag is added. The manager holds no garam identity and calls no garam route (ADR 0102).
 
 ### The connection
 
@@ -262,7 +261,6 @@ These are obligations on `garamsh/garam`, for that repository to decide and buil
 
 ## Open questions
 
-- **How the manager and the control service reach garam without an issued key.** Asked in `configuration.md` §Open questions, which describes those two processes' keys.
 - **A cluster-owned bot's garam identity.** Does it get a GRN and tokens, and on whose authority?
 - **Adoption.** An explicit action that moves an object between `garam` and the cluster as owner.
 - **Several bots in one pod.** The 11-21 decision's one pod per organization, with a process per bot, waits for a garam-bot runtime that runs several bots. This goal runs one Bot per StatefulSet.

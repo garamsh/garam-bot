@@ -64,7 +64,7 @@ linters:
       # changed, and then so does its entry here.
       - linters:
           - modernize
-        path: ^(internal/(controller|desired|garam)|tests/control)/
+        path: ^internal/controller/
         text: '^(embedlit|stringscut|errorsastype):'
     paths:
       - third_party$

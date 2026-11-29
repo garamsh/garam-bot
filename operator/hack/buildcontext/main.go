@@ -39,7 +39,7 @@ func main() {
 }
 
 // run checks every file the packages under root embed against root's ignore file, and answers the
-// exit code: 0 when each is in the build context, 1 otherwise.
+// exit code: 0 when each is in the build context, or none is embedded, and 1 otherwise.
 func run(root string, out, errOut io.Writer) int {
 	files, packages, err := embeddedFiles(root)
 	if err != nil {
@@ -47,8 +47,8 @@ func run(root string, out, errOut io.Writer) int {
 		return 1
 	}
 	if len(files) == 0 {
-		_, _ = fmt.Fprintln(errOut, "build context: no package embeds a file, so nothing was checked")
-		return 1
+		_, _ = fmt.Fprintln(out, "build context: no package embeds a file, so the build context can leave none out")
+		return 0
 	}
 	raw, err := os.ReadFile(filepath.Join(root, ignoreFile))
 	if err != nil {

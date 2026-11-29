@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,4 +30,16 @@ func TestExcluded_NamesAnEmbeddedFileTheIgnoreFileLeavesOut(t *testing.T) {
 	missing, err = excluded(after, []embedded{migration, source})
 	require.NoError(t, err)
 	assert.Empty(t, missing)
+}
+
+func TestRun_PassesAModuleThatEmbedsNothing(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/none\n\ngo 1.22\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ignoreFile), []byte("**\n!**/*.go\n"), 0o600))
+
+	var out, errOut bytes.Buffer
+	assert.Equal(t, 0, run(root, &out, &errOut), errOut.String())
+	assert.Contains(t, out.String(), "no package embeds a file")
+	assert.Empty(t, errOut.String())
 }

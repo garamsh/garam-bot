@@ -1,8 +1,7 @@
 name: operator release
 
 # Publishes a release: the manager's image to garam-bot/operator-manager, the
-# control service's to garam-bot/operator-control, the connector's to
-# garam-bot/operator-connector, the model gateway's to
+# connector's to garam-bot/operator-connector, the model gateway's to
 # garam-bot/operator-model-gateway and the tool proxy's to
 # garam-bot/operator-tool-proxy (garam-bot ADR 0041), each tagged with the version
 # its git tag names without the operator/v, from an operator/v0.1.0-dev.N,
@@ -55,7 +54,7 @@ jobs:
       # steps below walk, so a new image is one more word here. Each name must
       # also be one `make build-images` builds, since a name with no local image
       # fails at `docker tag` before anything is pushed.
-      OPERATOR_IMAGES: manager control connector model-gateway tool-proxy
+      OPERATOR_IMAGES: manager connector model-gateway tool-proxy
     permissions:
       # A job's block replaces the workflow's rather than adding to it, so the read
       # the checkout needs is written here beside the federated push credential:

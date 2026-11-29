@@ -1,16 +1,13 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"maps"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -30,22 +27,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
-	agentv1alpha1 "github.com/garamsh/garam-bot/operator/api/v1alpha1"
 	"github.com/garamsh/garam-bot/operator/internal/controller"
-	"github.com/garamsh/garam-bot/operator/internal/desired"
-	"github.com/garamsh/garam-bot/operator/internal/desired/credential"
-	"github.com/garamsh/garam-bot/operator/internal/desired/placement"
-	"github.com/garamsh/garam-bot/operator/internal/desired/renderer"
-	"github.com/garamsh/garam-bot/operator/internal/desired/self"
-	"github.com/garamsh/garam-bot/operator/internal/garam"
-	"github.com/garamsh/garam-bot/operator/internal/garam/constructor"
-	"github.com/garamsh/garam-bot/operator/internal/machinetoken"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -54,29 +41,9 @@ var (
 	setupLog = ctrl.Log.WithName("setup")
 )
 
-// podNamespaceVariable names the environment variable the manager's Pod carries
-// its own namespace in. It is where the agents it constructs are built.
-const podNamespaceVariable = "POD_NAMESPACE"
-
-// podNameVariable names the environment variable the manager's Pod carries its
-// own name in. The image report reads the image the manager runs off that Pod.
-const podNameVariable = "POD_NAME"
-
-// garamTokenPath is garam's exchangeClientAssertion route on the listener
-// garam-address names.
-const garamTokenPath = "/oauth/token"
-
-// garamIdentityPath is garam's getIdentity route, which the source of a token
-// garam accepts calls to observe that token's acceptance (ADR 0075).
-const garamIdentityPath = "/identity"
-
-// garamExchangeTimeout bounds one exchange of a client assertion for a token.
-const garamExchangeTimeout = 30 * time.Second
-
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
-	utilruntime.Must(agentv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(botv1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
@@ -90,10 +57,6 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
-	var garamAddress, garamTrustFile, garamIssuer string
-	var garamKeys machinetoken.Files
-	var controlAddress, controlTrustFile, controlGRN string
-	var agentImage, agentCopyImage, agentWorkspaceImage, agentAdapterImage string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -112,54 +75,6 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
-	flag.StringVar(&garamAddress, "garam-address", "",
-		"The host and port of garam's machine listener, where the tokens of every agent this operator builds "+
-			"are minted and which their adapters reach. Required where control-address is set.")
-	flag.StringVar(&garamKeys.PrivateKey, "garam-private-key-file", "",
-		"The file holding the private key garam issued this operator, as PKCS#8 PEM. It is read at every "+
-			"exchange, so a key replaced in it signs the next one. Required where control-address is set.")
-	flag.StringVar(&garamKeys.ClientID, "garam-client-id-file", "",
-		"The file holding this operator's GRN, the clientId garam answered beside its key. "+
-			"Required where control-address is set.")
-	flag.StringVar(&garamKeys.TokenURL, "garam-token-url-file", "",
-		"The file holding the tokenUrl garam answered beside this operator's key, which every assertion names "+
-			"as its audience. Required where control-address is set.")
-	flag.StringVar(&garamTrustFile, "garam-trust-file", "",
-		"The file holding what garam's machine listener is verified against: garam's server root.")
-	flag.StringVar(&garamIssuer, "garam-issuer", "",
-		"garam's machine issuer, exactly its machine.issuer, rendered byte for byte. Where it is set, every "+
-			"agent whose Pod carries the adapter accepts messages that issuer signs, fetching its keys from "+
-			"garam-address. Unset renders no issuer, and the agent's image must accept keys-ca-file before it is "+
-			"set (ADR 0071).")
-	flag.StringVar(&controlAddress, "control-address", "",
-		"The host and port of the control service's API listener, which this operator pulls the desired state "+
-			"of the agents it controls from. It is the only source of the agents this operator builds: unset "+
-			"builds none.")
-	flag.StringVar(&controlTrustFile, "control-trust-file", "",
-		"The file holding the root the control service's serving certificate is verified against. "+
-			"Required where control-address is set.")
-	flag.StringVar(&controlGRN, "control-grn", "",
-		"The control service's operator GRN, which the token this operator presents to it is minted for. "+
-			"Required where control-address is set.")
-	flag.StringVar(&agentImage, "agent-image", "",
-		"The container image every agent this operator constructs runs. It has no default: name the image "+
-			"and the tag or digest explicitly. Every container of an agent's Pod is pulled at every start, so "+
-			"an image no registry serves cannot be run. Required where control-address is set.")
-	flag.StringVar(&agentCopyImage, "agent-copy-image", "",
-		"The image the init containers of an agent's Pod run to write its config file and make its outbox, "+
-			"and the image a memory move's copy and verification Jobs run. It needs a shell, install, cp, "+
-			"sha256sum, flock, stat and find, and nothing of the agent. Name it by digest, so every node runs "+
-			"one build. It has no default, and is required wherever the Agent kind is served.")
-	flag.StringVar(&agentWorkspaceImage, "agent-workspace-image", "",
-		"The image every agent's Pod runs its workspace container from: the process serving the files an "+
-			"agent reads and writes and the commands it runs. It needs a shell, and the agent's own image "+
-			"does not carry one. Unset builds agents' Pods carrying no workspace at all, which is an agent "+
-			"that starts and reports itself available and fails every file and exec call.")
-	flag.StringVar(&agentAdapterImage, "agent-adapter-image", "",
-		"The image garam's adapter runs from, as a sidecar beside every agent this operator constructed: "+
-			"garam's own image, whose adapter subcommand carries messages between garam and the agent. "+
-			"It is built only where garam-address and control-address are set too. Unset builds agents' Pods "+
-			"carrying no adapter, which is an agent garam delivers no message to.")
 	var bots botOptions
 	flag.StringVar(&bots.image, "bot-image", "",
 		"The garam-bot runtime image every Bot's Pod runs, by digest. Required wherever the Bot kind is served.")
@@ -280,12 +195,7 @@ func main() {
 		setupLog.Error(err, "Failed to read the kinds the API server serves")
 		os.Exit(1)
 	}
-	setupLog.Info("Kinds served", "agent", served.agent, "bot", served.bot)
-	if controlAddress != "" && !served.agent {
-		setupLog.Error(errors.New("the Agent kind is not served"),
-			"Failed to configure the control path: control-address is set")
-		os.Exit(1)
-	}
+	setupLog.Info("Kinds served", "bot", served.bot)
 
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:                 scheme,
@@ -320,188 +230,7 @@ func main() {
 		setupLog.Info("Started the reconciler", "controller", "bot")
 	}
 
-	// Every agent's Pod carries the init container this image runs, so an
-	// operator without one builds no workload at all. Refusing to start says so
-	// once, where a workload built without it would say nothing until its
-	// reader refused the credential.
-	if served.agent && agentCopyImage == "" {
-		setupLog.Error(errors.New("agent-copy-image is required"),
-			"Failed to configure the workload an Agent is built into")
-		os.Exit(1)
-	}
-
-	// Unset is a deployment that has decided nothing rather than one that is
-	// misconfigured, so it is said once here and nothing is built for it. An
-	// agent built with no workspace starts and reports itself available, so
-	// this line is the whole of the notice.
-	if served.agent && agentWorkspaceImage == "" {
-		setupLog.Info("Building agents with no workspace: agent-workspace-image is unset, " +
-			"so their file and exec tools will fail on a connection error")
-	}
-
-	// Said once, as the workspace's absence is: an agent built with no adapter
-	// starts and reports itself available, and garam reaches it by no route.
-	if served.agent && (agentAdapterImage == "" || garamAddress == "" || controlAddress == "") {
-		setupLog.Info("Building agents with no adapter: agent-adapter-image, garam-address or control-address " +
-			"is unset, so garam delivers them no message")
-	}
-
-	if served.agent && garamIssuer != "" && (agentAdapterImage == "" || garamAddress == "" || controlAddress == "") {
-		setupLog.Info("Rendering no issuer: garam-issuer is set, but agents are built with no adapter to sign "+
-			"their messages", "issuer", garamIssuer)
-	}
-
-	if !served.agent {
-		setupLog.Info("Starting no Agent reconciler: the Agent kind is not served")
-	} else if err := (&controller.AgentReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		APIReader:      mgr.GetAPIReader(),
-		CopyImage:      agentCopyImage,
-		WorkspaceImage: agentWorkspaceImage,
-		AdapterImage:   agentAdapterImage,
-		GaramAddress:   garamAddress,
-		GaramIssuer:    garamIssuer,
-
-		ControlAddress:  controlAddress,
-		ControlRootFile: controlTrustFile,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Failed to create controller", "controller", "agent")
-		os.Exit(1)
-	} else {
-		setupLog.Info("Started the reconciler", "controller", "agent")
-	}
 	// +kubebuilder:scaffold:builder
-
-	if controlAddress != "" &&
-		(garamAddress == "" || garamTrustFile == "" || garamKeys.PrivateKey == "" || garamKeys.ClientID == "" ||
-			garamKeys.TokenURL == "") {
-		setupLog.Error(errors.New("garam-address, garam-trust-file, garam-private-key-file, garam-client-id-file "+
-			"and garam-token-url-file are all required where control-address is set"),
-			"Failed to configure this operator's garam identity")
-		os.Exit(1)
-	}
-	var garamTLS *tls.Config
-	if controlAddress != "" {
-		garamTLS, err = garam.ServerTLS(garamTrustFile)
-		if err != nil {
-			setupLog.Error(err, "Failed to configure the connection to garam")
-			os.Exit(1)
-		}
-	}
-	// tokenSource exchanges this operator's assertions at garam for a token
-	// minted for audience, garam's own where it is empty (ADR 0072). The leader
-	// keeps it exchanging, calling getIdentity under garam's own token, and the
-	// manager is not ready while every exchange and call under it has failed for
-	// longer than the bound (ADR 0075).
-	tokenSource := func(audience, label string) *machinetoken.Source {
-		identityURL := ""
-		if audience == "" {
-			identityURL = "https://" + garamAddress + garamIdentityPath
-		}
-		source := machinetoken.NewSource(machinetoken.Config{
-			Endpoint:    "https://" + garamAddress + garamTokenPath,
-			IdentityURL: identityURL,
-			Identity:    garamKeys,
-			Audience:    audience,
-			HTTP: &http.Client{Timeout: garamExchangeTimeout,
-				Transport: &http.Transport{TLSClientConfig: garamTLS}},
-			Failed: garam.ExchangeFailed(ctrl.Log.WithName("garam"), label),
-		})
-		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-			source.Keep(ctx)
-			return nil
-		})); err != nil {
-			setupLog.Error(err, "Failed to keep a garam token", "audience", label)
-			os.Exit(1)
-		}
-		if err := mgr.AddReadyzCheck(label+"-authentication", func(*http.Request) error {
-			return source.Check()
-		}); err != nil {
-			setupLog.Error(err, "Failed to set up the authentication check", "audience", label)
-			os.Exit(1)
-		}
-		return source
-	}
-
-	if controlAddress != "" {
-		// This operator is the controller its own GRN names. It presents a token
-		// garam minted for the control service, which has garam prove it on each
-		// request; only the root the control service is verified against is the
-		// control's (ADR 0043, ADR 0072).
-		if controlGRN == "" {
-			setupLog.Error(errors.New("control-grn is required where control-address is set"),
-				"Failed to configure the connection to the control service")
-			os.Exit(1)
-		}
-		controlTLS, err := garam.ServerTLS(controlTrustFile)
-		if err != nil {
-			setupLog.Error(err, "Failed to configure the connection to the control service")
-			os.Exit(1)
-		}
-		namespace := os.Getenv(podNamespaceVariable)
-		if namespace == "" {
-			setupLog.Error(errors.New(podNamespaceVariable+" is unset"),
-				"Failed to name the namespace this operator writes in")
-			os.Exit(1)
-		}
-		if agentImage == "" {
-			setupLog.Error(errors.New("agent-image is required where control-address is set"),
-				"Failed to render agents")
-			os.Exit(1)
-		}
-		controlClient := desired.NewClient(controlAddress, &machinetoken.Transport{
-			Source:         tokenSource(controlGRN, "control"),
-			Base:           &http.Transport{TLSClientConfig: controlTLS},
-			ClientIDHeader: desired.ControllerHeader,
-		})
-		puller := desired.NewPuller(controlClient, renderer.NewAgent(mgr.GetClient(), namespace, agentImage))
-		if err := mgr.Add(puller); err != nil {
-			setupLog.Error(err, "Failed to add the desired-state puller", "address", controlAddress)
-			os.Exit(1)
-		}
-		// Every agent this operator holds has its tokens minted and kept current
-		// here, its control token for the control service's GRN (ADR 0073).
-		garamClient := garam.NewClient(garamAddress, &machinetoken.Transport{
-			Source: tokenSource("", "garam"),
-			Base:   &http.Transport{TLSClientConfig: garamTLS},
-		})
-		refresher := garam.NewRefresher(garamClient,
-			constructor.NewTokens(mgr.GetClient(), mgr.GetScheme(), namespace), controlGRN)
-		if err := mgr.Add(refresher); err != nil {
-			setupLog.Error(err, "Failed to add the token refresher", "address", garamAddress)
-			os.Exit(1)
-		}
-		// A managed agent's recovery is prepared from a request persisted here
-		// first, and its new lineage recorded on the agent's credential, where the
-		// refresher mints the agent's tokens again (#300, ADR 0073).
-		recoverer := desired.NewRecoverer(controlClient,
-			credential.NewSecrets(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetScheme(), namespace))
-		puller.OfferRecoveriesTo(recoverer)
-		if err := mgr.Add(recoverer); err != nil {
-			setupLog.Error(err, "Failed to add the managed-credential recoverer", "address", controlAddress)
-			os.Exit(1)
-		}
-		// Each managed agent's placement is registered with the control service
-		// (#212, #218).
-		registrar := desired.NewRegistrar(controlClient,
-			placement.NewPods(mgr.GetClient(), mgr.GetAPIReader(), namespace))
-		if err := mgr.Add(registrar); err != nil {
-			setupLog.Error(err, "Failed to add the placement registrar", "address", controlAddress)
-			os.Exit(1)
-		}
-		// The images this operator runs are reported to the control service once
-		// it starts (ADR 0074).
-		reporter := desired.NewImageReporter(controlClient,
-			self.NewPod(mgr.GetAPIReader(), namespace, os.Getenv(podNameVariable)),
-			desired.ConfiguredImages(agentImage, agentAdapterImage, agentCopyImage, agentWorkspaceImage))
-		if err := mgr.Add(reporter); err != nil {
-			setupLog.Error(err, "Failed to add the image reporter", "address", controlAddress)
-			os.Exit(1)
-		}
-	} else {
-		setupLog.Info("Building no agents and pulling no desired state: control-address is unset")
-	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "Failed to set up health check")
@@ -521,11 +250,10 @@ func main() {
 
 // served is which of the kinds the manager reconciles the API server serves.
 type served struct {
-	agent bool
-	bot   bool
+	bot bool
 }
 
-// servedKinds asks the API server's discovery which of Agent and Bot it serves.
+// servedKinds asks the API server's discovery whether it serves the Bot.
 func servedKinds(config *rest.Config) (served, error) {
 	discoveryClient, err := discovery.NewDiscoveryClientForConfig(config)
 	if err != nil {
@@ -547,9 +275,6 @@ func servedKinds(config *rest.Config) (served, error) {
 		return false, nil
 	}
 	var found served
-	if found.agent, err = serves(agentv1alpha1.GroupVersion.String(), "Agent"); err != nil {
-		return served{}, err
-	}
 	if found.bot, err = serves(botv1.GroupVersion.String(), "Bot"); err != nil {
 		return served{}, err
 	}

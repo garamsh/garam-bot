@@ -8,14 +8,4 @@ layout:
 - go.kubebuilder.io/v4
 projectName: garam-bot-operator
 repo: github.com/garamsh/garam-bot/operator
-resources:
-- api:
-    crdVersion: v1
-    namespaced: true
-  controller: true
-  domain: garam.sh
-  group: agent
-  kind: Agent
-  path: github.com/garamsh/garam-bot/operator/api/v1alpha1
-  version: v1alpha1
 version: "3"

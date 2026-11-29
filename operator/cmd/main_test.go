@@ -25,7 +25,7 @@ import (
 
 // TestServedKinds_FindsTheReconciledKindsTheAPIServerServes runs discovery against an API server that
 // first serves interface 1's group without the Bot, then the Bot too, as the connector chart installs
-// them, and then Agent too.
+// them.
 func TestServedKinds_FindsTheReconciledKindsTheAPIServerServes(t *testing.T) {
 	var bot *apiextensionsv1.CustomResourceDefinition
 	var others []*apiextensionsv1.CustomResourceDefinition
@@ -54,14 +54,11 @@ func TestServedKinds_FindsTheReconciledKindsTheAPIServerServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if found != (served{}) {
-		t.Fatalf("with interface 1's group served without the Bot, found %+v, want neither", found)
+		t.Fatalf("with interface 1's group served without the Bot, found %+v, want none", found)
 	}
 
 	install(t, config, envtest.CRDInstallOptions{CRDs: []*apiextensionsv1.CustomResourceDefinition{bot}})
 	discoverEventually(t, config, served{bot: true}, "with the Bot installed")
-
-	install(t, config, envtest.CRDInstallOptions{Paths: []string{filepath.Join("..", "config", "crd", "bases")}})
-	discoverEventually(t, config, served{agent: true, bot: true}, "with the Agent installed too")
 }
 
 func install(t *testing.T, config *rest.Config, options envtest.CRDInstallOptions) {

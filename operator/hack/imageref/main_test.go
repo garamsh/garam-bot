@@ -10,9 +10,9 @@ import (
 
 const (
 	registry = "486152169996.dkr.ecr.ap-northeast-2.amazonaws.com/"
-	// manager and control are the two images' repositories.
-	manager = registry + "garam-bot/operator-manager"
-	control = registry + "garam-bot/operator-control"
+	// manager and connector are two images' repositories.
+	manager   = registry + "garam-bot/operator-manager"
+	connector = registry + "garam-bot/operator-connector"
 	// workflows is the prefix GITHUB_WORKFLOW_REF carries for every workflow of this repository.
 	workflows = "garamsh/garam-bot/.github/workflows/"
 	// releaseRun is GITHUB_WORKFLOW_REF in operator-release.yml's run for the tag operator/v0.1.0-dev.5.
@@ -26,7 +26,7 @@ func releaseRunFor(version string) string {
 
 func TestCheck_AcceptsEachReleaseFormOnlyInTheReleaseWorkflowsRunForThatVersion(t *testing.T) {
 	for _, version := range []string{"0.1.0-dev.5", "0.1.0-dev.12", "0.1.0-rc.1", "0.1.0"} {
-		for _, repository := range []string{manager, control} {
+		for _, repository := range []string{manager, connector} {
 			verdict, err := check(repository+":"+version, releaseRunFor(version))
 			require.NoError(t, err, version)
 			assert.Contains(t, verdict, "a release")
@@ -76,7 +76,7 @@ func TestCheck_RefusesTagsNearTheReleaseFormsEvenInTheirOwnRun(t *testing.T) {
 }
 
 func TestCheck_AcceptsADevelopmentImageOnlyUnderItsTwelveHexHashAlone(t *testing.T) {
-	for _, repository := range []string{manager, control} {
+	for _, repository := range []string{manager, connector} {
 		verdict, err := check(repository+":abc123def456", "")
 		require.NoError(t, err)
 		assert.Contains(t, verdict, "a development image")
@@ -84,20 +84,20 @@ func TestCheck_AcceptsADevelopmentImageOnlyUnderItsTwelveHexHashAlone(t *testing
 
 	// Controls: each is one edit away from the tag accepted above.
 	refused := map[string]string{
-		"a dev- tag":      control + ":dev-abc123def456",
-		"a non-hex digit": control + ":abc123def45g",
-		"eleven digits":   control + ":abc123def45",
-		"thirteen digits": control + ":abc123def4567",
-		"upper case":      control + ":ABC123DEF456",
-		"a moving tag":    control + ":latest",
-		"a v in front":    control + ":v0.1.0-dev.5",
-		"no tag":          control,
+		"a dev- tag":      connector + ":dev-abc123def456",
+		"a non-hex digit": connector + ":abc123def45g",
+		"eleven digits":   connector + ":abc123def45",
+		"thirteen digits": connector + ":abc123def4567",
+		"upper case":      connector + ":ABC123DEF456",
+		"a moving tag":    connector + ":latest",
+		"a v in front":    connector + ":v0.1.0-dev.5",
+		"no tag":          connector,
 	}
 	for name, ref := range refused {
 		t.Run(name, func(t *testing.T) {
 			_, err := check(ref, "")
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "garam-bot/operator-control:<12-hex commit hash> instead")
+			assert.Contains(t, err.Error(), "garam-bot/operator-connector:<12-hex commit hash> instead")
 			assert.Contains(t, err.Error(), "ADR 0078")
 		})
 	}

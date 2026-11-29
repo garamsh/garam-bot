@@ -1,6 +1,6 @@
 # ADR 0048: Serve the agent's activation and runtime status from an execution domain, under the contract garam owns
 
-> Status: accepted
+> Status: superseded by ADR-0102
 > Date: 2026-10-05
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
