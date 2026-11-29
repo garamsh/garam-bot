@@ -1,6 +1,6 @@
 # Bot token v1alpha1 conformance
 
-The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, REN-1 to REN-3 are the client's, and no suite holds them yet (`README.md` §Open questions). PROOF-2, EXCH-1, BOT-2 and TOK-1 name what the server sends garam and answers from it, which only a server that reaches garam shows: the reference server mints its own tokens, and `operator/internal/bottoken`'s tests hold them for the cluster's connector. CRED-2's workload binding and BOT-1's resolution from what the place applied need a place that runs workloads and applies declarations; the fixture names neither, and `operator/internal/bottoken` and `operator/internal/declaration`'s tests hold them for the cluster's connector.
+The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, REN-1 to REN-3 are the client's, held by the client suite below. PROOF-2, EXCH-1, BOT-2 and TOK-1 name what the server sends garam and answers from it, which only a server that reaches garam shows: the reference server mints its own tokens, and `operator/internal/bottoken`'s tests hold them for the cluster's connector. CRED-2's workload binding and BOT-1's resolution from what the place applied need a place that runs workloads and applies declarations; the fixture names neither, and `operator/internal/bottoken` and `operator/internal/declaration`'s tests hold them for the cluster's connector.
 
 ## The suite
 
@@ -34,3 +34,18 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `server/secrets/no-token-in-a-refusal` | SEC-1 |
 
 Every test that refuses carries its control, the same call that is answered, in the same test.
+
+## Client suite
+
+The suite for a client (KEY-1, REN-1 to REN-3) is built under `conformance/client/`, beside the server suite. It is a Go package a client plugs into as a `client.Client` and runs with `client.Run`. It serves the client a connector of its own that asks for a nonce, verifies the proof and answers a script of refusals, and a clock it moves, handed to the client as `Place.Now` and `Place.Sleep`: a wait of a minute takes no time, and the suite reads each wait the client asked for. `client.ReferenceClient` is the reference implementation, and `go test ./bot-token/v1alpha1/conformance/client/` from `api/` runs the suite against it, as part of `make test`.
+
+| Test | Holds |
+|---|---|
+| `client/KEY-1/a-client-makes-a-key-of-its-own...` | KEY-1: a key for each process, the private key never sent |
+| `client/REN-1/a-client-obtains-a-new-token-before-two-thirds...` | REN-1: a renewal within two thirds of `expires_in`, with the process's key kept |
+| `client/REN-1/a-client-keeps-using-the-token-while-the-renewal-fails...` | REN-1: the current token kept while it lives, none once `expires_in` has passed |
+| `client/REN-1/a-client-obtains-a-new-token-at-once...` | REN-1: at once on a 401, and a token not held refuses nothing |
+| `client/REN-2/...` | REN-2: 1 second doubling to 60, reset by a 200, 503 and 401 `invalid_credential` alike |
+| `client/REN-3/...` | REN-3: a Retry-After at least, and at most 60 seconds |
+
+KEY-1's rule that the key is held in memory alone, never written to a file, is not held: the suite sees what a client sends, not what it writes. No production client is bound to the suite yet (`README.md` §Open questions).
