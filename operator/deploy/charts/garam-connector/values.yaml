@@ -201,6 +201,11 @@ toolProxy:
   # and roots. Required where enabled, and refused where it is the release namespace, a watched one, the
   # workspace namespace or the model gateway's.
   namespace: ""
+  # credentialsNamespace holds the Bots' tool Secrets, one per Bot, which the manager writes and the
+  # proxy reads, apart from the proxy's keys and roots, where the manager has no right. The chart renders
+  # it and keeps it on uninstall. Required where enabled, and refused where it is the proxy's namespace,
+  # the release namespace, a watched one, the workspace namespace or the model gateway's.
+  credentialsNamespace: ""
   # replicas share one signing key and one serving certificate. Each holds its own limits, so the
   # proxy admits replicas times each limit in all.
   replicas: 2

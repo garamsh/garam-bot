@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,16 +34,34 @@ func parsed(t *testing.T, args ...string) options {
 	return o
 }
 
-func TestOptions_RefuseAProxyWithNoIssuerNamespaceOrSurfacesApart(t *testing.T) {
-	whole := []string{"--namespace=garam-tool-proxy", "--issuer=garam-system/garam-connector"}
-	require.NoError(t, parsed(t, whole...).check(), "control: the defaults with a namespace and an issuer")
+// whole are the arguments the proxy needs beside its defaults.
+var whole = []string{
+	"--namespace=garam-tool-proxy", "--credentials-namespace=garam-tool-credentials",
+	"--issuer=garam-system/garam-connector", "--own-ranges=10.96.0.0/12",
+}
+
+// without is whole without the argument of the flag named name.
+func without(name string) []string {
+	var args []string
+	for _, arg := range whole {
+		if !strings.HasPrefix(arg, name+"=") {
+			args = append(args, arg)
+		}
+	}
+	return args
+}
+
+func TestOptions_RefuseAProxyWithoutWhatItNeedsOrWithItsSurfacesOrNamespacesTogether(t *testing.T) {
+	require.NoError(t, parsed(t, whole...).check(), "control: the defaults with what the proxy needs")
 	for name, args := range map[string][]string{
-		"no namespace":            {"--issuer=garam-system/garam-connector"},
-		"no issuer":               {"--namespace=garam-tool-proxy"},
-		"an issuer of no account": append(whole, "--issuer=garam-connector"),
-		"an issuer ending in /":   append(whole, "--issuer=garam-system/"),
-		"one address for both":    append(whole, "--listen-address=:8443", "--issue-address=:8443"),
-		"no issue address":        append(whole, "--issue-address="),
+		"no namespace":                     without("--namespace"),
+		"no credentials' namespace":        without("--credentials-namespace"),
+		"no issuer":                        without("--issuer"),
+		"the credentials in its namespace": append(slices.Clone(whole), "--credentials-namespace=garam-tool-proxy"),
+		"an issuer of no account":          append(slices.Clone(whole), "--issuer=garam-connector"),
+		"an issuer ending in /":            append(slices.Clone(whole), "--issuer=garam-system/"),
+		"one address for both":             append(slices.Clone(whole), "--listen-address=:8443", "--issue-address=:8443"),
+		"no issue address":                 append(slices.Clone(whole), "--issue-address="),
 	} {
 		assert.Error(t, parsed(t, args...).check(), name)
 	}

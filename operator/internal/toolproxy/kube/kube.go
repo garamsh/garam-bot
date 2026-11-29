@@ -1,4 +1,4 @@
-// Package kube is the cluster tool proxy's Place over the tool Secrets in its namespace.
+// Package kube is the cluster tool proxy's Place over the tool Secrets in their namespace.
 package kube
 
 import (
@@ -16,9 +16,9 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/toolsecret"
 )
 
-// ToolSecrets reads the tool Secret of a Bot in Namespace, the proxy's own, by its name, for each call:
-// a Bot's whole view at the place is that Secret (operator ADR 0101). It gets Secrets by name and lists
-// none.
+// ToolSecrets reads the tool Secret of a Bot in Namespace, the tool credentials' namespace, by its name,
+// for each call: a Bot's whole view at the place is that Secret (operator ADR 0101). It gets Secrets by
+// name and lists none.
 type ToolSecrets struct {
 	Kube      kubernetes.Interface
 	Namespace string

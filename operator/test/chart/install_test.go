@@ -192,7 +192,7 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 		}
 	})
 
-	It("keeps the gateway's and the proxy's namespaces, keys, serving pairs and roots on uninstall", func() {
+	It("keeps the gateway's and the proxy's namespaces, keys, pairs and roots, and the credentials' namespace", func() {
 		cmd := exec.Command(helm, "uninstall", "fourth", "--namespace", fourthNamespace, "--kubeconfig", kubeconfig)
 		cmd.Env = append(os.Environ(), "HELM_CACHE_HOME="+GinkgoT().TempDir(),
 			"HELM_CONFIG_HOME="+GinkgoT().TempDir(), "HELM_DATA_HOME="+GinkgoT().TempDir())
@@ -209,6 +209,8 @@ var _ = Describe("The connector chart installed into an API server", Ordered, fu
 			To(Succeed())
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: proxyNamespace}, &namespace)).To(Succeed())
 		Expect(namespace.DeletionTimestamp).To(BeNil(), "the proxy's namespace is being deleted")
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: credentialsNamespace}, &namespace)).To(Succeed())
+		Expect(namespace.DeletionTimestamp).To(BeNil(), "the tool credentials' namespace is being deleted")
 		for _, name := range []string{proxySigningSecret, proxyServingSecret} {
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: proxyNamespace, Name: name}, &corev1.Secret{})).
 				To(Succeed(), name)

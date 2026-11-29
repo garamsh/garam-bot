@@ -2,7 +2,7 @@
 // it issues each bot's tool tokens to the connector, and forwards the bots' tool calls to each tool's
 // MCP server with the tool's own credential. It runs apart from the connector and the model gateway, so
 // a tool's credential is in no program that holds the cluster's identity or the provider's key, and it
-// reads each Bot from the tool Secret the manager writes into its namespace.
+// reads each Bot from the tool Secret the manager writes into the tool credentials' namespace.
 package main
 
 import (
@@ -42,6 +42,7 @@ type options struct {
 	issueAddress   string
 	service        string
 	namespace      string
+	credentials    string
 	servingSecret  string
 	trustConfigMap string
 	signingSecret  string
@@ -87,8 +88,9 @@ func (o *options) register(flags *flag.FlagSet) {
 	flags.StringVar(&o.service, "service", "garam-tool-proxy",
 		"The Service in --namespace the workspaces and the connector reach the proxy by. The serving certificate names it.")
 	flags.StringVar(&o.namespace, "namespace", "",
-		"The namespace the proxy runs in, which holds its signing key's and serving Secrets, its trust ConfigMap and "+
-			"the Bots' tool Secrets.")
+		"The namespace the proxy runs in, which holds its signing key's and serving Secrets and its trust ConfigMap.")
+	flags.StringVar(&o.credentials, "credentials-namespace", "",
+		"The namespace of the Bots' tool Secrets, apart from --namespace, which the proxy reads each Bot from by name.")
 	flags.StringVar(&o.servingSecret, "serving-secret", "garam-tool-proxy-serving",
 		"The Secret in --namespace every replica's serving certificate and key are shared in. The chart creates it empty.")
 	flags.StringVar(&o.trustConfigMap, "trust-configmap", "garam-tool-proxy-trust",
@@ -157,7 +159,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	go serving.Run(ctx)
 	_, account, _ := strings.Cut(o.issuer, "/")
 	served, err := proxy.New(proxy.Config{
-		Place:  toolkube.ToolSecrets{Kube: kube, Namespace: o.namespace},
+		Place:  toolkube.ToolSecrets{Kube: kube, Namespace: o.credentials},
 		Keys:   toolproxy.Keys{APIServer: apiServerKeys{botkube.Keys{Kube: kube}}},
 		Pods:   toolproxy.Pods{Pods: credentialkube.Pods{Kube: kube}, ServiceAccount: account},
 		Issuer: issuerSubject(o.issuer), SigningKey: key, Own: o.own, Allowed: o.allowed,
@@ -182,8 +184,10 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 // check refuses options the proxy cannot serve under.
 func (o options) check() error {
 	switch {
-	case o.namespace == "" || o.service == "" || o.issuer == "":
-		return errors.New("--namespace, --service and --issuer are required")
+	case o.namespace == "" || o.credentials == "" || o.service == "" || o.issuer == "":
+		return errors.New("--namespace, --credentials-namespace, --service and --issuer are required")
+	case o.credentials == o.namespace:
+		return errors.New("--credentials-namespace is apart from --namespace, where the proxy's keys and roots are")
 	case strings.Count(o.issuer, "/") != 1 || strings.HasPrefix(o.issuer, "/") || strings.HasSuffix(o.issuer, "/"):
 		return errors.New("--issuer is a ServiceAccount, as <namespace>/<name>")
 	case o.address == "" || o.issueAddress == "" || o.address == o.issueAddress:

@@ -241,7 +241,10 @@ proxy, so workspaces.pod.toolProxyURL, which names another, is refused. Its name
 the release, a watched, the workspace or the model gateway's namespace is would give another program
 rights over the tools' credentials, the proxy's keys or its roots. So is a watched release namespace,
 where the manager could run a Pod as the connector and take its credential. A cluster that enforces no
-NetworkPolicy would leave both surfaces open to every Pod, and is refused too.
+NetworkPolicy would leave both surfaces open to every Pod, and is refused too. The Bots' tool Secrets
+are in toolProxy.credentialsNamespace, apart from the proxy's keys and roots, so the manager, which
+writes them, holds no right where those are. It is refused where it is the proxy's namespace or one of
+those its own is refused as.
 */}}
 {{- define "garam-connector.toolProxyOn" -}}
 {{- if .Values.toolProxy.enabled -}}
@@ -261,6 +264,10 @@ NetworkPolicy would leave both surfaces open to every Pod, and is refused too.
 {{- fail (printf "toolProxy.namespace %s is the release namespace, a watched one, the workspace namespace or the model gateway's" $namespace) -}}
 {{- else if has .Release.Namespace $watched -}}
 {{- fail "toolProxy.enabled needs watchNamespaces that leave out the release namespace: the manager could run a Pod there as the connector and take its credential" -}}
+{{- else if not .Values.toolProxy.credentialsNamespace -}}
+{{- fail "toolProxy.credentialsNamespace is required where toolProxy is enabled: the Bots' tool Secrets are in a namespace of their own" -}}
+{{- else if has .Values.toolProxy.credentialsNamespace (append $taken $namespace) -}}
+{{- fail (printf "toolProxy.credentialsNamespace %s is the proxy's namespace, the release namespace, a watched one, the workspace namespace or the model gateway's" .Values.toolProxy.credentialsNamespace) -}}
 {{- else if not .Values.workspaces.pod.enforcesNetworkPolicy -}}
 {{- fail "toolProxy.enabled needs workspaces.pod.enforcesNetworkPolicy: the proxy's NetworkPolicy keeps its surfaces to the connector and the workspaces" -}}
 {{- end -}}

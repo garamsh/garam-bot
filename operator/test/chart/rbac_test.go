@@ -162,7 +162,8 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 		switch resource {
 		case "secrets":
 			switch {
-			case key == proxyNamespace+"/"+proxyName && fmt.Sprint(rule.Verbs) == "[get]" && len(rule.ResourceNames) == 0:
+			case key == credentialsNamespace+"/"+proxyName+"-credentials" && fmt.Sprint(rule.Verbs) == "[get]" &&
+				len(rule.ResourceNames) == 0:
 				// The proxy reads each Bot's tool Secret, named by the Bot's UID, which RBAC cannot name
 				// ahead (ADR 0101).
 			case namespace != releaseNamespace && namespace != gatewayNamespace && namespace != proxyNamespace:

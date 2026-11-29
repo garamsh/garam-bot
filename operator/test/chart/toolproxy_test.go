@@ -24,18 +24,21 @@ var proxyImage = "example.com/garam-bot/operator-tool-proxy:0123456789ab@sha256:
 var proxyValues = append(slices.DeleteFunc(slices.Clone(workspaceValues), func(arg string) bool {
 	return strings.HasPrefix(arg, "--set=workspaces.pod.toolProxyURL=")
 }), "--set=toolProxy.enabled=true", "--set=toolProxy.namespace="+proxyNamespace,
-	"--set=images.toolProxy="+proxyImage, "--set-json=toolProxy.ownRanges=[\"10.96.0.0/12\",\"10.244.0.0/16\"]")
+	"--set=toolProxy.credentialsNamespace="+credentialsNamespace, "--set=images.toolProxy="+proxyImage,
+	"--set-json=toolProxy.ownRanges=[\"10.96.0.0/12\",\"10.244.0.0/16\"]")
 
 const (
 	// proxyNamespace is proxyValues's tool proxy namespace.
-	proxyNamespace     = "garam-tool-proxy"
-	proxyName          = releaseName + "-tool-proxy"
-	proxyService       = "garam-tool-proxy"
-	proxySigningSecret = "garam-tool-proxy-signing-key"
-	proxyServingSecret = "garam-tool-proxy-serving"
-	proxyTrust         = "garam-tool-proxy-trust"
-	proxyPort          = 8443
-	proxyIssuePort     = 8444
+	proxyNamespace = "garam-tool-proxy"
+	// credentialsNamespace is proxyValues's namespace of the Bots' tool Secrets.
+	credentialsNamespace = "garam-tool-credentials"
+	proxyName            = releaseName + "-tool-proxy"
+	proxyService         = "garam-tool-proxy"
+	proxySigningSecret   = "garam-tool-proxy-signing-key"
+	proxyServingSecret   = "garam-tool-proxy-serving"
+	proxyTrust           = "garam-tool-proxy-trust"
+	proxyPort            = 8443
+	proxyIssuePort       = 8444
 )
 
 // httpsPort is the name of the proxy's tool surface port, which its probes reach.
@@ -66,13 +69,17 @@ func proxyArgs(t *testing.T, objects []unstructured.Unstructured) []string {
 
 func TestChart_RunsTheToolProxyInANamespaceOfItsOwn(t *testing.T) {
 	on := render(t, proxyValues...)
-	namespace := named[corev1.Namespace](t, on, "Namespace", "", proxyNamespace)
-	if got := namespace.Labels["pod-security.kubernetes.io/enforce"] + " " +
-		namespace.Annotations["helm.sh/resource-policy"]; got != "restricted keep" {
-		t.Errorf("the proxy's Namespace = %+v, want PodSecurity restricted, kept on uninstall", namespace.ObjectMeta)
+	for _, name := range []string{proxyNamespace, credentialsNamespace} {
+		namespace := named[corev1.Namespace](t, on, "Namespace", "", name)
+		if got := namespace.Labels["pod-security.kubernetes.io/enforce"] + " " +
+			namespace.Annotations["helm.sh/resource-policy"]; got != "restricted keep" {
+			t.Errorf("the Namespace %s = %+v, want PodSecurity restricted, kept on uninstall", name, namespace.ObjectMeta)
+		}
 	}
 	elsewhere := []string{
 		"Namespace /" + proxyNamespace,
+		"Role " + credentialsNamespace + "/" + proxyName + "-credentials",
+		"RoleBinding " + credentialsNamespace + "/" + proxyName + "-credentials",
 		"Role " + releaseNamespace + "/" + proxyName + "-pods",
 		"RoleBinding " + releaseNamespace + "/" + proxyName + "-pods",
 		"NetworkPolicy " + workspaceNamespace + "/" + releaseName + "-workspaces-tool-proxy",
@@ -115,6 +122,7 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 		fmt.Sprintf("--listen-address=:%d", proxyPort),
 		fmt.Sprintf("--issue-address=:%d", proxyIssuePort),
 		"--namespace=" + proxyNamespace,
+		"--credentials-namespace=" + credentialsNamespace,
 		"--service=" + proxyService,
 		"--serving-secret=" + proxyServingSecret,
 		"--trust-configmap=" + proxyTrust,
@@ -189,12 +197,13 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 	all := roles(t, on)
 	want := map[string][]string{
 		proxyNamespace + "/" + proxyName: {
-			"secrets get []",
+			"secrets get [" + proxySigningSecret + " " + proxyServingSecret + "]",
 			"secrets update [" + proxySigningSecret + " " + proxyServingSecret + "]",
 			"configmaps get [" + proxyTrust + "]",
 			"configmaps update [" + proxyTrust + "]",
 		},
-		releaseNamespace + "/" + proxyName + "-pods": {"pods get []"},
+		credentialsNamespace + "/" + proxyName + "-credentials": {"secrets get []"},
+		releaseNamespace + "/" + proxyName + "-pods":            {"pods get []"},
 	}
 	for key, rights := range want {
 		role, ok := all[key]
@@ -207,8 +216,9 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 		}
 	}
 	for key := range all {
-		if _, ok := want[key]; !ok && strings.HasPrefix(key, proxyNamespace+"/") {
-			t.Errorf("Role %s is rendered in the proxy's namespace", key)
+		if _, ok := want[key]; !ok && (strings.HasPrefix(key, proxyNamespace+"/") ||
+			strings.HasPrefix(key, credentialsNamespace+"/")) {
+			t.Errorf("Role %s is rendered in the proxy's namespaces", key)
 		}
 	}
 	bindings := map[string]string{}
@@ -306,6 +316,16 @@ func TestChart_AdmitsTheConnectorAndThePodWorkspacesToTheProxyAlone(t *testing.T
 // proxyOverlapRefusal is the chart's refusal of a proxy namespace another's is.
 const proxyOverlapRefusal = "is the release namespace, a watched one, the workspace namespace or the model gateway's"
 
+// credentialsOverlapRefusal is the chart's refusal of a tool credentials' namespace another's is.
+const credentialsOverlapRefusal = "is the proxy's namespace, the release namespace, a watched one, the workspace " +
+	"namespace or the model gateway's"
+
+// gatewayIn are the values that run the chart's model gateway in namespace, beside the proxy.
+func gatewayIn(namespace string) []string {
+	return []string{"--set=modelGateway.enabled=true", "--set=modelGateway.namespace=" + namespace,
+		"--set=images.modelGateway=" + gatewayImage, "--set=workspaces.pod.modelGatewayURL="}
+}
+
 func TestChart_RefusesAnIncompleteToolProxy(t *testing.T) {
 	if _, err := template(t, proxyValues...); err != nil {
 		t.Fatalf("control: helm template with the proxy on: %v", err)
@@ -354,9 +374,32 @@ func TestChart_RefusesAnIncompleteToolProxy(t *testing.T) {
 			proxyOverlapRefusal,
 		},
 		"in the model gateway's namespace": {
-			[]string{"--set=modelGateway.enabled=true", "--set=modelGateway.namespace=" + proxyNamespace,
-				"--set=images.modelGateway=" + gatewayImage, "--set=workspaces.pod.modelGatewayURL="},
+			gatewayIn(proxyNamespace),
 			proxyOverlapRefusal,
+		},
+		"without its credentials' namespace": {
+			[]string{"--set=toolProxy.credentialsNamespace="},
+			"toolProxy.credentialsNamespace is required",
+		},
+		"with its credentials in its own namespace": {
+			[]string{"--set=toolProxy.credentialsNamespace=" + proxyNamespace},
+			credentialsOverlapRefusal,
+		},
+		"with its credentials in the release namespace": {
+			[]string{"--set=toolProxy.credentialsNamespace=" + releaseNamespace},
+			credentialsOverlapRefusal,
+		},
+		"with its credentials in a watched namespace": {
+			[]string{"--set=toolProxy.credentialsNamespace=game-team"},
+			credentialsOverlapRefusal,
+		},
+		"with its credentials in the workspace namespace": {
+			[]string{"--set=toolProxy.credentialsNamespace=" + workspaceNamespace},
+			credentialsOverlapRefusal,
+		},
+		"with its credentials in the model gateway's namespace": {
+			gatewayIn(credentialsNamespace),
+			credentialsOverlapRefusal,
 		},
 		"where the release namespace is watched, as by default": {
 			[]string{releaseNamespaceAlone},

@@ -3,6 +3,7 @@
 {{- $selector := dict "root" . "program" "tool-proxy" -}}
 {{- $connector := dict "root" . "program" "connector" -}}
 {{- $namespace := $p.namespace -}}
+{{- $credentials := $p.credentialsNamespace -}}
 # Interface 8's tool proxy, which the Pod workspaces call their tools through with their tool tokens and
 # the connector obtains those tokens from (operator ADR 0101). It runs in a namespace of its own, apart
 # from the connector, the manager and the model gateway, so a tool's credential, its signing key and the
@@ -13,6 +14,20 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+    bot.garam.sh/tool-proxy-release: {{ printf "%s.%s" .Release.Namespace .Release.Name }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    helm.sh/resource-policy: keep
+---
+# The Bots' tool Secrets, one per Bot, which the manager writes and the proxy reads (ADR 0101). They are
+# apart from the proxy's keys and roots, so the right that writes them reaches neither. It runs no Pod,
+# and is kept on uninstall with the Secrets in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $credentials }}
   labels:
     {{- include "garam-connector.labels" . | nindent 4 }}
     bot.garam.sh/tool-proxy-release: {{ printf "%s.%s" .Release.Namespace .Release.Name }}
@@ -63,9 +78,7 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
 ---
-# The proxy's rights in its namespace: its three objects above, each by name, and a read of every
-# Secret, as each Bot's tool Secret is named by the Bot's UID, which RBAC cannot name ahead. The
-# namespace holds nothing but the proxy's own objects and the tool Secrets (ADR 0101).
+# The proxy's rights in its namespace: its three objects above, each by name (ADR 0101).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -76,13 +89,10 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [secrets]
     resourceNames:
       - {{ include "garam-connector.toolProxySigningSecret" . }}
       - {{ include "garam-connector.toolProxyServingSecret" . }}
-    verbs: [update]
+    verbs: [get, update]
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [{{ include "garam-connector.toolProxyTrustConfigMap" . }}]
@@ -99,6 +109,36 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ .Release.Name }}-tool-proxy
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-tool-proxy
+    namespace: {{ $namespace }}
+---
+# The proxy's one right where the tool Secrets are: a read of every Secret, as each Bot's is named by the
+# Bot's UID, which RBAC cannot name ahead. The namespace holds nothing but the tool Secrets (ADR 0101).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-tool-proxy-credentials
 subjects:
   - kind: ServiceAccount
     name: {{ .Release.Name }}-tool-proxy
@@ -164,6 +204,7 @@ spec:
             - --listen-address=:{{ include "garam-connector.toolProxyPort" . }}
             - --issue-address=:{{ include "garam-connector.toolProxyIssuePort" . }}
             - --namespace={{ $namespace }}
+            - --credentials-namespace={{ $credentials }}
             - --service={{ include "garam-connector.toolProxyService" . }}
             - --serving-secret={{ include "garam-connector.toolProxyServingSecret" . }}
             - --trust-configmap={{ include "garam-connector.toolProxyTrustConfigMap" . }}
