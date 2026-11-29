@@ -71,7 +71,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
    - The chart refuses the proxy where the release namespace is watched, since the manager could then run a Pod there as the connector.
    - The chart refuses the proxy where `workspaces.pod.enforcesNetworkPolicy` is false.
 
-   `test/chart` checks, in every render it makes with the proxy on, that no Role but the proxy's own is rendered in either of its namespaces and that no Role grants a workload's creation in the release namespace.
+   `test/chart` checks, in every render it makes with the proxy on, that no Role but the proxy's own is rendered in either of its namespaces, that every RoleBinding there binds a Role of the chart's to the proxy's ServiceAccount alone, and that no Role grants a workload's creation in the release namespace.
 
 ## Consequences
 

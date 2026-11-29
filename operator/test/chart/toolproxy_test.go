@@ -234,19 +234,36 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 	}
 }
 
-// TestChart_GivesNoProgramButTheProxyARightInItsNamespace checks what ADR 0101 holds: with the proxy
-// on, every tool credential lies in its namespace, so no Role but the proxy's own is rendered there,
-// none grants Secrets there, and none in the release namespace lets a workload be made there, which
-// could run as the connector and take its credential.
-func TestChart_GivesNoProgramButTheProxyARightInItsNamespace(t *testing.T) {
+// TestChart_GivesNoProgramButTheProxyARightInItsNamespaces checks what ADR 0101 holds: with the proxy
+// on, its keys and roots lie in its namespace and the tool credentials in theirs, so no Role but the
+// proxy's own is rendered in either, every RoleBinding there binds a Role of the chart's to the proxy's
+// ServiceAccount alone, and no Role in the release namespace lets a workload be made there, which could
+// run as the connector and take its credential.
+func TestChart_GivesNoProgramButTheProxyARightInItsNamespaces(t *testing.T) {
 	for name, args := range valueSets {
 		if !slices.Contains(args, "--set=toolProxy.enabled=true") {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
-			for key, role := range roles(t, render(t, args...)) {
-				if role.Namespace == proxyNamespace && role.Name != proxyName {
-					t.Errorf("Role %s grants %v in the proxy's namespace", key, describedRights(role.Rules))
+			rendered := render(t, args...)
+			proxys := map[string]string{proxyNamespace: proxyName, credentialsNamespace: proxyName + "-credentials"}
+			all := roles(t, rendered)
+			for _, binding := range typed[rbacv1.RoleBinding](t, rendered, "RoleBinding") {
+				own, ok := proxys[binding.Namespace]
+				if !ok {
+					continue
+				}
+				_, chartRole := all[binding.Namespace+"/"+binding.RoleRef.Name]
+				subject := rbacv1.Subject{Kind: "ServiceAccount", Name: proxyName, Namespace: proxyNamespace}
+				if binding.RoleRef.Kind != "Role" || binding.RoleRef.Name != own || !chartRole ||
+					len(binding.Subjects) != 1 || binding.Subjects[0] != subject {
+					t.Errorf("RoleBinding %s/%s binds %+v to %+v, want the chart's Role %s to the proxy's ServiceAccount alone",
+						binding.Namespace, binding.Name, binding.RoleRef, binding.Subjects, own)
+				}
+			}
+			for key, role := range all {
+				if own, ok := proxys[role.Namespace]; ok && role.Name != own {
+					t.Errorf("Role %s grants %v in the proxy's namespaces", key, describedRights(role.Rules))
 				}
 				for _, rule := range role.Rules {
 					made := slices.ContainsFunc(rule.Resources, func(resource string) bool {
