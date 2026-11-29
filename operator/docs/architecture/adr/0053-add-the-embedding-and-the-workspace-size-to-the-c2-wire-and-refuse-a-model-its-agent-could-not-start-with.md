@@ -1,6 +1,6 @@
 # ADR 0053: Add the embedding and the workspace size to the C2 wire, and refuse at the control service a model its agent could not start with
 
-> Status: accepted
+> Status: superseded by ADR-0102
 > Date: 2026-10-06
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

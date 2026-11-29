@@ -1,6 +1,6 @@
 # garam-bot-operator
 
-Runs agents in a Kubernetes cluster for our own platform: a control service holds each agent's desired definition, and a manager reconciles it into a workload.
+Runs bots in a Kubernetes cluster: a manager reconciles each `Bot` into a workload, and the connector, the model gateway and the tool proxy serve it.
 
 ## Contents
 - Scope
@@ -14,31 +14,26 @@ Runs agents in a Kubernetes cluster for our own platform: a control service hold
 
 ## Scope
 
-This project runs only on our own system. It is not a product customers install, and nothing in this file is install instructions for one. BYO operator is on hold, and the code keeps the seams that would allow it ([ADR 0079](docs/architecture/adr/0079-run-only-on-our-own-system-and-keep-the-seams-that-allow-a-bring-your-own-operator.md)).
+This project runs only on our own system. It is not a product customers install, and nothing in this file is install instructions for one. BYO operator is on hold ([ADR 0079](docs/architecture/adr/0079-run-only-on-our-own-system-and-keep-the-seams-that-allow-a-bring-your-own-operator.md)), and the seams it kept are removed ([ADR 0102](docs/architecture/adr/0102-remove-the-agent-kind-the-control-service-and-the-managers-garam-identity.md)). The connector chart is the exception: users install it (`docs/architecture/connector.md`).
 
 ## What it does
 
-The repository builds two binaries:
+The repository builds four binaries:
 
 | Binary | Code | What it does |
 |---|---|---|
-| Manager | `cmd/main.go`, `internal/desired/`, `internal/controller/` | Pulls each agent's desired state from the control service, renders it into an `Agent`, and reconciles that `Agent` into a StatefulSet in the cluster |
-| Control service | `cmd/control/main.go`, `internal/definition/`, `internal/console/`, `internal/distribution/`, `internal/execution/` | Holds each agent's desired definition in its own PostgreSQL store, and serves the console's routes, the controllers' routes and the agents' routes over it |
+| Manager | `cmd/main.go`, `internal/controller/`, `internal/workload/` | Reconciles each `Bot` into a StatefulSet of one in the cluster |
+| Connector | `cmd/connector/` | Holds the cluster's identity, syncs declarations with `garam`, and serves every Bot's workspace |
+| Model gateway | `cmd/model-gateway/` | Serves the bots' model calls |
+| Tool proxy | `cmd/tool-proxy/` | Serves the bots' tools |
 
-`docs/architecture/agent.md` and `docs/architecture/control.md` are the record of each.
+`docs/architecture/connector.md` is the record of the manager and the connector. The manager holds no `garam` identity and calls no `garam` route; the connector is the only program that talks to `garam`.
 
-Both binaries depend on `garam`. Each authenticates to it under a key `garam` issued, and exchanges that key for a token (`internal/machinetoken/`, [ADR 0072](docs/architecture/adr/0072-authenticate-the-manager-and-the-control-service-to-garam-with-their-own-private-keys.md)):
-
-- **The manager** calls `garam`'s machine listener at `--garam-address`, and the control service at `--control-address`, presenting a token to each (`cmd/main.go`).
-- **The control service** calls `garam`'s machine listener at `--garam-machine-url`, presenting its own token (`cmd/control/main.go`, `internal/garammachine/`).
-
-It is not the agent. The in-house agent it was built for, of the `sherlock` type, was removed by root ADR 0040, and its type goes with it (`garamsh/garam-bot#1330`).
+It is not the agent. The in-house agent it was built for, of the `sherlock` type, was removed by root ADR 0040, and its `Agent` kind by [ADR 0102](docs/architecture/adr/0102-remove-the-agent-kind-the-control-service-and-the-managers-garam-identity.md).
 
 ## Status
 
-The manager builds agents only from the control service's feed, and with `--control-address` unset it builds none ([ADR 0077](docs/architecture/adr/0077-build-agents-only-from-the-control-services-feed-and-remove-the-legacy-path-and-the-cut-over.md)). A hand-written `Agent` is reconciled too, for development and bring-up only: it has no GRN, so `garam` does not see it (`docs/architecture/agent.md`).
-
-`api/v1alpha1/` holds the `Agent` types and `config/crd/bases/` the CRD they generate. `internal/controller/` reconciles an `Agent` into a StatefulSet it owns and records the outcome on the Agent's `Synced` condition, which `kubectl get agents` prints.
+The manager reconciles `Bot`, interface 1 (`bot.garam.sh`), whose Go types come from garam-bot's `api/declaration/v1alpha1`. This module defines no API kind of its own. `internal/controller/` reconciles a `Bot` into a StatefulSet it owns and records the outcome on the Bot's `Running` condition.
 
 ## Images
 
@@ -47,7 +42,6 @@ Each image is published to one repository, holding its release and development i
 | Image | Dockerfile | Repository |
 |---|---|---|
 | Manager | `Dockerfile` | `garam-bot/operator-manager` |
-| Control service | `build/control.Dockerfile` | `garam-bot/operator-control` |
 | Connector | `build/connector.Dockerfile` | `garam-bot/operator-connector` |
 | Model gateway | `build/model-gateway.Dockerfile` | `garam-bot/operator-model-gateway` |
 | Tool proxy | `build/tool-proxy.Dockerfile` | `garam-bot/operator-tool-proxy` |
@@ -67,22 +61,21 @@ The Makefile downloads controller-gen, kustomize, setup-envtest, and golangci-li
 
 `make ci` runs the whole check set — module tidiness, the lint configuration, lint, format, test, build, the image build context, and the action pins. An untidy `go.mod` or `go.sum` fails it first, with the fix named: run `go mod tidy` and commit what it changes. It is what CI invokes, and what to run before pushing. `make help` lists every target.
 
-End-to-end tests need Docker and a cluster and are not part of that set: `make test-e2e` runs the control service's suite against a PostgreSQL container and a real garam at `GARAM_REVISION` (`make test-e2e-control` alone), then creates a Kind cluster, runs the manager's, and tears it down. garam's files are copied out of its private test image in ECR, pinned by digest, which needs an ECR login that can pull it. Where that login is not available, `make garam-e2e-from-source test-e2e-control` builds them from `garamsh/garam` instead, with git credentials that can read it.
+End-to-end tests need Docker and a cluster and are not part of that set: `make test-e2e` creates a Kind cluster, runs the manager's suite against it, and tears it down.
 
 CI runs neither on `dev`: a pull request into `dev` gets no automated check, and both run only on the promotion of `dev` to `main`. So run `make ci` and `make test-e2e` before pushing, and report what ran in the pull request — that report is what a reviewer reads. `docs/architecture/integration.md` states which checks run where.
 
 ## Running the operator
 
-These commands are for a contributor working against a development cluster. Our own deployment is not made from them: the manager's values and the control service's manifests belong to the environment repository (`docs/architecture/configuration.md`, `docs/architecture/delivery.md`).
+These commands are for a contributor working against a development cluster. Our own deployment is not made from them: the manager's values belong to the environment repository (`docs/architecture/configuration.md`, `docs/architecture/delivery.md`).
 
 Against the cluster in the current kubecontext, with the manager on your machine:
 
 ```sh
-make install                                        # apply the CRDs
-go run ./cmd/main.go --agent-copy-image=<image>     # run the manager locally
+go run ./cmd/main.go     # run the manager locally
 ```
 
-`make run AGENT_COPY_IMAGE=<image>` runs the same program after the code generators, `fmt` and `vet`, and without that value it stops and says what to pass. With `--control-address` unset, as here, the manager builds no agents and reconciles only a hand-written `Agent`.
+`make run` runs the same program after the code generators, `fmt` and `vet`. Where the cluster serves `Bot`, the manager also needs `--bot-image`, `--release-namespace` and `--release-name`, and stops saying so without them.
 
 The manager deployed into the cluster instead:
 
@@ -93,7 +86,7 @@ make deploy IMG=<registry>/<repository>:<tag>
 
 `docker-push` runs `make verify-image-ref` first, which, outside a release run, refuses a reference under `garam-bot/operator-<image>` unless its tag is a 12-hex commit hash. `make build-installer IMG=<image>` writes a single applyable YAML to `dist/install.yaml`. `docs/architecture/delivery.md` states the procedure for publishing a development image.
 
-The control service has no deploy target here. `make docker-build-control CONTROL_IMG=<image>` builds its image, and `make build` builds `bin/manager` and `bin/control`. It needs `CONTROL_DATABASE_URL` and the flags `go run ./cmd/control --help` lists, and `docs/architecture/control.md` states what each is for.
+`make build` builds `bin/manager`, `bin/connector`, `bin/model-gateway` and `bin/tool-proxy`.
 
 ## Rules
 
