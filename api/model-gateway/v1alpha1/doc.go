@@ -1,7 +1,7 @@
 // Package v1alpha1 is version v1alpha1 of garam-bot's model gateway interface, interface 5: the protocol
 // by which a workspace's harness calls a model through its place's gateway with a short-lived token, and
 // by which the place's issuer obtains that token for a bot. These are its names, bounds and bodies.
-// README.md beside this file is the normative specification.
+// README.md beside this file is the normative specification, and openapi.yaml its wire form.
 package v1alpha1
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).

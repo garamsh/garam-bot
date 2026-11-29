@@ -1,0 +1,135 @@
+# The wire schemas of tool-proxy v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of proxy.go and doc.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: tool-proxy
+  version: v1alpha1
+  description: "The tool proxy in two surfaces: the issue surface, where an issuer asks for a tool token for a bot and a tool, and the tool surface, where the harness calls the tool's MCP server through the proxy with that token (T-2)."
+servers:
+  - url: "{base}"
+    description: The base URL of the surface a call is to, which the place gives its issuer for the issue surface and the bot's tool URL names for the tool surface.
+    variables:
+      base:
+        default: https://tool-proxy.example
+paths:
+  /tool-proxy/v1alpha1/tool-tokens:
+    post:
+      operationId: issueToolToken
+      summary: A tool token for a bot and one of its tools (ISS-2).
+      security: [{ credential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToolToken" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Retry" }
+  /tool-proxy/v1alpha1/tools/{tool}:
+    parameters:
+      - name: tool
+        in: path
+        required: true
+        description: The tool's name as the bot declares it (CALL-1).
+        schema: { type: string, minLength: 1, maxLength: 63 }
+    post:
+      operationId: callTool
+      summary: A message to the tool's MCP server, passed through as MCP's Streamable HTTP transport (CALL-3).
+      security: [{ toolToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { description: "MCP's own JSON-RPC message, passed on as it is." }
+      responses:
+        "default": { $ref: "#/components/responses/ToolAnswer" }
+    get:
+      operationId: listenTool
+      summary: The tool's MCP event stream, passed through (CALL-3).
+      security: [{ toolToken: [] }]
+      responses:
+        "default": { $ref: "#/components/responses/ToolAnswer" }
+    delete:
+      operationId: endToolSession
+      summary: End the tool's MCP session, passed through (CALL-3).
+      security: [{ toolToken: [] }]
+      responses:
+        "default": { $ref: "#/components/responses/ToolAnswer" }
+components:
+  securitySchemes:
+    credential:
+      type: http
+      scheme: bearer
+      description: The issuer's credential, of the audience garam-tool-proxy alone, at most an hour long (ISS-1).
+    toolToken:
+      type: http
+      scheme: bearer
+      description: A ToolToken's token, for this tool alone (CALL-2).
+  responses:
+    Error:
+      description: A refusal.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Retry:
+      description: A refusal that may carry Retry-After, after which the caller tries again.
+      headers:
+        Retry-After:
+          required: false
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    ToolAnswer:
+      description: "The tool server's own answer, in its status, body and headers (CALL-3), or the proxy's refusal as ErrorBody: 401 invalid_token, 403 forbidden, 404 not_found, 405 invalid, 413 too_large, 429 or 503 temporarily_unavailable, 502 bad_gateway."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+        text/event-stream:
+          schema: { description: The tool server's own stream. }
+  schemas:
+    TokenRequest:
+      type: object
+      required: [namespace, name, uid, tool]
+      properties:
+        namespace: { type: string, minLength: 1, maxLength: 253 }
+        name: { type: string, minLength: 1, maxLength: 253 }
+        uid: { type: string, minLength: 1, maxLength: 253 }
+        tool: { type: string, minLength: 1, maxLength: 63, description: The tool's name as the bot declares it. }
+        subject: { type: string, description: "For a federated tool, the bot's own token issued for the tool's audience, which the proxy exchanges at the tool's issuer (FED-1)." }
+    ToolToken:
+      type: object
+      required: [token, expiresIn]
+      properties:
+        token: { type: string, description: Opaque to every party but the proxy. }
+        expiresIn: { type: integer, minimum: 1, maximum: 3600, description: The seconds the token lives. }
+    ExchangeAnswer:
+      type: object
+      description: "A federated tool's issuer's answer to the proxy's token exchange (RFC 8693). The proxy calls it and does not serve it (FED-1)."
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string }
+        expires_in: { type: integer }
+    Code:
+      type: string
+      enum: [invalid, invalid_credential, invalid_token, forbidden, not_found, unknown_tool, unsupported, exchange_failed, bad_gateway, too_large, temporarily_unavailable]
+      description: Names a refusal. A caller keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        error_description: { type: string }

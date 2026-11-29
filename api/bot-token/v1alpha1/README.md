@@ -1,6 +1,6 @@
 # Bot token v1alpha1
 
-The normative specification of garam-bot's interface 6, the bot token, at version `v1alpha1`: the protocol by which a bot's process obtains its garam token from its execution place's connector. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The conformance tests are `conformance.md` beside this file.
+The normative specification of garam-bot's interface 6, the bot token, at version `v1alpha1`: the protocol by which a bot's process obtains its garam token from its execution place's connector. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The schemas are `openapi.yaml` beside this file. The conformance tests are `conformance.md` beside this file.
 
 ## Contents
 - Scope and implementations

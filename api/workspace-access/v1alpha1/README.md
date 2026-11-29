@@ -1,6 +1,6 @@
 # Workspace access v1alpha1
 
-The normative specification of garam-bot's interface 7, workspace access, at version `v1alpha1`: the protocol by which a bot's process acquires its workspace from its execution place's connector, writes the workspace's token files, dials its agent's adapter, and obtains the session's model and tool tokens. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The conformance tests are `conformance.md` beside this file.
+The normative specification of garam-bot's interface 7, workspace access, at version `v1alpha1`: the protocol by which a bot's process acquires its workspace from its execution place's connector, writes the workspace's token files, dials its agent's adapter, and obtains the session's model and tool tokens. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The schemas are `openapi.yaml` beside this file. The conformance tests are `conformance.md` beside this file.
 
 ## Contents
 - Scope and implementations

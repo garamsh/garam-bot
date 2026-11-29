@@ -11,6 +11,9 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - `README.md`, the normative specification, with numbered requirements, its compatibility rules and its open questions;
   - `conformance.md`, each requirement mapped to the tests of it;
   - the schemas and Go types the specification names, and the conformance harness an implementation plugs into.
+- **An HTTP interface's schemas are an `openapi.yaml` beside its `README.md`,** OpenAPI 3.1, normative for shapes where the README is normative for behaviour: interfaces 2, 5, 6, 7 and 8 have one, as interface 4 does. An implementation in another language generates from it.
+  - **A test in the interface's package holds it to the Go types** (`openapi_test.go`, through `api/internal/openapicheck`, which `make test` runs). It compares the members of each object and which are required, the kind of each member, each enumeration against the Go constants, the method and path of each operation against the Go path constants, and that every `$ref` resolves, and it fails a schema no Go type is held to. It does not compare a status, a header or a bound: those stay in the README.
+  - **A change to a shape changes both,** or the test fails. A file that only restates what the Go types already say is no release of its own.
 - **Interface 1, the declaration spec, is `api/declaration/v1alpha1/`:** Bot, Workspace, WorkspaceClass and BotPool in the group `bot.garam.sh`, all namespaced (ADR 0032).
   - The CustomResourceDefinitions in `crds/` are generated from the Go types by `make generate`, which fails where that moved a committed file.
   - Its two implementations are an API server serving `crds/` and `manifest.Parse`, the file form, which validates against `crds/`'s schemas. `make test` runs the admission suite against both.

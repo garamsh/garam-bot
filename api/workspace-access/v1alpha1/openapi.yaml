@@ -1,0 +1,262 @@
+# The wire schemas of workspace-access v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of access.go and doc.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: workspace-access
+  version: v1alpha1
+  description: The place's server through which a bot's process acquires its workspace, writes files into it, dials its adapter and obtains session tokens.
+servers:
+  - url: "{base}"
+    variables:
+      base:
+        default: https://place.example
+paths:
+  /workspace-access/v1alpha1/workspaces/{attachment}:
+    parameters:
+      - $ref: "#/components/parameters/Attachment"
+      - $ref: "#/components/parameters/Proof"
+    put:
+      operationId: acquireWorkspace
+      summary: Acquire the attachment's workspace, creating or starting it, with no body (WS-1).
+      security: [{ credential: [] }]
+      responses:
+        "200":
+          description: The workspace. While its phase is pending the answer carries Retry-After (WS-3).
+          headers:
+            Retry-After:
+              required: false
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Retry" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+    get:
+      operationId: getWorkspace
+      summary: Read the attachment's workspace, creating nothing (WS-2).
+      security: [{ credential: [] }]
+      responses:
+        "200":
+          description: The workspace. While its phase is pending the answer carries Retry-After (WS-3).
+          headers:
+            Retry-After:
+              required: false
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+  /workspace-access/v1alpha1/workspaces/{attachment}/files:
+    parameters:
+      - $ref: "#/components/parameters/Attachment"
+      - $ref: "#/components/parameters/Proof"
+    put:
+      operationId: writeFiles
+      summary: Write files under /run/garam-bot/ in the workspace, each whole, in order (FILE-1).
+      security: [{ credential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Files" }
+      responses:
+        "204":
+          description: Every file is written.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Retry" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+  /workspace-access/v1alpha1/workspaces/{attachment}/dial:
+    parameters:
+      - $ref: "#/components/parameters/Attachment"
+      - $ref: "#/components/parameters/Proof"
+    get:
+      operationId: dialAdapter
+      summary: Upgrade the connection to a byte stream to the adapter's port, over HTTP/1.1 alone (DIAL-1).
+      security: [{ credential: [] }]
+      parameters:
+        - name: Connection
+          in: header
+          required: true
+          schema: { type: string, const: Upgrade }
+        - name: Upgrade
+          in: header
+          required: true
+          schema: { type: string, const: workspace-access-dial/v1alpha1 }
+      responses:
+        "101":
+          description: The dial is open, and the connection carries the adapter's bytes both ways.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Retry" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+  /workspace-access/v1alpha1/workspaces/{attachment}/session-tokens:
+    parameters:
+      - $ref: "#/components/parameters/Attachment"
+      - $ref: "#/components/parameters/Proof"
+    post:
+      operationId: issueSessionTokens
+      summary: The model's and each tool's session token for the bot (TOK-1).
+      security: [{ credential: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokensRequest" }
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionTokens" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+components:
+  securitySchemes:
+    credential:
+      type: http
+      scheme: bearer
+      description: A place credential naming the bot, of this interface's own audience, read again for each request (CRED-1).
+  parameters:
+    Attachment:
+      name: attachment
+      in: path
+      required: true
+      description: The name of the attachment the bot declares (interface 1).
+      schema: { type: string, minLength: 1 }
+    Proof:
+      name: DPoP
+      in: header
+      required: true
+      description: A DPoP proof (RFC 9449) for this request, signed with the key pinned to the instance (PROOF-1, PIN-1).
+      schema: { type: string }
+  responses:
+    Error:
+      description: A refusal.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Unauthorized:
+      description: A refusal that carries the DPoP challenge (PROOF-1).
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Retry:
+      description: A refusal that may carry Retry-After, after which the client tries again.
+      headers:
+        Retry-After:
+          required: false
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+  schemas:
+    Phase:
+      type: string
+      enum: [pending, running, stopping, stopped, failed, unknown]
+      description: "Interface 3's phase of a workspace. A client reads a phase it does not know as unknown (VER-2)."
+    Workspace:
+      type: object
+      required: [attachment, phase, model, tools]
+      properties:
+        attachment: { type: string, description: "The attachment's name." }
+        phase: { $ref: "#/components/schemas/Phase" }
+        reason: { type: string, description: "Why it is pending, failed or unknown, and empty otherwise." }
+        model: { $ref: "#/components/schemas/Model" }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/Tool" }
+          description: One per tool the bot may use. A tool the place holds unavailable is absent.
+    Model:
+      type: object
+      required: [baseUrl]
+      properties:
+        baseUrl: { type: string, description: "The model gateway this workspace reaches." }
+        trust: { type: string, maxLength: 16384, description: "The PEM CERTIFICATE blocks the gateway's certificate chains to, where the system roots do not verify it (TRUST-1)." }
+    Tool:
+      type: object
+      required: [name, url]
+      properties:
+        name: { type: string }
+        url: { type: string, description: The tool's MCP URL, at the tool proxy this workspace reaches. }
+        trust: { type: string, maxLength: 16384, description: "The PEM CERTIFICATE blocks the tool proxy's certificate chains to (TRUST-1)." }
+        federated: { $ref: "#/components/schemas/Federated" }
+    Federated:
+      type: object
+      required: [audience]
+      properties:
+        audience: { type: string, description: "The audience the bot's own token for this tool is issued for, which TOK-1's subject carries." }
+    Files:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: { $ref: "#/components/schemas/File" }
+    File:
+      type: object
+      required: [path, content]
+      properties:
+        path: { type: string, description: A clean path below /run/garam-bot/ (FILE-1). }
+        content: { type: string, format: byte, description: "The file's whole content, base64. All content of a body is at most 64 KiB." }
+    TokensRequest:
+      type: object
+      properties:
+        subjects:
+          type: object
+          description: For each tool WS-1's answer names federated, the bot's own token issued for that tool's audience (TOK-1).
+          additionalProperties: { type: string }
+    SessionTokens:
+      type: object
+      required: [model, tools]
+      properties:
+        model: { $ref: "#/components/schemas/Token" }
+        tools:
+          type: object
+          description: Keyed by each tool name of WS-1's answer.
+          additionalProperties: { $ref: "#/components/schemas/Token" }
+    Token:
+      type: object
+      required: [token, expiresIn]
+      properties:
+        token: { type: string }
+        expiresIn: { type: integer, minimum: 1, maximum: 3600, description: The seconds the token lives. }
+    Code:
+      type: string
+      enum: [invalid, invalid_credential, invalid_dpop_proof, invalid_key, unknown_bot, not_found, not_running, deleting, unsupported, waiting_for_gateway, temporarily_unavailable]
+      description: Names a refusal. A client keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        error_description: { type: string }
+        path: { type: string, description: "The path of the file a write failed at, the files before it staying written (FILE-1)." }
