@@ -206,6 +206,37 @@ subjects:
     name: {{ .Release.Name }}-connector
     namespace: {{ .Release.Namespace }}
 ---
+# The manager's rights where the tool Secrets are: it writes each Bot's tool Secret and tool catalog,
+# named by the Bot's UID, which RBAC cannot name ahead, and lists and deletes those of a removed Bot
+# (operator ADR 0101 decisions 2 and 4, ADR 0105). The namespace holds nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-manager-tool-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [get, list, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-manager-tool-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-manager-tool-credentials
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-manager
+    namespace: {{ .Release.Namespace }}
+---
 # The proxy's one right in the release namespace: a read of the Pods its issuer's credentials are bound
 # to, the connector's, live (ISS-1). RBAC cannot narrow it by name, as a Pod's is not known.
 apiVersion: rbac.authorization.k8s.io/v1

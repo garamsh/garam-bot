@@ -56,8 +56,8 @@ The kubebuilder scaffold writes the manager's code into paths it names, and the 
 - **What the two replicated services share sits below both, and is no domain:**
   - **`internal/replicaserving`:** one serving pair every replica shares, replaced by a successor published to a trust ConfigMap first, and one signing key written once and read by every replica. `SigningKeys`, `ServingStore` and `TrustStore` have one implementation each, in `internal/replicaserving/kube`, each of which gets and updates one object the chart creates empty and creates none. The trust ConfigMap publishes no bundle over one of a later generation of the shared state. Its key, `TrustKey`, is named there once, for the service that writes it and the connector that reads it.
   - **`internal/issuercredential`:** the API server's keys and Pods, which both read for ISS-1, and the model gateway's `Verifier`.
-  - **`internal/toolsecret`:** the form of a Bot's tool Secret, its name, labels and data, for the proxy that reads it and the manager that will write it (ADR 0101 decision 2).
-  - **`internal/toolcatalog`:** the form of a Bot's tool catalog, its name and data, which names the tools the place holds available and holds no value, for the connector that reads it and the manager that will write it ([ADR 0103](adr/0103-obtain-each-bots-tool-tokens-at-the-connector-from-the-charts-tool-proxy-over-a-catalog-of-its-tools-that-holds-no-credential.md)).
+  - **`internal/toolsecret`:** the form of a Bot's tool Secret, its name, labels and data, for the proxy that reads it and the manager that writes it (ADR 0101 decision 2).
+  - **`internal/toolcatalog`:** the form of a Bot's tool catalog, its name and data, which names the tools the place holds available and holds no value, for the connector that reads it and the manager that writes it ([ADR 0103](adr/0103-obtain-each-bots-tool-tokens-at-the-connector-from-the-charts-tool-proxy-over-a-catalog-of-its-tools-that-holds-no-credential.md)).
 
 ### A new domain
 

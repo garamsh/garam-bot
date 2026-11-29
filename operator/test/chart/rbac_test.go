@@ -32,32 +32,65 @@ func rights(rules []rbacv1.PolicyRule) []right {
 	return all
 }
 
-// generated are the manager's rights as the kubebuilder markers generate them: config/rbac's
-// ClusterRole and its leader-election Role, which the chart narrows to Roles.
+// generated are the manager's rights as config/rbac states them, which the chart narrows to Roles:
+// the ClusterRole its kubebuilder markers generate, its leader-election Role, and the tool copy's
+// rights, which no marker carries since config/ binds the ClusterRole cluster-wide (ADR 0105).
 func generated(t *testing.T) map[right]bool {
 	t.Helper()
 	all := map[right]bool{}
-	for _, file := range []string{"role.yaml", "leader_election_role.yaml"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		objects, err := decode(bytes.TrimSpace(data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, role := range typed[rbacv1.ClusterRole](t, objects, "ClusterRole") {
-			for _, r := range rights(role.Rules) {
-				all[r] = true
-			}
-		}
-		for _, role := range typed[rbacv1.Role](t, objects, "Role") {
-			for _, r := range rights(role.Rules) {
-				all[r] = true
-			}
+	for _, file := range []string{"role.yaml", "leader_election_role.yaml", "tool_role.yaml"} {
+		for r := range configRights(t, file) {
+			all[r] = true
 		}
 	}
 	return all
+}
+
+// configRights are the rights of the ClusterRoles and Roles in config/rbac's file.
+func configRights(t *testing.T, file string) map[right]bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := decode(bytes.TrimSpace(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[right]bool{}
+	for _, role := range typed[rbacv1.ClusterRole](t, objects, "ClusterRole") {
+		for _, r := range rights(role.Rules) {
+			all[r] = true
+		}
+	}
+	for _, role := range typed[rbacv1.Role](t, objects, "Role") {
+		for _, r := range rights(role.Rules) {
+			all[r] = true
+		}
+	}
+	return all
+}
+
+// TestConfig_BindsTheManagerNoSecretRight checks that config/, which binds the generated ClusterRole
+// cluster-wide and runs the manager with the tool proxy off, grants it no right on Secrets (ADR 0101
+// decision 3), and that the tool copy's rights are in a file config/ neither lists nor binds.
+func TestConfig_BindsTheManagerNoSecretRight(t *testing.T) {
+	for r := range configRights(t, "role.yaml") {
+		if r.group == callerSecretGet.group && r.resource == callerSecretGet.resource {
+			t.Errorf("config/rbac/role.yaml grants the manager %+v cluster-wide", r)
+		}
+	}
+	// The control: the tool copy's rights are stated, so the chart's narrowing can still allow them.
+	if !configRights(t, "tool_role.yaml")[callerSecretGet] {
+		t.Error("config/rbac/tool_role.yaml grants no get on Secrets")
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "kustomization.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "tool_role") {
+		t.Error("config/rbac/kustomization.yaml lists tool_role.yaml, which config/ must not apply")
+	}
 }
 
 // connectorRights are the connector's rights in a watched namespace (connector.md §Rights in the
@@ -131,8 +164,9 @@ func TestChart_GrantsTheConnectorOnlyItsRightsInAWatchedNamespace(t *testing.T) 
 
 // TestChart_NarrowsEveryRule checks what holds of the programs' Roles in every render: no wildcard;
 // no right on a Secret outside the release namespace, the model gateway's and the tool proxy's, and
-// there by name alone but the proxy's read of the tool Secrets;
-// ConfigMaps by name alone outside the watched namespaces; and the claim read alone, by name.
+// there by name alone, but the proxy's read of the tool Secrets, the manager's writes of them and their
+// catalogs, and its read of a Secret in a watched namespace; ConfigMaps by name alone outside the
+// watched namespaces; and the claim read alone, by name.
 func TestChart_NarrowsEveryRule(t *testing.T) {
 	for name, args := range valueSets {
 		t.Run(name, func(t *testing.T) {
@@ -166,6 +200,13 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 				len(rule.ResourceNames) == 0:
 				// The proxy reads each Bot's tool Secret, named by the Bot's UID, which RBAC cannot name
 				// ahead (ADR 0101).
+			case key == managerToolCredentials && len(rule.ResourceNames) == 0:
+				// The manager writes each Bot's tool Secret, and deletes a removed Bot's (ADR 0101
+				// decisions 2 and 4).
+			case watchedNamespace && key == namespace+"/"+releaseName+"-manager-watched" &&
+				slices.Equal(rule.Verbs, readVerbs[:1]) && len(rule.ResourceNames) == 0:
+				// The manager reads the Secret a Bot's secretRef tool names, not known ahead, and lists
+				// none (ADR 0101 decision 3).
 			case namespace != releaseNamespace && namespace != gatewayNamespace && namespace != proxyNamespace:
 				t.Errorf("Role %s grants %v on Secrets outside the release, the gateway's and the proxy's namespaces",
 					key, rule.Verbs)
@@ -176,6 +217,10 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 			if key == credentialsNamespace+"/"+releaseName+"-connector-tool-catalogs" && fmt.Sprint(rule.Verbs) == "[get]" {
 				// The connector reads each Bot's tool catalog, named by the Bot's UID, which RBAC cannot
 				// name ahead (ADR 0103).
+				continue
+			}
+			if key == managerToolCredentials {
+				// The manager writes each Bot's tool catalog, and deletes a removed Bot's (ADR 0105).
 				continue
 			}
 			if !watchedNamespace && len(rule.ResourceNames) == 0 {
@@ -192,6 +237,9 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 		}
 	}
 }
+
+// managerToolCredentials is the manager's Role in the tool credentials' namespace.
+const managerToolCredentials = credentialsNamespace + "/" + releaseName + "-manager-tool-credentials"
 
 // readVerbs are the verbs that read, get first.
 var readVerbs = []string{"get", "list", "watch"}

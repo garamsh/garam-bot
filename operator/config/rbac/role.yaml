@@ -8,9 +8,9 @@ rules:
   - ""
   resources:
   - configmaps
-  - serviceaccounts
   verbs:
   - create
+  - delete
   - get
   - list
   - update
@@ -22,6 +22,16 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - create
+  - get
+  - list
+  - update
   - watch
 - apiGroups:
   - apps

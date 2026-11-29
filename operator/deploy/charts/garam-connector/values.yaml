@@ -201,10 +201,11 @@ toolProxy:
   # and roots. Required where enabled, and refused where it is the release namespace, a watched one, the
   # workspace namespace or the model gateway's.
   namespace: ""
-  # credentialsNamespace holds the Bots' tool Secrets, one per Bot, which the manager writes and the
-  # proxy reads, apart from the proxy's keys and roots, where the manager has no right. The chart renders
-  # it and keeps it on uninstall. Required where enabled, and refused where it is the proxy's namespace,
-  # the release namespace, a watched one, the workspace namespace or the model gateway's.
+  # credentialsNamespace holds the Bots' tool Secrets and tool catalogs, one of each per Bot, which the
+  # manager writes and deletes, the proxy reading the Secrets and the connector the catalogs, apart from
+  # the proxy's keys and roots, where the manager has no right. The chart renders it and keeps it on
+  # uninstall. Required where enabled, and refused where it is the proxy's namespace, the release
+  # namespace, a watched one, the workspace namespace or the model gateway's.
   credentialsNamespace: ""
   # apiAudiences are the audiences the API server accepts beside the service account issuer its
   # discovery answers, which the connector reads itself: each other --api-audiences, and each extra

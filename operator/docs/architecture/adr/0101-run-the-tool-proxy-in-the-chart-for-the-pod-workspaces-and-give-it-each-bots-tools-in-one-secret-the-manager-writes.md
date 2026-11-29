@@ -1,6 +1,6 @@
 # ADR 0101: Run the tool proxy in the chart for the Pod workspaces, and give it each Bot's tools in one Secret the manager writes
 
-> Status: accepted; supersedes in part ADR-0091 decision 2, for the manager's Secret right in the watched namespaces; decision 1's disruption budget, and decisions 6 and 9's connector rights in the proxy's namespaces, superseded in part by ADR-0103
+> Status: accepted; supersedes in part ADR-0091 decision 2, for the manager's Secret right in the watched namespaces; decision 1's disruption budget, and decisions 6 and 9's connector rights in the proxy's namespaces, superseded in part by ADR-0103; decision 4 extended to the catalog by ADR-0105
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
