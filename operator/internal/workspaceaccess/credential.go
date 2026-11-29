@@ -83,14 +83,40 @@ func (c *credentials) verify(ctx context.Context, raw string) (bound, error) {
 	if raw == "" || len(raw) > maxCredential {
 		return bound{}, fmt.Errorf("%w: it is missing or too long", errCredential)
 	}
-	verified, err := c.check(ctx, raw)
+	verified, err := c.check(ctx, raw, c.audience, c.startedAt)
 	if err != nil {
 		return bound{}, fmt.Errorf("%w: %w", errCredential, err)
 	}
 	return verified, nil
 }
 
-func (c *credentials) check(ctx context.Context, raw string) (bound, error) {
+// subject answers what raw, a Bot's own token for a federated tool, names, or an error where it does
+// not verify against the API server's keys, names an audience other than audience alone, carries no
+// exp or no iat, has expired, lives longer than an hour, or is bound to no Pod of its ServiceAccount, as
+// the credential is checked (TOK-1). A subject issued before this process started is taken: it pins
+// nothing.
+func (c *credentials) subject(ctx context.Context, raw, audience string) (bound, error) {
+	if raw == "" || len(raw) > access.MaxSubjectBytes {
+		return bound{}, fmt.Errorf("it is missing or above %d bytes", access.MaxSubjectBytes)
+	}
+	return c.check(ctx, raw, audience, time.Time{})
+}
+
+// issuerURL answers the iss the API server's ServiceAccount tokens carry, as last read.
+func (c *credentials) issuerURL(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	url := c.issuer.URL
+	c.mu.Unlock()
+	if url != "" {
+		return url, nil
+	}
+	issuer, err := c.issuerFor(ctx, "")
+	return issuer.URL, err
+}
+
+// check answers what raw names, where it verifies as a token of audience alone issued no earlier than
+// issuedAfter.
+func (c *credentials) check(ctx context.Context, raw, audience string, issuedAfter time.Time) (bound, error) {
 	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
 	if err != nil {
 		return bound{}, errors.New("not a signed JWT")
@@ -108,7 +134,7 @@ func (c *credentials) check(ctx context.Context, raw string) (bound, error) {
 		return bound{}, errors.New("its signature does not verify")
 	}
 	now := c.now()
-	expected := jwt.Expected{Issuer: issuer.URL, AnyAudience: jwt.Audience{c.audience}, Time: now}
+	expected := jwt.Expected{Issuer: issuer.URL, AnyAudience: jwt.Audience{audience}, Time: now}
 	if err := claims.ValidateWithLeeway(expected, leeway); err != nil {
 		return bound{}, err
 	}
@@ -122,7 +148,7 @@ func (c *credentials) check(ctx context.Context, raw string) (bound, error) {
 		return bound{}, errors.New("it has expired")
 	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > access.MaxCredentialLife:
 		return bound{}, fmt.Errorf("it lives longer than %v", access.MaxCredentialLife)
-	case claims.IssuedAt.Time().Before(c.startedAt):
+	case claims.IssuedAt.Time().Before(issuedAfter):
 		return bound{}, errors.New("it was issued before this process started")
 	}
 	bot, err := botOf(claims.Subject)

@@ -166,6 +166,11 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	p.trust = string(issued.Bundle(gateway))
+	proxy, err := issued.Issue("tool-proxy.harness.invalid", []string{"tool-proxy.harness.invalid"}, time.Now(), time.Hour)
+	if err != nil {
+		return err
+	}
+	p.toolTrust = string(issued.Bundle(proxy))
 	watched := make([]string, 0, namespaces+1)
 	for n := range namespaces + 1 {
 		watched = append(watched, fmt.Sprintf("conformance-%d", n))
@@ -221,14 +226,20 @@ type place struct {
 	bots   map[workspaceaccess.Bot]*bot
 	pods   map[string]*pod // by instance
 	issuer bool
-	// trust is the root of the place's gateway, answered as its workspaces' model trust.
-	trust string
+	// trust is the root of the place's gateway, answered as its workspaces' model trust, and toolTrust
+	// that of its tool proxy, answered as each tool's.
+	trust, toolTrust string
 }
 
 type bot struct {
 	uid         string
 	attachments map[string]string // attachment → why it is unsupported, empty where it is served
 	tools       []string
+	// federated are the tools the place obtains by exchange, by name, with the audience of each one's
+	// subject, and unavailable the tools it holds unavailable. Both are among tools, as the Bot declares
+	// them.
+	federated   map[string]string
+	unavailable map[string]bool
 }
 
 type pod struct {
@@ -316,12 +327,33 @@ func (p *place) ModelToken(context.Context, workspaceaccess.Bot, string) (access
 
 func (p *place) Trust(context.Context) (string, error) { return p.trust, nil }
 
+// Tools answers each tool the Bot declares but those the place holds unavailable, each federated one
+// with its subject's audience, as a Bot's tool catalog names them.
+func (p *place) Tools(_ context.Context, bot workspaceaccess.Bot, _ string) ([]workspaceaccess.PlaceTool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held, ok := p.bots[bot]
+	if !ok {
+		return nil, nil
+	}
+	tools := make([]workspaceaccess.PlaceTool, 0, len(held.tools))
+	for _, name := range held.tools {
+		if !held.unavailable[name] {
+			tools = append(tools, workspaceaccess.PlaceTool{Name: name, Audience: held.federated[name]})
+		}
+	}
+	return tools, nil
+}
+
+// ToolTrust answers the root of the place's tool proxy, as the chart's proxy publishes it.
+func (p *place) ToolTrust(context.Context) (string, error) { return p.toolTrust, nil }
+
 func (p *place) ToolTokens(
-	_ context.Context, _ workspaceaccess.Bot, _ string, tools []string,
+	_ context.Context, _ workspaceaccess.Bot, _ string, tools []workspaceaccess.PlaceTool, _ map[string]string,
 ) (map[string]access.Token, error) {
 	answer := map[string]access.Token{}
 	for _, tool := range tools {
-		answer[tool] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
+		answer[tool.Name] = access.Token{Token: "harness_tool_" + rand.Text(), ExpiresIn: 3600}
 	}
 	return answer, nil
 }
@@ -451,7 +483,9 @@ func (p *place) addBot(args []string) (any, error) {
 		return nil, errors.New("bot takes NAMESPACE NAME and its flags")
 	}
 	key := workspaceaccess.Bot{Namespace: args[0], Name: args[1]}
-	held := &bot{uid: newID(), attachments: map[string]string{}}
+	held := &bot{
+		uid: newID(), attachments: map[string]string{}, federated: map[string]string{}, unavailable: map[string]bool{},
+	}
 	for i := 2; i+1 < len(args); i += 2 {
 		switch args[i] {
 		case "--attachment":
@@ -460,11 +494,16 @@ func (p *place) addBot(args []string) (any, error) {
 			held.attachments[args[i+1]] = "the harness's fixture declared it unsupported"
 		case "--tool":
 			held.tools = append(held.tools, args[i+1])
-		case "--federated-tool", "--unavailable-tool":
-			// The connector answers no tool's audience, and holds no tool unavailable, until it obtains
-			// tool tokens from the tool proxy (garam-bot#1213).
-			why := "the connector serves no " + strings.TrimPrefix(args[i], "--") + " yet (garam-bot#1213)"
-			return map[string]string{"cannotModel": why}, nil
+		case "--federated-tool":
+			name, audience, ok := strings.Cut(args[i+1], "=")
+			if !ok || name == "" || audience == "" {
+				return nil, errors.New("--federated-tool is NAME=AUDIENCE")
+			}
+			held.tools = append(held.tools, name)
+			held.federated[name] = audience
+		case "--unavailable-tool":
+			held.tools = append(held.tools, args[i+1])
+			held.unavailable[args[i+1]] = true
 		default:
 			return nil, fmt.Errorf("bot takes no %s", args[i])
 		}

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
+	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 )
@@ -104,7 +104,9 @@ func (s *service) read(w http.ResponseWriter, r *http.Request, c caller) error {
 }
 
 // writeWorkspace answers ws as interface 7's Workspace, with Retry-After while it is pending (WS-3), and
-// the model's trust as its place's issuer answers it now, where CheckTrust takes it (TRUST-1).
+// the model's trust as its place's issuer answers it now, where CheckTrust takes it (TRUST-1), and the
+// tool proxy's where a tool is answered. Until the place holds a view of the Bot's tools it answers
+// none, but waits, so a client that reads it once does not run without them.
 func (s *service) writeWorkspace(w http.ResponseWriter, r *http.Request, c caller, t target, ws workspace.Workspace) error {
 	model := access.Model{BaseURL: t.place.ModelURL}
 	if t.place.Model != nil {
@@ -117,9 +119,29 @@ func (s *service) writeWorkspace(w http.ResponseWriter, r *http.Request, c calle
 		}
 		model.Trust = trust
 	}
-	tools := make([]access.Tool, 0, len(c.declared.Tools))
-	for _, name := range slices.Sorted(slices.Values(c.declared.Tools)) {
-		tools = append(tools, access.Tool{Name: name, URL: strings.TrimRight(t.place.ToolProxyURL, "/") + "/" + name})
+	held, err := s.toolsOf(r.Context(), c, t)
+	if err != nil {
+		return err // with ErrToolsNotKnown, 503 waiting_for_gateway with Retry-After, as TOK-1 answers it
+	}
+	trust := ""
+	if t.place.Tools != nil && len(held) > 0 {
+		if trust, err = t.place.Tools.ToolTrust(r.Context()); err != nil {
+			return fmt.Errorf("read the tool proxy's trust: %w", err)
+		}
+		if err := access.CheckTrust(trust); err != nil {
+			return fmt.Errorf("the tool proxy's trust is not one TRUST-1 takes: %w", err)
+		}
+	}
+	tools := make([]access.Tool, 0, len(held))
+	for _, tool := range held {
+		answered := access.Tool{
+			Name: tool.Name, URL: strings.TrimRight(t.place.ToolProxyURL, "/") + interface8.ToolsPath + tool.Name,
+			Trust: trust,
+		}
+		if tool.Audience != "" {
+			answered.Federated = &access.Federated{Audience: tool.Audience}
+		}
+		tools = append(tools, answered)
 	}
 	if ws.Status.Phase == workspace.PhasePending {
 		retry(w, 0)

@@ -26,7 +26,9 @@ import (
 
 	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	"github.com/garamsh/garam-bot/operator/internal/bottoken"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
+	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 )
 
@@ -326,4 +328,65 @@ func TestVisit_SeesEveryWorkspaceFlagGivenDefaultsAmongThem(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{"--max-dials", "--workspace-audience"}, o.given,
 		"--workspace-namespace is not counted, and another program's flag is not")
+}
+
+func TestPlacesOf_GivesThePodPlaceTheChartsToolProxyAsItsToolIssuerWhereItsFlagsAreSetTogether(t *testing.T) {
+	const proxyNamespace, catalogs, uid = "garam-tool-proxy", "garam-tool-credentials", "bot-uid"
+	proxy := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(proxy.Close)
+	encoded, err := os.ReadFile(rootOf(t, proxy))
+	require.NoError(t, err)
+	root := string(encoded)
+	data, err := toolcatalog.Encode(toolcatalog.Catalog{
+		Namespace: watchedTeam, Name: "a", UID: uid,
+		Tools: []toolcatalog.Tool{{Name: "deploy", Mode: toolcatalog.ModeFederated, Audience: "deploy.example.com"}},
+	})
+	require.NoError(t, err)
+	env := workspaceEnv{naru: naruStub{}, kube: kubefake.NewClientset(
+		&corev1.ConfigMap{
+			Namespace: proxyNamespace, Name: "garam-tool-proxy-trust", Data: map[string]string{servingkube.TrustKey: root},
+		},
+		&corev1.ConfigMap{Namespace: catalogs, Name: toolcatalog.Name(uid), Data: data},
+	)}
+	with := workspaceOptions{
+		podModelURL: gatewayURL, podToolProxyURL: toolProxyURL,
+		naruModelURL: "https://naru-gateway.invalid", naruToolProxyURL: "https://naru-tools.invalid",
+		toolCredentialFile: "/run/token", podToolIssueURL: "https://garam-tool-proxy.garam-tool-proxy.svc:8444",
+		podToolTrust: proxyNamespace + "/garam-tool-proxy-trust", podToolCatalogs: catalogs,
+	}
+	places, err := placesOf(with, env, nil, nil)
+	require.NoError(t, err)
+	tools := places["pod"].Tools
+	require.NotNil(t, tools, "with its four flags, the Pod place's tool issuer is the chart's proxy's")
+	trust, err := tools.ToolTrust(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, root, trust, "the tools' trust is the roots the proxy publishes")
+	held, err := tools.Tools(context.Background(), workspaceaccess.Bot{Namespace: watchedTeam, Name: "a"}, uid)
+	require.NoError(t, err)
+	assert.Equal(t, []workspaceaccess.PlaceTool{{Name: "deploy", Audience: "deploy.example.com"}}, held,
+		"the Bots' tools are read from their catalogs' namespace")
+	assert.Nil(t, places["naru"].Tools, "the naru place has no tool issuer, so the credential never leaves the chart")
+
+	for name, change := range map[string]func(*workspaceOptions){
+		"no credential":           func(o *workspaceOptions) { o.toolCredentialFile = "" },
+		"no issue URL":            func(o *workspaceOptions) { o.podToolIssueURL = "" },
+		"no trust":                func(o *workspaceOptions) { o.podToolTrust = "" },
+		"no catalogs' namespace":  func(o *workspaceOptions) { o.podToolCatalogs = "" },
+		"a trust of no namespace": func(o *workspaceOptions) { o.podToolTrust = "garam-tool-proxy-trust" },
+		"a trust of three parts":  func(o *workspaceOptions) { o.podToolTrust = "a/b/c" },
+		"an issue URL not https":  func(o *workspaceOptions) { o.podToolIssueURL = "http://garam-tool-proxy:8444" },
+	} {
+		o := with
+		change(&o)
+		_, err := placesOf(o, env, nil, nil)
+		assert.Error(t, err, name)
+	}
+}
+
+func TestPlaceAudiences_AreTheBotTokenServersTheGatewaysTheProxysAndTheAPIServersOwn(t *testing.T) {
+	o := workspaceOptions{apiAudiences: stringList{"https://kubernetes.default.svc", "api"}}
+	audiences := placeAudiences(o, workspaceEnv{botTokenAudience: bottoken.DefaultAudience})
+	assert.Equal(t, []string{
+		bottoken.DefaultAudience, "garam-model-gateway", "garam-tool-proxy", "https://kubernetes.default.svc", "api",
+	}, audiences)
 }

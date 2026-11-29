@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
@@ -142,8 +143,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load the cluster's configuration: %w", err)
 	}
-	restConfig.QPS, restConfig.Burst = float32(o.kubeQPS), o.kubeBurst
-	kube, err := kubernetes.NewForConfig(restConfig)
+	kube, err := kubernetes.NewForConfig(o.budgeted(restConfig))
 	if err != nil {
 		return err
 	}
@@ -226,6 +226,13 @@ func build(o options, d deps) (assembled, error) {
 	return assembled{config: config, serve: func(ctx context.Context) error {
 		return serve(ctx, d.listener, d.issueListener, tools, issues, d.serving.GetCertificate, d.log)
 	}}, nil
+}
+
+// budgeted is a copy of cfg under the proxy's API server budget, --kube-qps and --kube-burst.
+func (o options) budgeted(cfg *rest.Config) *rest.Config {
+	budgeted := rest.CopyConfig(cfg)
+	budgeted.QPS, budgeted.Burst = float32(o.kubeQPS), o.kubeBurst
+	return budgeted
 }
 
 // check refuses options the proxy cannot serve under.

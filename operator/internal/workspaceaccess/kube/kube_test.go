@@ -1,7 +1,10 @@
 package kube_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"testing"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -15,9 +18,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
 )
@@ -228,9 +233,9 @@ func TestLiveBots_AnswersTheBotsUIDAndAnAbsentBotAsAbsent(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestGatewayRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testing.T) {
+func TestPublishedRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testing.T) {
 	apiServer := kubefake.NewClientset(&corev1.ConfigMap{Namespace: releaseNamespace, Name: gatewayTrust})
-	roots := kube.GatewayRoots{Kube: apiServer, Namespace: releaseNamespace, Name: gatewayTrust, Key: trustKey}
+	roots := kube.PublishedRoots{Kube: apiServer, Namespace: releaseNamespace, Name: gatewayTrust, Key: trustKey}
 	read, err := roots.Roots(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, read, "the ConfigMap the chart creates empty holds no root")
@@ -243,7 +248,62 @@ func TestGatewayRoots_AnswersTheRootsTheGatewayPublishedAndNoneBeforeIt(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "the roots", read)
 
-	_, err = kube.GatewayRoots{Kube: kubefake.NewClientset(), Namespace: releaseNamespace, Name: "absent", Key: trustKey}.
+	_, err = kube.PublishedRoots{Kube: kubefake.NewClientset(), Namespace: releaseNamespace, Name: "absent", Key: trustKey}.
 		Roots(context.Background())
 	assert.Error(t, err, "a ConfigMap that does not exist is no absent root")
+}
+
+func TestToolCatalogs_AnswersTheBotsCatalogByItsUIDAndNoneForNoneOrOneOfAnotherForm(t *testing.T) {
+	const credentials, uid = "garam-tool-credentials", "bot-uid-1"
+	held := toolcatalog.Catalog{Namespace: team, Name: mira, UID: uid, Tools: []toolcatalog.Tool{
+		{Name: "deploy", Mode: toolcatalog.ModeFederated, Audience: "deploy.example.com"},
+	}}
+	data, err := toolcatalog.Encode(held)
+	require.NoError(t, err)
+	apiServer := kubefake.NewClientset(
+		&corev1.ConfigMap{Namespace: credentials, Name: toolcatalog.Name(uid), Data: data},
+		&corev1.ConfigMap{Namespace: credentials, Name: toolcatalog.Name("malformed"), Data: map[string]string{"tools.json": "{"}},
+		&corev1.ConfigMap{Namespace: team, Name: toolcatalog.Name("elsewhere"), Data: data},
+	)
+	catalogs := kube.ToolCatalogs{Kube: apiServer, Namespace: credentials}
+	read, ok, err := catalogs.Catalog(context.Background(), uid)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, held, read)
+	for name, of := range map[string]string{
+		"no catalog": "absent", "one of another form": "malformed", "one in another namespace": "elsewhere",
+		"a UID no name can carry": "A/../b",
+	} {
+		_, ok, err := catalogs.Catalog(context.Background(), of)
+		require.NoError(t, err, name)
+		assert.False(t, ok, name)
+	}
+	apiServer.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("the API server is unreachable")
+	})
+	_, _, err = catalogs.Catalog(context.Background(), uid)
+	assert.Error(t, err, "an unread catalog is no absent one")
+}
+
+func TestToolCatalogs_WarnsOfACatalogNotOfItsFormByItsNameAlone(t *testing.T) {
+	const credentials, data = "garam-tool-credentials", `{"bot": "held-data-1"`
+	var log bytes.Buffer
+	catalogs := kube.ToolCatalogs{
+		Kube: kubefake.NewClientset(&corev1.ConfigMap{
+			Namespace: credentials, Name: toolcatalog.Name("malformed"), Data: map[string]string{"tools.json": data},
+		}),
+		Namespace: credentials, Log: slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	_, ok, err := catalogs.Catalog(context.Background(), "malformed")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Contains(t, log.String(), "level=WARN")
+	assert.Contains(t, log.String(), credentials+" name="+toolcatalog.Name("malformed"))
+	assert.NotContains(t, log.String(), "held-data-1", "no value of the ConfigMap is logged")
+
+	log.Reset()
+	_, ok, err = catalogs.Catalog(context.Background(), "absent")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Empty(t, log.String(), "an absent catalog is not warned of: the manager has not written it yet")
 }

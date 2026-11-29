@@ -173,6 +173,11 @@ func checkRule(t *testing.T, key string, watchedNamespace bool, rule rbacv1.Poli
 				t.Errorf("Role %s grants %v on Secrets, not by name", key, rule.Verbs)
 			}
 		case "configmaps":
+			if key == credentialsNamespace+"/"+releaseName+"-connector-tool-catalogs" && fmt.Sprint(rule.Verbs) == "[get]" {
+				// The connector reads each Bot's tool catalog, named by the Bot's UID, which RBAC cannot
+				// name ahead (ADR 0103).
+				continue
+			}
 			if !watchedNamespace && len(rule.ResourceNames) == 0 {
 				t.Errorf("Role %s grants %v on every ConfigMap of the release namespace", key, rule.Verbs)
 			}

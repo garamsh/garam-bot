@@ -47,6 +47,7 @@ var naruWorkspaceValues = append(append(slices.Clone(workspaceValues), naruValue
 // workspaceFlags are the connector's flags of interface 7 (cmd/connector/workspaces.go).
 var workspaceFlags = []string{
 	"--workspace-", "--agent-image", "--max-dials", "--pod-", "--naru-model-", "--naru-tool-", "--naru-workspace-",
+	"--tool-proxy-", "--api-audience",
 }
 
 // workspaceArgs are the connector's interface 7 arguments in a render.

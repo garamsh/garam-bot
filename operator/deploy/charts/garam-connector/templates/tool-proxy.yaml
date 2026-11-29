@@ -144,6 +144,68 @@ subjects:
     name: {{ .Release.Name }}-tool-proxy
     namespace: {{ $namespace }}
 ---
+# The connector's one right in the proxy's namespace: a read of the roots the proxy publishes, by name,
+# which it verifies the proxy against and answers as each tool's trust (ADR 0103).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-connector-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "garam-connector.toolProxyTrustConfigMap" . }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-connector-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-connector-tool-proxy
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-connector
+    namespace: {{ .Release.Namespace }}
+---
+# The connector's one right where the tool Secrets are: a read of each Bot's tool catalog, a ConfigMap
+# that holds no credential, named by the Bot's UID, which RBAC cannot name ahead. The namespace's
+# Secrets are no ConfigMaps, so this reaches none of them (ADR 0103).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-connector-tool-catalogs
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-connector-tool-catalogs
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-connector-tool-catalogs
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-connector
+    namespace: {{ .Release.Namespace }}
+---
 # The proxy's one right in the release namespace: a read of the Pods its issuer's credentials are bound
 # to, the connector's, live (ISS-1). RBAC cannot narrow it by name, as a Pod's is not known.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -239,7 +301,8 @@ spec:
           securityContext:
             {{- include "garam-connector.containerSecurity" . | nindent 12 }}
 ---
-# One replica stays up through a voluntary disruption, a node's drain among them.
+# A voluntary disruption, a node's drain among them, takes one replica at a time, so a single replica
+# never blocks a drain.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -248,7 +311,7 @@ metadata:
   labels:
     {{- include "garam-connector.labels" . | nindent 4 }}
 spec:
-  minAvailable: 1
+  maxUnavailable: 1
   selector:
     matchLabels:
       {{- include "garam-connector.selector" $selector | nindent 6 }}

@@ -20,11 +20,14 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
+	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
 	workspacekube "github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/proxyissuer"
 	"github.com/garamsh/garam-bot/pkg/podworkspace"
 )
 
@@ -49,6 +52,15 @@ type workspaceOptions struct {
 	gatewayCredentialFile string
 	podIssueURL           string
 	podGatewayTrust       string
+	// toolCredentialFile is the Pod place's tool issuer's credential, podToolIssueURL the base URL of
+	// its tool proxy's issue surface, podToolTrust the trust ConfigMap that proxy publishes its roots to,
+	// as <namespace>/<name>, and podToolCatalogs the namespace of the Bots' tool catalogs
+	// (garam-bot-operator ADR 0103). apiAudiences are the other audiences the API server accepts.
+	toolCredentialFile string
+	podToolIssueURL    string
+	podToolTrust       string
+	podToolCatalogs    string
+	apiAudiences       stringList
 	// given are the workspace flags the command line sets, --workspace-namespace aside, read by visit.
 	given []string
 }
@@ -93,6 +105,25 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.podIssueURL, "pod-model-gateway-issue-url", "",
 		"The base URL of the Pod workspaces' model gateway's issue surface, apart from "+
 			"--pod-model-gateway-url so the workspaces cannot reach it. Set with --model-gateway-credential-file.")
+	fs.StringVar(&o.toolCredentialFile, "tool-proxy-credential-file", "",
+		"File of the connector's projected ServiceAccount token of the audience "+interface8.Audience+", with which "+
+			"the Pod place's tool issuer obtains its Bots' tool tokens from the chart's tool proxy. Set with "+
+			"--pod-tool-proxy-issue-url, --pod-tool-proxy-trust-configmap and --pod-tool-catalog-namespace. Empty, "+
+			"no place has a tool issuer, and a Bot that declares a tool is answered waiting_for_gateway.")
+	fs.StringVar(&o.podToolIssueURL, "pod-tool-proxy-issue-url", "",
+		"The base URL of the Pod workspaces' tool proxy's issue surface, apart from --pod-tool-proxy-url so the "+
+			"workspaces cannot reach it. Set with --tool-proxy-credential-file.")
+	fs.StringVar(&o.podToolTrust, "pod-tool-proxy-trust-configmap", "",
+		"The ConfigMap, as <namespace>/<name>, the Pod workspaces' tool proxy publishes its roots to, under "+
+			servingkube.TrustKey+": the proxy is verified against them alone, and they are answered as each tool's "+
+			"trust. Set with --tool-proxy-credential-file.")
+	fs.StringVar(&o.podToolCatalogs, "pod-tool-catalog-namespace", "",
+		"The namespace of the Bots' tool catalogs, which name the tools the place holds available for each. Set "+
+			"with --tool-proxy-credential-file.")
+	fs.Var(&o.apiAudiences, "api-audience",
+		"An audience the API server's tokens are accepted for beside the service account issuer its discovery "+
+			"answers, once per audience: each other --api-audiences, and each extra --service-account-issuer. A "+
+			"federated tool of one is held unavailable (TOK-1).")
 }
 
 // visit records the workspace flags fs's command line set, after fs is parsed, so a flag given its
@@ -122,7 +153,9 @@ type workspaceEnv struct {
 	// are the origins a proof names.
 	service string
 	address string
-	log     *slog.Logger
+	// botTokenAudience is the audience the bot token server takes, one of the place's own.
+	botTokenAudience string
+	log              *slog.Logger
 }
 
 // workspaceAccess builds interface 7 from o, or answers nil where it is off. A partial configuration
@@ -168,16 +201,17 @@ func workspaceAccess(ctx context.Context, o workspaceOptions, env workspaceEnv) 
 	}
 	return workspaceaccess.NewService(workspaceaccess.Config{
 		Release: env.release, Namespaces: env.namespaces, Audience: o.audience, Origins: origins,
-		Keys: env.keys, Pods: env.pods, Bots: env.bots, LiveBots: env.liveBots, Places: places, Images: images,
+		PlaceAudiences: placeAudiences(o, env),
+		Keys:           env.keys, Pods: env.pods, Bots: env.bots, LiveBots: env.liveBots, Places: places, Images: images,
 		MaxDials: o.maxDials, Log: env.log,
 	})
 }
 
 // placesOf are the places the connector serves workspaces at: the Pod place, and the naru place where
 // the naru Machine provider runs. The Pod place's issuer is the chart's model gateway's, verified
-// against the roots it publishes. The naru place has none in v1, since a credential of the chart's
-// gateway's audience is not sent to a gateway outside it (ADR 0100 decision 7), and no place has a tool
-// issuer before the tool proxy (G6), so their Bots wait for one.
+// against the roots it publishes, and its tool issuer the chart's tool proxy's, verified so too (ADR
+// 0103). The naru place has neither in v1, since a credential of the chart's services' audiences is not
+// sent to a service outside it (ADR 0100 decision 7), so its Bots wait for one.
 func placesOf(
 	o workspaceOptions, env workspaceEnv, pod workspace.Provider, podEgress []workspace.EgressRule,
 ) (map[string]workspaceaccess.Place, error) {
@@ -196,12 +230,19 @@ func placesOf(
 		}
 		issuer, err := gatewayissuer.New(gatewayissuer.Config{
 			BaseURL: o.podIssueURL, CredentialFile: o.gatewayCredentialFile, Log: env.log,
-			Roots: workspacekube.GatewayRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
+			Roots: workspacekube.PublishedRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("the Pod place's issuer: %w", err)
 		}
 		podPlace.Model = issuer
+	}
+	tools, err := toolIssuerOf(o, env)
+	if err != nil {
+		return nil, err
+	}
+	if tools != nil {
+		podPlace.Tools = tools
 	}
 	places := map[string]workspaceaccess.Place{"pod": podPlace}
 	if env.naru == nil {
@@ -222,6 +263,38 @@ func placesOf(
 		Provider: env.naru, ModelURL: o.naruModelURL, ToolProxyURL: o.naruToolProxyURL, Egress: naruEgress,
 	}
 	return places, nil
+}
+
+// placeAudiences are the audiences the place's other services accept, beside interface 7's own: the bot
+// token server's, the model gateway's, the tool proxy's, and the API server's --api-audiences. A
+// federated tool of one is held unavailable (TOK-1).
+func placeAudiences(o workspaceOptions, env workspaceEnv) []string {
+	return append([]string{env.botTokenAudience, modelgateway.Audience, interface8.Audience}, o.apiAudiences...)
+}
+
+// toolIssuerOf is the Pod place's tool issuer, over the chart's tool proxy, or nil where it has none.
+func toolIssuerOf(o workspaceOptions, env workspaceEnv) (*proxyissuer.Issuer, error) {
+	set := []bool{o.toolCredentialFile != "", o.podToolIssueURL != "", o.podToolTrust != "", o.podToolCatalogs != ""}
+	if !slices.Contains(set, true) {
+		return nil, nil
+	}
+	if slices.Contains(set, false) {
+		return nil, errors.New("--tool-proxy-credential-file, --pod-tool-proxy-issue-url, " +
+			"--pod-tool-proxy-trust-configmap and --pod-tool-catalog-namespace are set together")
+	}
+	namespace, name, ok := strings.Cut(o.podToolTrust, "/")
+	if !ok || namespace == "" || name == "" || strings.Contains(name, "/") {
+		return nil, errors.New("--pod-tool-proxy-trust-configmap is <namespace>/<name>")
+	}
+	issuer, err := proxyissuer.New(proxyissuer.Config{
+		BaseURL: o.podToolIssueURL, CredentialFile: o.toolCredentialFile, Log: env.log,
+		Roots:    workspacekube.PublishedRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
+		Catalogs: workspacekube.ToolCatalogs{Kube: env.kube, Namespace: o.podToolCatalogs, Log: env.log},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the Pod place's tool issuer: %w", err)
+	}
+	return issuer, nil
 }
 
 // The API server budget of interface 7's clients. Its rechecks read every open dial's Pod and

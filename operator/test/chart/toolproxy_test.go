@@ -39,6 +39,10 @@ const (
 	proxyTrust           = "garam-tool-proxy-trust"
 	proxyPort            = 8443
 	proxyIssuePort       = 8444
+	// proxyCredentialPath is where the connector's credential of the proxy's audience is mounted, from
+	// the volume proxyCredential.
+	proxyCredentialPath = "/var/run/secrets/garam-tool-proxy"
+	proxyCredential     = "tool-proxy-credential"
 )
 
 // httpsPort is the name of the proxy's tool surface port, which its probes reach.
@@ -101,9 +105,15 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 	}
 
 	on := render(t, proxyValues...)
-	want := "--pod-tool-proxy-url=https://" + proxyService + "." + proxyNamespace + ".svc"
-	if got := proxyArgs(t, on); strings.Join(got, " ") != want {
-		t.Errorf("the connector's proxy arguments = %v, want %s", got, want)
+	host := proxyService + "." + proxyNamespace + ".svc"
+	want := []string{
+		"--pod-tool-proxy-url=https://" + host,
+		fmt.Sprintf("--pod-tool-proxy-issue-url=https://%s:%d", host, proxyIssuePort),
+		"--pod-tool-proxy-trust-configmap=" + proxyNamespace + "/" + proxyTrust,
+		"--tool-proxy-credential-file=" + proxyCredentialPath + "/token",
+	}
+	if got := proxyArgs(t, on); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("the connector's proxy arguments = %v, want %v", got, want)
 	}
 
 	proxy := named[appsv1.Deployment](t, on, "Deployment", proxyNamespace, proxyName)
@@ -158,11 +168,6 @@ func TestChart_RunsTheToolProxyOnlyWhereItIsOn(t *testing.T) {
 		probe.PeriodSeconds != 10 || probe.FailureThreshold != 6 {
 		t.Errorf("the proxy's liveness probe = %+v, want a TCP probe of its https port, failing after a minute", probe)
 	}
-	budget := named[policyv1.PodDisruptionBudget](t, on, "PodDisruptionBudget", proxyNamespace, proxyName)
-	if budget.Spec.MinAvailable == nil || budget.Spec.MinAvailable.String() != "1" || budget.Spec.Selector == nil ||
-		fmt.Sprint(budget.Spec.Selector.MatchLabels) != fmt.Sprint(proxy.Spec.Selector.MatchLabels) {
-		t.Errorf("the proxy's PodDisruptionBudget = %+v, want one of its Pods available at least", budget.Spec)
-	}
 
 	service := named[corev1.Service](t, on, "Service", proxyNamespace, proxyService)
 	described := make([]string, 0, len(service.Spec.Ports))
@@ -216,7 +221,8 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 		}
 	}
 	for key := range all {
-		if _, ok := want[key]; !ok && (strings.HasPrefix(key, proxyNamespace+"/") ||
+		_, connectors := connectorRoles[key]
+		if _, ok := want[key]; !ok && !connectors && (strings.HasPrefix(key, proxyNamespace+"/") ||
 			strings.HasPrefix(key, credentialsNamespace+"/")) {
 			t.Errorf("Role %s is rendered in the proxy's namespaces", key)
 		}
@@ -234,35 +240,98 @@ func TestChart_GrantsTheProxyItsRightsAlone(t *testing.T) {
 	}
 }
 
-// TestChart_GivesNoProgramButTheProxyARightInItsNamespaces checks what ADR 0101 holds: with the proxy
-// on, its keys and roots lie in its namespace and the tool credentials in theirs, so no Role but the
-// proxy's own is rendered in either, every RoleBinding there binds a Role of the chart's to the proxy's
-// ServiceAccount alone, and no Role in the release namespace lets a workload be made there, which could
-// run as the connector and take its credential.
+// TestChart_LetsADrainTakeOneProxyReplicaAtATime checks ADR 0103 decision 6: a single replica never
+// blocks a drain.
+func TestChart_LetsADrainTakeOneProxyReplicaAtATime(t *testing.T) {
+	on := render(t, proxyValues...)
+	proxy := named[appsv1.Deployment](t, on, "Deployment", proxyNamespace, proxyName)
+	spec := named[policyv1.PodDisruptionBudget](t, on, "PodDisruptionBudget", proxyNamespace, proxyName).Spec
+	if spec.MaxUnavailable == nil || spec.MaxUnavailable.String() != "1" || spec.MinAvailable != nil ||
+		spec.Selector == nil || fmt.Sprint(spec.Selector.MatchLabels) != fmt.Sprint(proxy.Spec.Selector.MatchLabels) {
+		t.Errorf("the proxy's PodDisruptionBudget = %+v, want one of its Pods unavailable at most", spec)
+	}
+}
+
+func TestChart_GivesTheConnectorTheToolCatalogsNamespaceAndEachAPIAudience(t *testing.T) {
+	apiAudience := func(arg string) bool { return strings.HasPrefix(arg, "--api-audience") }
+	got := workspaceArgs(t, render(t, proxyValues...))
+	catalogs := "--pod-tool-catalog-namespace=" + credentialsNamespace
+	if !slices.Contains(got, catalogs) || slices.ContainsFunc(got, apiAudience) {
+		t.Errorf("the connector's arguments = %v, want the tool catalogs' namespace and no API audience", got)
+	}
+	got = workspaceArgs(t, render(t, append(slices.Clone(proxyValues),
+		`--set-json=toolProxy.apiAudiences=["https://kubernetes.default.svc","api"]`)...))
+	want := "--api-audience=https://kubernetes.default.svc --api-audience=api"
+	audiences := slices.DeleteFunc(got, func(arg string) bool { return !apiAudience(arg) })
+	if strings.Join(audiences, " ") != want {
+		t.Errorf("with apiAudiences the connector's arguments = %v, want one --api-audience each", audiences)
+	}
+}
+
+// connectorRoles are the connector's Roles in the proxy's namespaces (ADR 0103): its read of the roots
+// the proxy publishes, by name, and of the Bots' tool catalogs.
+var connectorRoles = map[string][]string{
+	proxyNamespace + "/" + releaseName + "-connector-tool-proxy":          {"configmaps get [" + proxyTrust + "]"},
+	credentialsNamespace + "/" + releaseName + "-connector-tool-catalogs": {"configmaps get []"},
+}
+
+func TestChart_GrantsTheConnectorItsReadsOfTheProxysRootsAndTheToolCatalogsAlone(t *testing.T) {
+	all := roles(t, render(t, proxyValues...))
+	for key, rights := range connectorRoles {
+		role, ok := all[key]
+		if !ok {
+			t.Errorf("no Role %s", key)
+			continue
+		}
+		if got := describedRights(role.Rules); strings.Join(got, ", ") != strings.Join(rights, ", ") {
+			t.Errorf("Role %s grants %v, want %v", key, got, rights)
+		}
+	}
+	for key := range roles(t, render(t, workspaceValues...)) {
+		if _, ok := connectorRoles[key]; ok {
+			t.Errorf("with toolProxy off the chart renders the Role %s", key)
+		}
+	}
+}
+
+// TestChart_GivesNoProgramButTheProxyARightInItsNamespaces checks what ADRs 0101 and 0103 hold: with
+// the proxy on, its keys and roots lie in its namespace and the tool credentials in theirs, so no Role
+// but the proxy's own and the connector's reads is rendered in either, every RoleBinding there binds
+// each of those to its own program's ServiceAccount alone, and no Role in the release namespace lets a
+// workload be made there, which could run as the connector and take its credential.
 func TestChart_GivesNoProgramButTheProxyARightInItsNamespaces(t *testing.T) {
+	proxySA := rbacv1.Subject{Kind: "ServiceAccount", Name: proxyName, Namespace: proxyNamespace}
+	connectorSA := rbacv1.Subject{Kind: "ServiceAccount", Name: releaseName + "-connector", Namespace: releaseNamespace}
+	allowed := map[string]rbacv1.Subject{
+		proxyNamespace + "/" + proxyName:                        proxySA,
+		credentialsNamespace + "/" + proxyName + "-credentials": proxySA,
+	}
+	for key := range connectorRoles {
+		allowed[key] = connectorSA
+	}
+	inProxys := func(namespace string) bool { return namespace == proxyNamespace || namespace == credentialsNamespace }
 	for name, args := range valueSets {
 		if !slices.Contains(args, "--set=toolProxy.enabled=true") {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
 			rendered := render(t, args...)
-			proxys := map[string]string{proxyNamespace: proxyName, credentialsNamespace: proxyName + "-credentials"}
 			all := roles(t, rendered)
 			for _, binding := range typed[rbacv1.RoleBinding](t, rendered, "RoleBinding") {
-				own, ok := proxys[binding.Namespace]
-				if !ok {
+				if !inProxys(binding.Namespace) {
 					continue
 				}
-				_, chartRole := all[binding.Namespace+"/"+binding.RoleRef.Name]
-				subject := rbacv1.Subject{Kind: "ServiceAccount", Name: proxyName, Namespace: proxyNamespace}
-				if binding.RoleRef.Kind != "Role" || binding.RoleRef.Name != own || !chartRole ||
+				key := binding.Namespace + "/" + binding.RoleRef.Name
+				subject, ok := allowed[key]
+				_, chartRole := all[key]
+				if binding.RoleRef.Kind != "Role" || !ok || !chartRole ||
 					len(binding.Subjects) != 1 || binding.Subjects[0] != subject {
-					t.Errorf("RoleBinding %s/%s binds %+v to %+v, want the chart's Role %s to the proxy's ServiceAccount alone",
-						binding.Namespace, binding.Name, binding.RoleRef, binding.Subjects, own)
+					t.Errorf("RoleBinding %s/%s binds %+v to %+v, want a Role of the chart's to its own program alone",
+						binding.Namespace, binding.Name, binding.RoleRef, binding.Subjects)
 				}
 			}
 			for key, role := range all {
-				if own, ok := proxys[role.Namespace]; ok && role.Name != own {
+				if _, ok := allowed[key]; inProxys(role.Namespace) && !ok {
 					t.Errorf("Role %s grants %v in the proxy's namespaces", key, describedRights(role.Rules))
 				}
 				for _, rule := range role.Rules {
@@ -437,5 +506,50 @@ func TestChart_RefusesAnIncompleteToolProxy(t *testing.T) {
 				t.Fatalf("helm template = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// proxyIssuePeer is the egress rule to the proxy's Pods at its issue surface's port, as egress describes
+// it.
+var proxyIssuePeer = fmt.Sprintf(
+	"map[kubernetes.io/metadata.name:%s]/map[app.kubernetes.io/instance:%s app.kubernetes.io/name:tool-proxy] TCP/%d",
+	proxyNamespace, releaseName, proxyIssuePort)
+
+func TestChart_GivesTheConnectorACredentialOfTheProxysAudienceAndAWayToItsIssueSurfaceAlone(t *testing.T) {
+	on := render(t, proxyValues...)
+	pod := named[appsv1.Deployment](t, on, "Deployment", releaseNamespace, releaseName+"-connector").Spec.Template.Spec
+	var projected *corev1.ProjectedVolumeSource
+	for _, volume := range pod.Volumes {
+		if volume.Name == proxyCredential {
+			projected = volume.Projected
+		}
+	}
+	if projected == nil || len(projected.Sources) != 1 || projected.Sources[0].ServiceAccountToken == nil {
+		t.Fatalf("the connector's tool proxy credential = %+v, want one projected ServiceAccount token", projected)
+	}
+	token := projected.Sources[0].ServiceAccountToken
+	if token.Audience != "garam-tool-proxy" || token.Path != "token" ||
+		token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 {
+		t.Errorf("the connector's tool proxy credential = %+v, want the audience garam-tool-proxy for 600 s", token)
+	}
+	if !slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == proxyCredential && m.MountPath == proxyCredentialPath && m.ReadOnly
+	}) {
+		t.Errorf("the credential is not mounted read-only at %s: %+v", proxyCredentialPath, pod.Containers[0].VolumeMounts)
+	}
+	if got := egress(policy(t, on, "connector").Spec.Egress); !slices.Contains(got, proxyIssuePeer) ||
+		slices.Contains(got, proxyPeer) {
+		t.Errorf("the connector's egress = %v, want the proxy's issue surface and not its tool surface", got)
+	}
+
+	off := render(t, workspaceValues...)
+	offPod := named[appsv1.Deployment](t, off, "Deployment", releaseNamespace, releaseName+"-connector").Spec.Template.Spec
+	if slices.ContainsFunc(offPod.Volumes, func(v corev1.Volume) bool { return v.Name == proxyCredential }) {
+		t.Errorf("with toolProxy off the connector holds a credential of the proxy's audience")
+	}
+	if got := egress(policy(t, off, "connector").Spec.Egress); slices.ContainsFunc(got, func(rule string) bool {
+		return strings.Contains(rule, "tool-proxy")
+	}) {
+		t.Errorf("with toolProxy off the connector's egress = %v, want no way to a proxy", got)
 	}
 }

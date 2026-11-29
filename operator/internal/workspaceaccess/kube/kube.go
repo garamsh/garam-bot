@@ -1,10 +1,11 @@
-// Package kube is the workspace access domain's Pods and Bots, and its model gateway's roots, over a
-// Kubernetes API server.
+// Package kube is the workspace access domain's Pods and Bots, its model gateway's and tool proxy's
+// roots, and the Bots' tool catalogs, over a Kubernetes API server.
 package kube
 
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
@@ -16,8 +17,10 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
-	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/issuertrust"
+	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/proxyissuer"
 )
 
 // RuntimeContainer is the container of a Bot's Pod its process runs in, whose ID names the workload
@@ -183,21 +186,57 @@ func (l LiveBots) UID(ctx context.Context, bot workspaceaccess.Bot) (string, boo
 	return string(read.UID), true, nil
 }
 
-// GatewayRoots is the ConfigMap Name in Namespace, under Key, the place's model gateway publishes its
-// roots to (garam-bot-operator ADR 0100). The connector only gets it.
-type GatewayRoots struct {
+// PublishedRoots is the ConfigMap Name in Namespace, under Key, the place's model gateway or tool proxy
+// publishes its roots to (garam-bot-operator ADRs 0100 and 0101). The connector only gets it.
+type PublishedRoots struct {
 	Kube      kubernetes.Interface
 	Namespace string
 	Name      string
 	Key       string
 }
 
-var _ gatewayissuer.Roots = GatewayRoots{}
+var _ issuertrust.Roots = PublishedRoots{}
 
-func (g GatewayRoots) Roots(ctx context.Context) (string, error) {
+func (g PublishedRoots) Roots(ctx context.Context) (string, error) {
 	held, err := g.Kube.CoreV1().ConfigMaps(g.Namespace).Get(ctx, g.Name, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("read the ConfigMap %s/%s: %w", g.Namespace, g.Name, err)
 	}
 	return held.Data[g.Key], nil
+}
+
+// ToolCatalogs are the Bots' tool catalogs in Namespace, the tool credentials' namespace, which the
+// manager writes (garam-bot-operator ADR 0103). The connector gets each by name and lists none. Log,
+// where set, takes the warning that a catalog is not of its form.
+type ToolCatalogs struct {
+	Kube      kubernetes.Interface
+	Namespace string
+	Log       *slog.Logger
+}
+
+var _ proxyissuer.Catalogs = ToolCatalogs{}
+
+// Catalog answers the tool catalog of the Bot of uid, and false where there is none, or the ConfigMap of
+// its name is not of toolcatalog's form, which it warns of by the ConfigMap's name alone, as its data
+// is not this program's to log.
+func (c ToolCatalogs) Catalog(ctx context.Context, uid string) (toolcatalog.Catalog, bool, error) {
+	name := toolcatalog.Name(uid)
+	if name == "" {
+		return toolcatalog.Catalog{}, false, nil
+	}
+	held, err := c.Kube.CoreV1().ConfigMaps(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return toolcatalog.Catalog{}, false, nil
+	case err != nil:
+		return toolcatalog.Catalog{}, false, fmt.Errorf("read the tool catalog %s/%s: %w", c.Namespace, name, err)
+	}
+	catalog, err := toolcatalog.Decode(held.Data)
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("the tool catalog is not of its form, and names no tool", "namespace", c.Namespace, "name", name)
+		}
+		return toolcatalog.Catalog{}, false, nil
+	}
+	return catalog, true, nil
 }

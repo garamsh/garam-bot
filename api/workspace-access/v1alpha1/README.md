@@ -71,7 +71,7 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 413 | `invalid` | The files' content is above 64 KiB (FILE-1) |
 | 422 | `unsupported` | The server cannot serve the attachment as declared: its form, its class or its harness (WS-1) |
 | 429 | `temporarily_unavailable` | A limit of the bot or of its instance is reached: try again after `Retry-After` (LIMIT-1 to LIMIT-3) |
-| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, or the call carries no subject for a tool WS-1's answer names `federated` (TOK-1) |
+| 503 | `waiting_for_gateway` | The place has no issuer of session tokens, holds no view yet of the tools of a bot that declares tools, or the call carries no subject for a tool WS-1's answer names `federated` (WS-1, WS-2, TOK-1) |
 | 503 | `temporarily_unavailable` | The server, a provider or an issuer cannot answer now: try again after `Retry-After` where it is given |
 
 Interface 3's errors reach the client so:
@@ -132,7 +132,8 @@ Interface 3's errors reach the client so:
   - **Naming.** The server names the workspace from the bot's identity and the attachment, so no bot reaches another's, and a bot made again under the same name, with a new identity, gets a new workspace.
   - **The spec.** It builds the workspace's interface 3 spec from the attachment's WorkspaceClass and the place's configuration: the image for the bot's harness, interface 2's `Port`, and the egress the place gives that provider's workspaces.
   - **What it refuses.** An attachment the server cannot serve is answered 422 `unsupported` with its reason: a provider the place does not run, a harness with no image, a class interface 3 refuses, or a form of attachment this release does not serve.
-- **WS-2.** `GET` answers the same `Workspace` and changes nothing. It answers 404 `not_found` before the first acquire.
+  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After` in place of the workspace, as TOK-1 does. The acquire is still made, and a later one changes nothing more. An answer of no tools would have a client that reads it once run without the tools it waits on.
+- **WS-2.** `GET` answers the same `Workspace` and changes nothing. It answers 404 `not_found` before the first acquire, and waits as WS-1 does while the place holds no view of the bot's tools.
 - **The answer.** `Workspace` is:
   - `attachment`: the attachment's name;
   - `phase`: one of interface 3's phases;
@@ -191,6 +192,7 @@ Interface 3's errors reach the client so:
   Each token lives at most an hour, and grants nothing outside its own service and this bot's workspace.
   - **The issuers.** The server obtains the tokens from the place's model gateway (interface 5) and tool proxy for the bot, and MUST NOT keep them past its answer.
   - **No issuer.** A server with no issuer configured MUST answer 503 `waiting_for_gateway`.
+  - **No view of the bot's tools yet.** Where the bot declares tools and the place holds no view yet of which it holds available, the server MUST answer 503 `waiting_for_gateway` with `Retry-After`, and no token is issued. A tool absent from a view the place holds is unavailable, and is not waited for. WS-1 and WS-2 wait the same way.
   - **The body.** The call carries no body, or `TokensRequest`, `{"subjects": {<tool>: <token>}}`.
     - **What a subject is.** For each tool WS-1's answer names `federated`, the client sends the bot's own token issued for that tool's `audience`. The server passes it to the tool proxy, which exchanges it at the tool's issuer (interface 8's FED-1).
     - **What the server takes.** A subject is a JWT the place issued for the calling workload, as it issues the call's credential (CRED-2), and the server MUST check that it:
@@ -199,7 +201,7 @@ Interface 3's errors reach the client so:
       - carries `exp` and `iat`, has not expired, and lives at most `MaxCredentialLife`, an hour;
       - is at most `MaxSubjectBytes`, 16 KiB.
 
-      At a cluster the server checks it by a TokenReview of the tool's audience, so the API server verifies its signature, its audience and the Pod it is bound to. A TokenReview admits a token naming the tool's audience among others, and answers no `exp` or `iat`, so the server then also reads the JWT's `aud`, `exp` and `iat` itself, as it reads the call's credential for CRED-2, and refuses one that names more than one audience or that the bullets above refuse.
+      At a cluster the server may check it as it checks the call's credential for CRED-2, verifying its signature against the API server's ServiceAccount issuer and keys and reading the live Pod it is bound to, whose name and uid must be the calling instance's. A TokenReview of the tool's audience is another way: the API server then verifies its signature, its audience and the Pod it is bound to, but admits a token naming the tool's audience among others and answers no `exp` or `iat`. Either way the server reads the JWT's `aud`, `exp` and `iat` itself, as it reads the call's credential for CRED-2, and refuses one that names more than one audience or that the bullets above refuse.
     - **What is refused.** A subject for a tool the answer does not name `federated`, or one the server does not take, MUST be answered 400 `invalid`, and no token is issued.
     - **A federated tool with no subject.** The call MUST be answered 503 `waiting_for_gateway`, and no token is issued, the model's among them. A client of an earlier release sends none, and its bot waits as a bot with no issuer does.
     - **Keeping them.** The server MUST NOT keep a subject past its answer. A subject is a token, so SEC-1 binds it.
@@ -207,9 +209,11 @@ Interface 3's errors reach the client so:
   - **The order.** A call is refused in this order, the first that applies answering:
     1. the body and its subjects, 400 `invalid`;
     2. a workspace not acquired, 404 `not_found`;
-    3. no issuer, 503 `waiting_for_gateway`;
+    3. no issuer, or no view of the bot's tools yet, 503 `waiting_for_gateway`;
     4. a federated tool with no subject, 503 `waiting_for_gateway`;
     5. the bot's limit, 429 (LIMIT-1).
+
+    A subject is checked against the tools the view names, so a call the place holds no view for yet may be answered 503 before its subjects are checked.
 
     None of them takes from the bot's limit.
 - **TOK-2.** The client MUST write the tokens into the workspace's token files with FILE-1, and MUST obtain and write new ones before two thirds of the shortest `expiresIn` have passed. So none in the workspace is more than an hour old (interface 2's CRED-1).
@@ -252,6 +256,7 @@ Interface 3's errors reach the client so:
   - **No earlier server is sent one.** A client sends it only to a server whose answer names that member.
   - **No earlier client loses a tool it had.** A tool answers `federated` only where its declaration names a `federated` credential, which no declaration before interface 1's release 0.2.0 does. A bot whose declaration names one waits, the model's token with its tools', until its client sends the subject, as TOK-1 states.
 - **CRED-2's single audience** is a tightening of release 0.4.0: a credential whose `aud` names the server's own audience with another is refused. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
+- **The wait for a view of the bot's tools** of WS-1, WS-2 and TOK-1 is a tightening of release 0.5.0: a server that answered such a bot no tools and its model token alone answers 503 `waiting_for_gateway` with `Retry-After`, which every client of an earlier release already waits on (REN-1).
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
