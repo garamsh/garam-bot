@@ -99,7 +99,7 @@ func startCluster(t *testing.T, place conformance.Place) *conformance.Proxy {
 		Keys:       toolproxy.Keys{APIServer: apiKeys{apiKey}},
 		Pods:       toolproxy.Pods{Pods: credentialkube.Pods{Kube: client}, ServiceAccount: connectorAccount},
 		Issuer:     serviceAccounts + releaseNamespace + ":" + connectorAccount,
-		SigningKey: signing, Roots: place.Roots, Allowed: place.Allowed, Now: now.Now,
+		SigningKey: signing, Roots: place.Roots, Allowed: place.Allowed, HeaderTimeout: place.HeaderTimeout, Now: now.Now,
 		BotBurst: limits.BotBurst, BotEvery: 2 * time.Second, IssuerBurst: limits.IssuerBurst, IssuerEvery: time.Second,
 	}
 	var served atomic.Pointer[proxy.Proxy]
@@ -121,7 +121,7 @@ func startCluster(t *testing.T, place conformance.Place) *conformance.Proxy {
 	t.Cleanup(issue.Close)
 	secrets := &toolSecrets{t: t, kube: client}
 	return &conformance.Proxy{
-		ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(),
+		ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(), HeaderTimeout: place.HeaderTimeout,
 		Credential: func(o conformance.CredentialOptions) (string, error) {
 			key := apiKey
 			if o.Foreign {

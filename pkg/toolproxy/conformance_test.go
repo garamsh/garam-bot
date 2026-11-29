@@ -38,7 +38,7 @@ func TestProxy_PassesInterface8sSuite(t *testing.T) {
 		limits := conformance.Limits{BotBurst: 5, IssuerBurst: 20}
 		config := toolproxy.Config{
 			Place: bots, Keys: issuers, Pods: issuers, Issuer: connector, SigningKey: newKey(t),
-			Roots: place.Roots, Allowed: place.Allowed,
+			Roots: place.Roots, Allowed: place.Allowed, HeaderTimeout: place.HeaderTimeout,
 			Now: clock.Now, BotBurst: limits.BotBurst, BotEvery: 2 * time.Second, IssuerBurst: limits.IssuerBurst, IssuerEvery: time.Second,
 		}
 		var proxy atomic.Pointer[toolproxy.Proxy]
@@ -59,7 +59,7 @@ func TestProxy_PassesInterface8sSuite(t *testing.T) {
 		}))
 		t.Cleanup(issue.Close)
 		return &conformance.Proxy{
-			ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(),
+			ToolBase: tools.URL, IssueBase: issue.URL, Client: tools.Client(), HeaderTimeout: place.HeaderTimeout,
 			Credential: func(o conformance.CredentialOptions) (string, error) {
 				by, named := issuers, connector
 				if o.Foreign {
