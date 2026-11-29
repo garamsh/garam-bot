@@ -41,11 +41,11 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
    - **What the proxy does not take on the copy's word.** It checks DECL-2 and SEC-4 at every call: a server or token URL that is not https or is an IP literal is held unavailable, and a dialed address in a refused range is refused.
    - **Who writes it.** The manager, which reads the Bot's declaration in the watched namespaces, and each `secretRef` Secret there under decision 3.
 3. **With the proxy on, the manager gains `get` on Secrets in each watched namespace, and nothing more there.** This supersedes in part ADR 0091 decision 2, and `connector.md`'s rule that neither program holds a right on Secrets in a watched namespace.
-   - **The grant.** `get` alone, unnamed since a tool's Secret is not known ahead, with no `list` or `watch`. The chart renders it only where `toolProxy.enabled` is set. With the proxy off, the manager holds no Secret right there, as before, and `test/chart` checks both cases.
+   - **The grant.** `get` alone, unnamed since a tool's Secret is not known ahead, with no `list` or `watch`. The chart renders it only where `toolProxy.enabled` is set. With the proxy off, the manager holds no Secret right there, as before, and `test/chart` checks both cases. The grant and its test come with the pull request that writes the copy, not with this record's.
    - **What the manager reads.** Only a Secret a Bot's tool names by `secretRef`, and only where the Bot lists it in `permissions.secrets`.
    - **What it copies.** A value only where both opt-in annotations of interface 1's TOOL-2 match: `bot.garam.sh/tool-server` is exactly the tool's `server`, and `bot.garam.sh/tool-bots` names the Bot. A tool whose Secret does not opt in gets no credential, and the proxy holds it unavailable.
    - **What it logs.** Never a Secret's value.
-   - **Why the grant adds no real reach.** The manager already creates StatefulSets in the watched namespaces, so a Pod it builds could mount any Secret there. garam-bot#1314, in which the default `watchNamespaces` lets the manager run a Pod as the connector, bounds the reach the same way.
+   - **Why the grant adds no real reach.** The manager already creates StatefulSets in the watched namespaces, so a Pod it builds could mount any Secret there.
 4. **A removed Bot's Secret is deleted on owner evidence, as ADR 0099 decision 6 deletes a workspace.**
    - **A live check.** A `GET` of the Bot from the API server, by the Secret's namespace and name, answers NotFound or a UID other than the Secret's.
    - **A grace.** 10 minutes have passed since the manager first found it so. The first finding is held in memory, so a restart starts the grace again.
@@ -91,7 +91,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Rejected alternatives
 
-- **The proxy reading each Bot and its `secretRef` Secrets in the Bot's namespace:** it needs `get` on Secrets in every watched namespace, which RBAC cannot narrow by name, and a right on Bots (the PM's decision 6).
+- **The proxy reading each Bot and its `secretRef` Secrets in the Bot's namespace:** the right to read every Secret of each watched namespace would go to the proxy, the one program that reaches the internet's addresses, and no reach it already holds makes it equivalent, as the manager's StatefulSets make it for the manager (decision 3). It would need a right on Bots too (the PM's decision 6).
 - **The tool Secrets in the proxy's namespace:** the manager's right to write them would be `update` and `delete` on that namespace's Secrets unnamed, since a tool Secret's name is not known ahead, and so a right on the proxy's signing key and serving Secret.
 - **The tool Secrets created by the installer in the proxy's namespace from the start:** it needs no new right, but it changes what interface 1's `secretRef` names, a Secret of the Bot's own namespace.
 - **The proxy in the model gateway's namespace or program:** a tool's credential and the provider key would be in one place, and the gateway's rights would reach the other's objects.
