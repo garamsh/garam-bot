@@ -27,6 +27,7 @@ import (
 	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 	"github.com/garamsh/garam-bot/operator/internal/bottoken"
+	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
@@ -383,10 +384,15 @@ func TestPlacesOf_GivesThePodPlaceTheChartsToolProxyAsItsToolIssuerWhereItsFlags
 	}
 }
 
-func TestPlaceAudiences_AreTheBotTokenServersTheGatewaysTheProxysAndTheAPIServersOwn(t *testing.T) {
-	o := workspaceOptions{apiAudiences: stringList{"https://kubernetes.default.svc", "api"}}
+func TestPlaceAudiences_AreTheSharedSetOfInterface7sTheBotTokenServersAndTheAPIServers(t *testing.T) {
+	o := workspaceOptions{
+		audience: workspaceaccess.DefaultAudience, apiAudiences: stringList{"https://kubernetes.default.svc", "api"},
+	}
 	audiences := placeAudiences(o, workspaceEnv{botTokenAudience: bottoken.DefaultAudience})
 	assert.Equal(t, []string{
-		bottoken.DefaultAudience, "garam-model-gateway", "garam-tool-proxy", "https://kubernetes.default.svc", "api",
+		workspaceaccess.DefaultAudience, bottoken.DefaultAudience, "garam-model-gateway", "garam-tool-proxy",
+		"https://kubernetes.default.svc", "api",
 	}, audiences)
+	// The manager reads the same set (ADR 0106), so the two refuse one list.
+	assert.Equal(t, ownaudience.Of(workspaceaccess.DefaultAudience, bottoken.DefaultAudience, o.apiAudiences), audiences)
 }
