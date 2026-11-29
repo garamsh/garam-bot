@@ -41,8 +41,12 @@ const (
 	// workspaceCredentialName is interface 7's credential, beside interface 6's in the same volume.
 	workspaceCredentialName = "workspace-token"
 	botFileVolume           = "bot"
-	trustVolume             = "connector-trust"
-	credentialVolume        = "connector-credential"
+	// botInboxDir is where a Bot with no garam identity is given its tasks, on an emptyDir of its Pod
+	// (ADR 0104), and what `garam-bot send` writes to by default.
+	botInboxDir      = "/run/garam-bot/inbox"
+	botInboxVolume   = "inbox"
+	trustVolume      = "connector-trust"
+	credentialVolume = "connector-credential"
 
 	// credentialLifetime is the projected ServiceAccount token's expirationSeconds: the life the
 	// connector's bound refuses beyond is an hour, and the kubelet replaces it at 80 % (ADR 0097).
@@ -135,6 +139,13 @@ func (r *BotReconciler) applyStatefulSet(bot *botv1.Bot, set *appsv1.StatefulSet
 		mounts = append(mounts,
 			corev1.VolumeMount{Name: trustVolume, MountPath: trustDir, ReadOnly: true},
 			corev1.VolumeMount{Name: credentialVolume, MountPath: credentialDir, ReadOnly: true})
+	}
+	if !garamOwned {
+		spec.Volumes = append(spec.Volumes, corev1.Volume{
+			Name: botInboxVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		})
+		args = append(args, "--inbox-dir", botInboxDir)
+		mounts = append(mounts, corev1.VolumeMount{Name: botInboxVolume, MountPath: botInboxDir})
 	}
 	// Every field the API server would default is named, so a pass that changes nothing sends nothing.
 	probe := &corev1.Probe{

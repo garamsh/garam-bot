@@ -53,3 +53,20 @@ func TestInbox_AnswersTheFirstMessageByNameSettingAsideOneTooLargeAndARejectedOn
 	_, err = inbox.Next(ctx)
 	assert.ErrorIs(t, err, context.DeadlineExceeded, "an inbox of no message waits")
 }
+
+func TestPutMessage_GivesTheInboxOneWholeMessageAndRefusesWhatItCannotTake(t *testing.T) {
+	dir := t.TempDir()
+
+	require.NoError(t, bot.PutMessage(dir, "task-1", strings.NewReader("write the release notes")))
+	assert.Equal(t, []string{"task-1"}, names(t, dir), "the staging file is gone once the message is in place")
+	m, err := bot.NewInbox(dir, time.Millisecond, nil, nil).Next(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, bot.Message{ID: "task-1", Input: []agent.Input{{Text: "write the release notes"}}}, m)
+
+	assert.Error(t, bot.PutMessage(dir, "task-1", strings.NewReader("again")), "an id the inbox holds")
+	assert.Error(t, bot.PutMessage(dir, ".hidden", strings.NewReader("x")), "a name an Inbox skips")
+	assert.Error(t, bot.PutMessage(dir, "a/b", strings.NewReader("x")), "no task identifier")
+	assert.Error(t, bot.PutMessage(dir, "large", strings.NewReader(strings.Repeat("x", bot.MaxMessage+1))))
+	assert.NoError(t, bot.PutMessage(dir, "limit", strings.NewReader(strings.Repeat("x", bot.MaxMessage))))
+	assert.Equal(t, []string{"limit", "task-1"}, names(t, dir), "a refused message leaves nothing behind")
+}

@@ -261,7 +261,13 @@ var _ = Describe("Bot Controller", func() {
 			"--connector-url", botConnectorURL,
 			"--connector-trust-file", "/etc/garam-bot/connector/ca.crt",
 			"--workspace-credential-file", "/var/run/secrets/garam-connector/workspace-token",
-		)), "no --credential-file: it has no garam identity")
+			"--inbox-dir", "/run/garam-bot/inbox",
+		)), "no --credential-file: it has no garam identity, and it takes its tasks from its inbox")
+		Expect(set.Spec.Template.Spec.Volumes).To(ContainElement(corev1.Volume{
+			Name: "inbox", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		}))
+		Expect(set.Spec.Template.Spec.Containers[0].VolumeMounts).To(ContainElement(
+			corev1.VolumeMount{Name: "inbox", MountPath: "/run/garam-bot/inbox"}), "writable, for `garam-bot send`")
 		Expect(projectedTokens(set.Spec.Template.Spec)).To(Equal([]corev1.ServiceAccountTokenProjection{
 			{Audience: botWorkspaceAud, ExpirationSeconds: ptr.To[int64](600), Path: "workspace-token"},
 		}), "no token of interface 6's audience is projected")
@@ -333,6 +339,7 @@ var _ = Describe("Bot Controller", func() {
 
 		container := getIn(namespace, "local", &appsv1.StatefulSet{}).Spec.Template.Spec.Containers[0]
 		Expect(container.Args).NotTo(ContainElement("--mailbox-url"))
+		Expect(container.Args).To(ContainElements("--inbox-dir", "/run/garam-bot/inbox"), "its tasks are its inbox's")
 		Expect(container.Env).To(BeEmpty())
 		Expect(getIn(namespace, "local-connector-trust", &corev1.ConfigMap{}).Data).To(Equal(map[string]string{trustKeyForTest: botTrustBundle}))
 	})

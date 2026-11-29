@@ -57,10 +57,13 @@ func NewRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newRunCommand(), newProbeCommand(), newWorkspaceCommand())
+	root.AddCommand(newRunCommand(), newProbeCommand(), newSendCommand(), newStatusCommand(), newWorkspaceCommand())
 
 	return root
 }
+
+// defaultInboxDir is where the manager mounts a Bot's inbox, and where send writes by default.
+const defaultInboxDir = "/run/garam-bot/inbox"
 
 // defaultStatusFile is where run writes the status and probe reads it, on a volume both share.
 const defaultStatusFile = "/run/garam-bot/status.json"
@@ -133,6 +136,42 @@ func newProbeCommand() *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&statusFile, "status-file", defaultStatusFile, "file run writes the status to")
+
+	return command
+}
+
+func newStatusCommand() *cobra.Command {
+	var statusFile string
+	command := &cobra.Command{
+		Use:   "status",
+		Short: "Print the status file run writes, as it holds it",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			data, err := os.ReadFile(statusFile)
+			if err != nil {
+				return fmt.Errorf("read the status: %w", err)
+			}
+			_, err = command.OutOrStdout().Write(data)
+
+			return err
+		},
+	}
+	command.Flags().StringVar(&statusFile, "status-file", defaultStatusFile, "file run writes the status to")
+
+	return command
+}
+
+func newSendCommand() *cobra.Command {
+	var inboxDir string
+	command := &cobra.Command{
+		Use:   "send ID",
+		Short: "Give the bot's inbox one message, read from stdin, under the task identifier ID",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			return bot.PutMessage(inboxDir, args[0], command.InOrStdin())
+		},
+	}
+	command.Flags().StringVar(&inboxDir, "inbox-dir", defaultInboxDir, "the inbox directory run reads its messages from")
 
 	return command
 }
