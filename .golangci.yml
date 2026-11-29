@@ -6,7 +6,7 @@
 # `defer x.Close()` / `t.Cleanup(func(){ x.Close() })` patterns are noise
 # in Go. Catching genuine unhandled errors is still the job of code review.
 #
-# Pinned version: v2.15.0 — verified against
+# Pinned version: v2.15.0, in tools.mk — verified against
 # https://github.com/golangci/golangci-lint/releases/latest before adoption
 # (docs/convention/ci.md §"Verify a pinned dependency before adopting it").
 version: "2"

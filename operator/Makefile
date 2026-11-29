@@ -700,10 +700,9 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   [ -n "$$v" ] || { echo "Set ENVTEST_K8S_VERSION manually (k8s.io/api replace has no tag)" >&2; exit 1; }; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
-# The PM moves this pin too, for the reason above. Nothing schedules the
-# review: no Kubernetes release bears on it, so it moves when a Go release or a
-# lint failure requires it.
-GOLANGCI_LINT_VERSION ?= v2.15.0
+# The golangci-lint pin lives in the root's tools.mk, shared with the root
+# Makefile's lint, so the two cannot name different versions.
+include ../tools.mk
 
 # The PM moves this pin too. chart-check renders and installs the connector chart with it.
 HELM_VERSION ?= v4.3.1
