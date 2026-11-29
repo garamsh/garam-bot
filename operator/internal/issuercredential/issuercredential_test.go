@@ -103,3 +103,51 @@ func TestNew_RefusesAVerifierWithoutItsKeysPodsAudienceOrLife(t *testing.T) {
 	_, err = issuercredential.New(whole)
 	assert.NoError(t, err, "control: the whole config")
 }
+
+// signAt is sign's credential of the service's own audience, issued at iat and valid from nbf to exp.
+func signAt(t *testing.T, key *ecdsa.PrivateKey, iat, nbf, exp time.Time) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
+	require.NoError(t, err)
+	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Issuer: apiIssuer, Subject: "system:serviceaccount:" + namespace + ":" + account, Audience: jwt.Audience{audience},
+		IssuedAt: jwt.NewNumericDate(iat), NotBefore: jwt.NewNumericDate(nbf), Expiry: jwt.NewNumericDate(exp),
+	}).Claims(map[string]any{"kubernetes.io": map[string]any{
+		"namespace": namespace, "pod": map[string]any{"name": pod, "uid": podUID},
+		"serviceaccount": map[string]any{"name": account},
+	}}).Serialize()
+	require.NoError(t, err)
+	return raw
+}
+
+func TestVerifier_ReadsIatAndNbfWithItsLeewayAndRefusesALifePastItsMaximum(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	now := time.Unix(1_900_000_000, 0)
+	v, err := issuercredential.New(issuercredential.Config{
+		Keys: keys{key}, Pods: pods{}, Audience: audience, MaxLife: time.Hour, Leeway: time.Minute,
+		Now: func() time.Time { return now },
+	})
+	require.NoError(t, err)
+	exp := now.Add(30 * time.Minute)
+	for name, want := range map[string]struct {
+		iat, nbf, exp time.Time
+		taken         bool
+	}{
+		"control: issued a minute ago":       {now.Add(-time.Minute), now.Add(-time.Minute), exp, true},
+		"an iat within the leeway":           {now.Add(50 * time.Second), now, exp, true},
+		"an iat past the leeway":             {now.Add(70 * time.Second), now, exp, false},
+		"an nbf within the leeway":           {now, now.Add(50 * time.Second), exp, true},
+		"an nbf past the leeway":             {now, now.Add(70 * time.Second), exp, false},
+		"a life of the maximum":              {now.Add(-time.Minute), now.Add(-time.Minute), now.Add(59 * time.Minute), true},
+		"a life of the maximum and a second": {now.Add(-time.Minute), now.Add(-time.Minute), now.Add(59*time.Minute + time.Second), false},
+	} {
+		_, err := v.Verify(context.Background(), signAt(t, key, want.iat, want.nbf, want.exp))
+		if want.taken {
+			assert.NoError(t, err, name)
+		} else {
+			assert.ErrorIs(t, err, issuercredential.ErrCredential, name)
+		}
+	}
+}
