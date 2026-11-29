@@ -28,8 +28,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          BotPool is the set of pods the Shared bots that name it run in, one garam-bot per pod and a
-          process per bot.
+          BotPool is the set of pods the Shared bots that name it run in, one garam-bot per pod: a host of
+          Bots that runs a part for each bot its place assigns it (interface 9).
         properties:
           apiVersion:
             description: |-

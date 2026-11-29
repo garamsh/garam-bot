@@ -31,8 +31,9 @@ import (
 const usage = `usage: bot-token-reference --dir DIR <subcommand> [arguments]
 
   serve [--listen ADDR]
-  credential NAMESPACE NAME [--audience AUDIENCE] [--also-audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start]
+  credential NAMESPACE NAME | credential --host HOST [--audience AUDIENCE] [--also-audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start]
   bot NAMESPACE NAME --owner garam|cluster
+  host HOST NAMESPACE [--bot NAME]...
   binding ACCESS_TOKEN
 `
 
@@ -56,6 +57,8 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		answer, err = credential(*dir, rest)
 	case "bot":
 		answer, err = bot(*dir, rest)
+	case "host":
+		answer, err = host(*dir, rest)
 	case "binding":
 		answer, err = binding(*dir, rest)
 	default:
@@ -176,18 +179,24 @@ type CredentialAnswer struct {
 	Credential string `json:"credential"`
 }
 
-// credential signs a place credential naming the bot namespace/name, as the place issues one.
+// credential signs a place credential naming the bot namespace/name, or with --host the host instance
+// HOST, as the place issues one.
 func credential(dir string, args []string) (any, error) {
 	flags := flag.NewFlagSet("credential", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	hostOf := flags.String("host", "", "")
 	audience := flags.String("audience", Audience, "")
 	alsoAudience := flags.String("also-audience", "", "")
 	expired := flags.Bool("expired", false, "")
 	lifetime := flags.Duration("lifetime", 10*time.Minute, "")
 	beforeStart := flags.Bool("before-start", false, "")
 	positional, err := parseInterleaved(flags, args)
-	if err != nil || len(positional) != 2 {
-		return nil, usageError("credential takes NAMESPACE NAME, --audience, --also-audience, --expired, --lifetime and --before-start")
+	subject := strings.Join(positional, "/")
+	if *hostOf != "" {
+		subject = hostSubject + *hostOf
+	}
+	if err != nil || len(positional) != 2 && *hostOf == "" || len(positional) != 0 && *hostOf != "" {
+		return nil, usageError("credential takes NAMESPACE NAME or --host HOST, --audience, --also-audience, --expired, --lifetime and --before-start")
 	}
 	read, err := os.ReadFile(filepath.Join(dir, CredentialKeyFile))
 	if err != nil {
@@ -224,7 +233,7 @@ func credential(dir string, args []string) (any, error) {
 		now, expiry = started.Add(-time.Second), time.Now().Add(10*time.Minute)
 	}
 	raw, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Issuer: issuer, Subject: positional[0] + "/" + positional[1], Audience: audiences,
+		Issuer: issuer, Subject: subject, Audience: audiences,
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(expiry),
 		ID: rand.Text(),
 	}).Serialize()
@@ -261,27 +270,60 @@ func bot(dir string, args []string) (any, error) {
 		return nil, err
 	}
 	bots[positional[0]+"/"+positional[1]] = Owner(*owner)
-	encoded, err := json.Marshal(bots)
+	if err := writeWhole(dir, BotsFile, bots); err != nil {
+		return nil, err
+	}
+	return map[string]string{"namespace": positional[0], "name": positional[1], "owner": *owner}, nil
+}
+
+// stringList is a flag taken more than once.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+// host makes HOST a host instance of interface 9 whose Bots are of NAMESPACE, assigned the bots each
+// --bot names and no other, as the place's assignment does (BOT-3). A host made again replaces its
+// assignment.
+func host(dir string, args []string) (any, error) {
+	flags := flag.NewFlagSet("host", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var assigned stringList
+	flags.Var(&assigned, "bot", "")
+	positional, err := parseInterleaved(flags, args)
+	if err != nil || len(positional) != 2 {
+		return nil, usageError("host takes HOST NAMESPACE and --bot NAME")
+	}
+	hosts, err := readHosts(dir)
 	if err != nil {
 		return nil, err
 	}
-	staged, err := os.CreateTemp(dir, BotsFile+".*")
-	if err != nil {
+	hosts[positional[0]] = Host{Namespace: positional[1], Bots: assigned}
+	if err := writeWhole(dir, HostsFile, hosts); err != nil {
 		return nil, err
+	}
+	return map[string]any{"host": positional[0], "namespace": positional[1], "bots": []string(assigned)}, nil
+}
+
+// writeWhole writes value to dir/name as JSON, by a rename, so the server never reads a partial file.
+func writeWhole(dir, name string, value any) error {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	staged, err := os.CreateTemp(dir, name+".*")
+	if err != nil {
+		return err
 	}
 	defer func() { _ = os.Remove(staged.Name()) }()
 	if _, err := io.Copy(staged, bytes.NewReader(encoded)); err != nil {
 		_ = staged.Close()
-		return nil, err
+		return err
 	}
 	if err := staged.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	// A rename, so the server never reads a partial file.
-	if err := os.Rename(staged.Name(), filepath.Join(dir, BotsFile)); err != nil {
-		return nil, err
-	}
-	return map[string]string{"namespace": positional[0], "name": positional[1], "owner": *owner}, nil
+	return os.Rename(staged.Name(), filepath.Join(dir, name))
 }
 
 // BindingAnswer is what the binding subcommand prints: the RFC 7638 thumbprint of the key a token is

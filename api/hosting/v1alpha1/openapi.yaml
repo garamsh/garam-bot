@@ -1,0 +1,140 @@
+# The wire schemas of hosting v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of doc.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: hosting
+  version: v1alpha1
+  description: The place's server from which a host of Bots takes the Bots assigned to it and to which it reports each one's availability.
+servers:
+  - url: "{base}"
+    variables:
+      base:
+        default: https://place.example
+paths:
+  /hosting/v1alpha1/assignment:
+    parameters:
+      - $ref: "#/components/parameters/Proof"
+    get:
+      operationId: getAssignment
+      summary: The Bots assigned to the host instance, answered at once where they changed after the cursor, and otherwise held up to wait seconds (ASSIGN-1, ASSIGN-2).
+      security: [{ credential: [] }]
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: The cursor of the assignment the client holds. Absent, or a cursor that is not the current one, the server answers at once.
+          schema: { type: string }
+        - name: wait
+          in: query
+          required: false
+          description: The seconds the server may hold the request while nothing changes.
+          schema: { type: integer, minimum: 0, maximum: 50, default: 50 }
+      responses:
+        "200":
+          description: The assignment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Assignment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+  /hosting/v1alpha1/bots/{name}/availability:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of a Bot assigned to the host instance.
+        schema: { type: string, minLength: 1 }
+      - $ref: "#/components/parameters/Proof"
+    put:
+      operationId: reportAvailability
+      summary: Report one bot's availability (REP-1).
+      security: [{ credential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Report" }
+      responses:
+        "204":
+          description: The report is taken.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+components:
+  securitySchemes:
+    credential:
+      type: http
+      scheme: bearer
+      description: A place credential naming the host instance, of this interface's own audience, read again for each request (CRED-1).
+  parameters:
+    Proof:
+      name: DPoP
+      in: header
+      required: true
+      description: A DPoP proof (RFC 9449) for this request, signed with the key pinned to the host instance (PROOF-1, PIN-1).
+      schema: { type: string }
+  responses:
+    Error:
+      description: A refusal.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Unauthorized:
+      description: A refusal that carries the DPoP challenge (PROOF-1).
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Retry:
+      description: A refusal that may carry Retry-After, after which the client tries again.
+      headers:
+        Retry-After:
+          required: false
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+  schemas:
+    Assignment:
+      type: object
+      required: [cursor, namespace, bots]
+      properties:
+        cursor: { type: string, description: "Names this assignment. An answer whose cursor is the one asked after carries the same Bots." }
+        namespace: { type: string, description: "The one namespace of the host instance's Bots." }
+        bots:
+          type: array
+          items: { $ref: "#/components/schemas/AssignedBot" }
+          description: Every Bot assigned to the host instance, in name order.
+    AssignedBot:
+      type: object
+      required: [bot]
+      properties:
+        bot: { description: "The Bot in interface 1's file form, as a JSON object." }
+        binding: { description: "The controller binding the Bot's owner names, in the schema of interface 12's BIND-1, present only for a Bot a controller declared." }
+    Report:
+      type: object
+      required: [available, reason, since]
+      properties:
+        available: { type: boolean }
+        reason: { type: string, description: "Available where available is true, and otherwise one of interface 1's STA-2 reasons." }
+        since: { type: string, format: date-time, description: "When the availability last changed." }
+        observedGeneration: { type: integer, minimum: 0, description: "The generation of the Bot the part runs." }
+        message: { type: string, maxLength: 1024, description: "Display text." }
+    Code:
+      type: string
+      enum: [invalid, invalid_credential, invalid_dpop_proof, invalid_key, unknown_host, unknown_bot, not_found, temporarily_unavailable]
+      description: Names a refusal. A client keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        error_description: { type: string }

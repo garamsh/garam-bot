@@ -7,11 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 )
@@ -38,7 +41,7 @@ func (p *place) control() http.Handler {
 
 // controlled are the subcommands control serves.
 var controlled = map[string]bool{
-	"bot": true, "remake": true, "remove": true, "instance": true, "restart": true, "end": true,
+	"bot": true, "remake": true, "remove": true, "instance": true, "assign": true, "unassign": true, "restart": true, "end": true,
 	"workspace": true, "seed": true, "file": true, "link": true, "exists": true, "issuer": true, "max-dials": true, "clock": true,
 	"limits": true,
 }
@@ -134,11 +137,13 @@ func (p *place) run(name string, args []string) (any, error) {
 		p.dropInstance(inst)
 		if name == "end" {
 			inst.running = false
-			delete(p.instLimits, inst.id)
+			maps.DeleteFunc(p.instLimits, func(key string, _ *rate.Limiter) bool { return partOf(key, inst.id) })
 		} else {
 			inst.container = newID()
 		}
 		return InstanceAnswer{Instance: inst.id}, nil
+	case "assign", "unassign":
+		return p.assign(name, args)
 	case "workspace":
 		return p.moveSpace(args)
 	case "seed":
@@ -228,22 +233,50 @@ func (p *place) addBot(args []string) (any, error) {
 	return BotAnswer{Namespace: b.namespace, Name: b.name, UID: b.uid}, nil
 }
 
-// addInstance starts a workload instance of a bot, or one that runs no bot with --no-bot. The caller
-// holds mu.
+// addInstance starts a workload instance of a bot, one that runs no bot with --no-bot, or a host of
+// Bots of a namespace with --host (BOT-2). The caller holds mu.
 func (p *place) addInstance(args []string) (any, error) {
 	inst := &instance{id: newID(), container: newID(), running: true}
 	switch {
 	case len(args) == 1 && args[0] == "--no-bot":
+	case len(args) == 2 && args[0] == "--host":
+		inst.hosts, inst.namespace, inst.assigned = true, args[1], map[string]string{}
 	case len(args) == 2:
 		inst.bot = args[0] + "/" + args[1]
 		if b, ok := p.bots[inst.bot]; ok {
 			inst.botUID = b.uid
 		}
 	default:
-		return nil, errors.New("instance takes NAMESPACE NAME, or --no-bot")
+		return nil, errors.New("instance takes NAMESPACE NAME, --no-bot, or --host NAMESPACE")
 	}
 	p.instances[inst.id] = inst
 	return InstanceAnswer{Instance: inst.id}, nil
+}
+
+// assign assigns a bot of the host's namespace to the host instance, as interface 9's place does, or
+// takes it from the host, ending the bot's pin and dials there (BOT-2, DIAL-4). The caller holds mu.
+func (p *place) assign(name string, args []string) (any, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("%s takes INSTANCE NAME", name)
+	}
+	inst, ok := p.instances[args[0]]
+	if !ok || !inst.hosts {
+		return nil, errors.New("no such host instance")
+	}
+	if name == "unassign" {
+		delete(inst.assigned, args[1])
+		part := inst.partKey(args[1])
+		delete(p.pins, part)
+		delete(p.instLimits, inst.id+"#"+args[1])
+		p.closeDials(func(d *dial) bool { return d.instance == part })
+		return done{}, nil
+	}
+	b, ok := p.bots[inst.namespace+"/"+args[1]]
+	if !ok {
+		return nil, errors.New("no such bot in the host's namespace")
+	}
+	inst.assigned[b.name] = b.uid
+	return done{}, nil
 }
 
 // moveSpace moves a workspace, by its bot's UID and its attachment, to a phase behind the server.

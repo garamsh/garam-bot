@@ -137,7 +137,7 @@ type caller struct {
 }
 
 // authenticated runs next for a request whose credential, proof and key hold, and whose bot declares
-// the attachment it names (CRED-2, LIMIT-2, BOT-1, PROOF-1, PIN-1).
+// the attachment it names (CRED-2, LIMIT-2, BOT-1, BOT-2, PROOF-1, PIN-1).
 func (s *server) authenticated(next func(http.ResponseWriter, *http.Request, caller)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		credential, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -149,9 +149,15 @@ func (s *server) authenticated(next func(http.ResponseWriter, *http.Request, cal
 			challenge(w, v1alpha1.CodeInvalidCredential, "the place's credential does not hold")
 			return
 		}
+		named := r.Header.Values(v1alpha1.HeaderBot)
+		header := strings.Join(named, ",")
 		p := s.place
 		p.mu.Lock()
-		if !limiter(p.instLimits, id, instanceEvery, instanceBurst).Allow() {
+		limitKey := id
+		if inst, ok := p.instances[id]; ok {
+			limitKey = inst.limitKey(header)
+		}
+		if !limiter(p.instLimits, limitKey, instanceEvery, instanceBurst).Allow() {
 			p.mu.Unlock()
 			retry(w, instanceEvery)
 			refuse(w, http.StatusTooManyRequests, v1alpha1.CodeTemporarilyUnavailable, "the instance's request limit")
@@ -163,15 +169,11 @@ func (s *server) authenticated(next func(http.ResponseWriter, *http.Request, cal
 			challenge(w, v1alpha1.CodeInvalidCredential, "the credential's instance does not run")
 			return
 		}
-		b := p.bots[inst.bot]
-		if b != nil && b.uid != inst.botUID {
-			// The instance is of the bot's earlier incarnation, which is gone.
-			b = nil
-		}
-		instanceKey := inst.key()
+		b, why := p.botOf(inst, named)
+		instanceKey := inst.partKey(header)
 		p.mu.Unlock()
 		if b == nil {
-			refuse(w, http.StatusForbidden, v1alpha1.CodeUnknownBot, "the instance runs no bot the place runs")
+			refuse(w, http.StatusForbidden, v1alpha1.CodeUnknownBot, why)
 			return
 		}
 		thumbprint, err := s.proofKey(r, credential)
@@ -196,6 +198,36 @@ func (s *server) authenticated(next func(http.ResponseWriter, *http.Request, cal
 		}
 		next(w, r, caller{instance: instanceKey, bot: b, attachment: attachment})
 	}
+}
+
+// botOf resolves the bot a request of the instance is for, from what the place runs and the Garam-Bot
+// header named: a single bot's instance runs its bot, and the header, where given, names it; a host's
+// request names one bot the place assigned it (BOT-1, BOT-2). It answers why where there is none. The
+// caller holds mu.
+func (p *place) botOf(inst *instance, named []string) (*bot, string) {
+	if len(named) > 1 {
+		return nil, "Garam-Bot is given more than once"
+	}
+	header := strings.Join(named, "")
+	if inst.hosts {
+		uid, ok := inst.assigned[header]
+		if !ok {
+			return nil, "a host's request names in Garam-Bot no bot the place assigned it"
+		}
+		if b := p.bots[inst.namespace+"/"+header]; b != nil && b.uid == uid {
+			return b, ""
+		}
+		return nil, "the bot assigned to the host is gone"
+	}
+	b := p.bots[inst.bot]
+	if b == nil || b.uid != inst.botUID {
+		// The instance is of the bot's earlier incarnation, which is gone, or runs no bot.
+		return nil, "the instance runs no bot the place runs"
+	}
+	if len(named) == 1 && header != b.name {
+		return nil, "Garam-Bot names another bot than the credential's"
+	}
+	return b, ""
 }
 
 // verify answers the instance a credential names, where it is one the server signed for its audience
@@ -372,7 +404,7 @@ func (s *server) verifySubject(subject, audience string, b *bot) error {
 	p := s.place
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if inst, ok := p.instances[claims.Subject]; !ok || inst.bot != b.key() || inst.botUID != b.uid {
+	if inst, ok := p.instances[claims.Subject]; !ok || !inst.runs(b) {
 		return errors.New("the subject names no workload of the calling bot")
 	}
 	return nil

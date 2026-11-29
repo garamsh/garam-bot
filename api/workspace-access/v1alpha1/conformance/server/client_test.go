@@ -92,6 +92,9 @@ type proofOptions struct {
 	corrupt bool
 	// none sends no proof, and twice sends two.
 	none, twice bool
+	// as names the bot in Garam-Bot, where it is not empty (BOT-2), and asTwice names it twice.
+	as      string
+	asTwice bool
 }
 
 // proof signs a proof for method and target with credential's hash.
@@ -173,6 +176,12 @@ func (p process) call(t *testing.T, credential, method, path string, body any, o
 	if credential != "" {
 		request.Header.Set("Authorization", "Bearer "+credential)
 	}
+	if o.as != "" {
+		request.Header.Set(v1alpha1.HeaderBot, o.as)
+		if o.asTwice {
+			request.Header.Add(v1alpha1.HeaderBot, o.as)
+		}
+	}
 	if credential != "" && !o.none {
 		request.Header.Set(v1alpha1.HeaderProof, p.proof(t, method, baseURL+path, credential, o))
 		if o.twice {
@@ -207,11 +216,13 @@ func refusalOf(t *testing.T, a answered) answered {
 	return a
 }
 
-// bot is one bot the fixture placed, with one running instance, its credential and its process.
+// bot is one bot the fixture placed, with one running instance, its credential and its process. A
+// bot of a host is one part of the host's instance, under its credential, naming itself in as.
 type bot struct {
 	namespace, name, uid string
 	instance, credential string
 	process              process
+	as                   string
 }
 
 var bots atomic.Int32
@@ -229,6 +240,30 @@ func newBot(t *testing.T, args ...string) *bot {
 	b.instance = instance(t, namespace, "mira")
 	b.credential = credential(t, b.instance)
 	return b
+}
+
+// newHost places a bot for each name in a namespace of its own, each with the attachment main, starts
+// a host instance of the namespace and assigns it the bots, and answers each bot as a part of the
+// host: the host's credential, a process of its own, and its name in Garam-Bot (BOT-2). A fixture that
+// cannot model a host skips the case.
+func newHost(t *testing.T, names ...string) []*bot {
+	t.Helper()
+	namespace := fmt.Sprintf("conformance-%d", bots.Add(1))
+	parts := make([]*bot, 0, len(names))
+	for _, name := range names {
+		var placed struct {
+			UID string `json:"uid"`
+		}
+		fixtureJSON(t, &placed, "bot", namespace, name, "--attachment", "main")
+		parts = append(parts, &bot{namespace: namespace, name: name, uid: placed.UID, process: newProcess(t), as: name})
+	}
+	host := instance(t, "--host", namespace)
+	hostCredential := credential(t, host)
+	for _, part := range parts {
+		run(t, "assign", host, part.name)
+		part.instance, part.credential = host, hostCredential
+	}
+	return parts
 }
 
 // spread answers n callers of b's bot, b among them, each another instance of it with its own
@@ -252,7 +287,7 @@ func instancesFor(l limits, calls int) int {
 
 func (b *bot) call(t *testing.T, method, path string, body any) answered {
 	t.Helper()
-	return b.process.call(t, b.credential, method, path, body, proofOptions{})
+	return b.process.call(t, b.credential, method, path, body, proofOptions{as: b.as})
 }
 
 func (b *bot) acquire(t *testing.T, attachment string) answered {
@@ -317,6 +352,9 @@ func (b *bot) dial(t *testing.T, attachment, upgrade string) dialed {
 	require.NoError(t, err)
 	request.Header.Set("Authorization", "Bearer "+b.credential)
 	request.Header.Set(v1alpha1.HeaderProof, b.process.proof(t, http.MethodGet, target, b.credential, proofOptions{}))
+	if b.as != "" {
+		request.Header.Set(v1alpha1.HeaderBot, b.as)
+	}
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", upgrade)
 	require.NoError(t, request.Write(conn))

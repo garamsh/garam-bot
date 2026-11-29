@@ -380,6 +380,10 @@ func (p *place) control() http.Handler {
 	return mux
 }
 
+// notHosting is the fixture's answer for a host of Bots, which the connector serves only with
+// interface 9 (garam-bot#1357): the suite's case skips with it (BOT-2).
+var notHosting = map[string]string{"cannotModel": "the connector serves no host of Bots until garam-bot#1357"}
+
 func (p *place) run(ctx context.Context, name string, args []string) (any, error) {
 	switch name {
 	case "bot":
@@ -396,7 +400,12 @@ func (p *place) run(ctx context.Context, name string, args []string) (any, error
 		workspaceaccess.SweepPastGrace(ctx, p.service)
 		return answer, nil
 	case "instance":
+		if len(args) > 0 && args[0] == "--host" {
+			return notHosting, nil
+		}
 		return p.addInstance(args)
+	case "assign", "unassign":
+		return notHosting, nil
 	case "restart", "end":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("%s takes INSTANCE", name)

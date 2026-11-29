@@ -49,10 +49,14 @@ func TestServer(t *testing.T) {
 		{"PIN-1/a second key for one instance is refused with invalid_key", pinSecondKey},
 		{"PIN-1/a restarted instance pins its new key", pinRestarted},
 		{"PIN-1/a new instance of the bot pins its own key", pinNewInstance},
+		{"PIN-1/a host pins a key for each of its bots", pinHostBots},
 		{"BOT-1/a workload that runs no bot is unknown", botNoBot},
 		{"BOT-1/an attachment of another bot is not found", botOtherAttachment},
 		{"BOT-1/a bot made again under its name reaches a new workspace and not the old", botRemade},
 		{"BOT-1/an instance of the bot's earlier incarnation reaches nothing", botEarlierIncarnation},
+		{"BOT-2/a host's request naming a bot assigned to it reaches that bot's workspace", hostAssigned},
+		{"BOT-2/a host's request naming no bot, or one not assigned to it, is unknown_bot", hostUnassigned},
+		{"BOT-2/a single bot's credential naming another bot in Garam-Bot is unknown_bot", hostHeaderDisagrees},
 		{"WS-1/acquire is idempotent and answers the workspace's state", acquireIdempotent},
 		{"WS-1/acquire starts a stopped workspace and recovers a failed one with its data", acquireRecovers},
 		{"WS-1/a token file is gone after a stop or a recovery, and is written again", tokensGoneAfterStart},
@@ -77,6 +81,7 @@ func TestServer(t *testing.T) {
 		{"DIAL-4/a dial closes when its instance ends", dialClosesWithInstance},
 		{"DIAL-4/a dial closes when its bot is gone", dialClosesWithBot},
 		{"DIAL-4/a dial closes when its workspace stops", dialClosesWithWorkspace},
+		{"DIAL-4/a dial closes when its bot is unassigned from its host", dialClosesWithAssignment},
 		{"TRUST-1/a model's trust is PEM roots, as CheckTrust takes them", trustAnswered},
 		{"TRUST-1/a tool's trust, where answered, is PEM roots, as CheckTrust takes them", toolTrustAnswered},
 		{"WS-1/a tool the place obtains by exchange names its audience", federatedAnswered},
@@ -90,6 +95,7 @@ func TestServer(t *testing.T) {
 		{"LIMIT-1/a bot past its limit is answered 429 alone, for each call that reaches a provider or an issuer", limitBot},
 		{"LIMIT-1/a call refused before a provider or an issuer is asked takes nothing", limitRefusedTakesNothing},
 		{"LIMIT-2/an instance past its request limit is answered 429, refused requests counted", limitInstance},
+		{"LIMIT-2/a host's request limit is each of its bots' own", limitHostBot},
 		{"SEC-1/a refusal carries no token and no credential", secretsNotInRefusal},
 		// Last: it moves the server's clock past every open dial's idle time.
 		{"DIAL-3/a dial idle for 120 seconds is closed, and one idle for 50 is not", dialIdle},
@@ -270,6 +276,65 @@ func botNoBot(t *testing.T) {
 	assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code)
 	// Control: a bot's instance is known.
 	assert.Equal(t, http.StatusNotFound, newBot(t).call(t, http.MethodGet, ws("main"), nil).status)
+}
+
+func pinHostBots(t *testing.T) {
+	parts := newHost(t, "mira", "zora")
+	mira, zora := parts[0], parts[1]
+	require.Equal(t, http.StatusOK, mira.acquire(t, "main").status, "the host's first bot pins its process's key")
+	assert.Equal(t, http.StatusOK, zora.acquire(t, "main").status, "the host's second bot pins another key")
+	thief := zora.process.call(t, mira.credential, http.MethodGet, ws("main"), nil, proofOptions{as: mira.name})
+	assert.Equal(t, http.StatusUnauthorized, thief.status)
+	assert.Equal(t, v1alpha1.CodeInvalidKey, thief.code, "a bot's pin is its own, not its host's")
+	// Control: each bot's own key is still taken.
+	assert.Equal(t, http.StatusOK, mira.call(t, http.MethodGet, ws("main"), nil).status)
+}
+
+func hostAssigned(t *testing.T) {
+	parts := newHost(t, "mira", "zora")
+	mira, zora := parts[0], parts[1]
+	mira.running(t)
+	zora.running(t)
+	require.Equal(t, http.StatusNoContent, mira.write(t, v1alpha1.File{Path: token, Content: []byte("mira's")}).status)
+	require.Equal(t, http.StatusNoContent, zora.write(t, v1alpha1.File{Path: token, Content: []byte("zora's")}).status)
+	assert.Equal(t, "mira's", mira.file(t, token).Content, "Garam-Bot selects the bot whose workspace is reached")
+	assert.Equal(t, "zora's", zora.file(t, token).Content)
+}
+
+func hostUnassigned(t *testing.T) {
+	parts := newHost(t, "mira", "zora", "nadia")
+	mira, zora, nadia := parts[0], parts[1], parts[2]
+	run(t, "bot", mira.namespace, "ines", "--attachment", "main")
+	require.Equal(t, http.StatusOK, zora.acquire(t, "main").status) // setup
+	run(t, "unassign", zora.instance, zora.name)
+	// nadia is made again under its name, so the bot assigned is gone (BOT-1).
+	run(t, "remake", nadia.namespace, nadia.name)
+	for label, as := range map[string]string{
+		"no Garam-Bot":                           "",
+		"a bot of the namespace never assigned":  "ines",
+		"a bot no longer assigned":               zora.name,
+		"a bot made again since it was assigned": nadia.name,
+		"no such bot":                            "absent",
+	} {
+		refused := mira.process.call(t, mira.credential, http.MethodPut, ws("main"), nil, proofOptions{as: as})
+		assert.Equal(t, http.StatusForbidden, refused.status, label)
+		assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code, label)
+	}
+	twice := mira.process.call(t, mira.credential, http.MethodPut, ws("main"), nil, proofOptions{as: mira.name, asTwice: true})
+	assert.Equal(t, http.StatusForbidden, twice.status, "Garam-Bot given twice")
+	assert.Equal(t, v1alpha1.CodeUnknownBot, twice.code, "Garam-Bot given twice")
+	// Control: a bot still assigned is reached.
+	assert.Equal(t, http.StatusOK, mira.acquire(t, "main").status)
+}
+
+func hostHeaderDisagrees(t *testing.T) {
+	b := newBot(t)
+	refused := b.process.call(t, b.credential, http.MethodPut, ws("main"), nil, proofOptions{as: "zora"})
+	assert.Equal(t, http.StatusForbidden, refused.status)
+	assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code, "a header never widens what the credential reaches")
+	// Control: the header naming the credential's own bot is taken, as is no header.
+	assert.Equal(t, http.StatusOK, b.process.call(t, b.credential, http.MethodPut, ws("main"), nil, proofOptions{as: b.name}).status)
+	assert.Equal(t, http.StatusOK, b.acquire(t, "main").status)
 }
 
 func botOtherAttachment(t *testing.T) {
@@ -820,6 +885,18 @@ func dialClosesWithBot(t *testing.T) {
 	assert.True(t, echoes(t, control.conn), "control: another bot's dial stays open")
 }
 
+func dialClosesWithAssignment(t *testing.T) {
+	parts := newHost(t, "mira", "zora")
+	mira, zora := parts[0], parts[1]
+	mira.running(t)
+	zora.running(t)
+	d, control := mira.dial(t, "main", v1alpha1.DialProtocol), zora.dial(t, "main", v1alpha1.DialProtocol)
+	require.True(t, echoes(t, d.conn)) // setup
+	run(t, "unassign", mira.instance, mira.name)
+	assert.True(t, closes(t, d.conn))
+	assert.True(t, echoes(t, control.conn), "control: the host's other bot's dial stays open")
+}
+
 func dialClosesWithWorkspace(t *testing.T) {
 	b := newBot(t)
 	b.running(t)
@@ -975,6 +1052,24 @@ func limitInstance(t *testing.T) {
 	assert.Equal(t, v1alpha1.CodeTemporarilyUnavailable, limited.code)
 	assert.NotEmpty(t, limited.header.Get(v1alpha1.HeaderRetryAfter))
 	assert.Equal(t, http.StatusNotFound, newBot(t).call(t, http.MethodGet, ws("absent"), nil).status, "control: another instance is not limited")
+}
+
+func limitHostBot(t *testing.T) {
+	l := serverLimits(t)
+	parts := newHost(t, "mira", "zora")
+	mira, zora := parts[0], parts[1]
+	var limited answered
+	for range l.InstanceBurst + limitSlack {
+		if a := mira.call(t, http.MethodGet, ws("absent"), nil); a.status == http.StatusTooManyRequests {
+			limited = a
+			break
+		} else {
+			require.Equal(t, v1alpha1.CodeNotFound, a.code, a.raw)
+		}
+	}
+	require.Equal(t, http.StatusTooManyRequests, limited.status, "a host's bot is limited (LIMIT-2)")
+	assert.Equal(t, http.StatusNotFound, zora.call(t, http.MethodGet, ws("absent"), nil).status,
+		"the host's other bot has a limit of its own")
 }
 
 func secretsNotInRefusal(t *testing.T) {
