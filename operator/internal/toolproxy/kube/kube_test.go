@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -149,4 +150,26 @@ func TestToolSecrets_LogsASecretOfAnotherFormByItsNameAndWhyAlone(t *testing.T) 
 	_, _, err = s.Tool(context.Background(), bot, githubTool)
 	require.ErrorIs(t, err, proxy.ErrUnknown)
 	assert.Empty(t, logged.String(), "control: a Secret of its form, of another Bot, is no malformed one")
+}
+
+func TestToolSecrets_AnswersUnknownForAToolOfAURLThatDoesNotParseOrOfNoModeTheManagerWrites(t *testing.T) {
+	for name, tool := range map[string]string{
+		"a server that does not parse":    `{"name":"github","server":"https://mcp.example.com/%zz","mode":"secretRef"}`,
+		"a token URL that does not parse": `{"name":"github","server":"https://mcp.example.com/mcp","mode":"federated","tokenURL":"https://sts.example.com/%zz"}`,
+		"no mode the manager writes":      `{"name":"github","server":"https://mcp.example.com/mcp","mode":"basic"}`,
+		"control: a secretRef tool":       `{"name":"github","server":"https://mcp.example.com/mcp","mode":"secretRef"}`,
+	} {
+		secret := &corev1.Secret{
+			Namespace: namespace, Name: toolsecret.Name(bot.UID),
+			Data: map[string][]byte{toolsecret.DataBot: []byte(
+				`{"namespace":"team-a","name":"reviewer","uid":"uid-1","tools":[` + tool + `]}`)},
+		}
+		s := kube.ToolSecrets{Kube: fake.NewClientset(secret), Namespace: namespace}
+		_, _, err := s.Tool(context.Background(), bot, githubTool)
+		if strings.HasPrefix(name, "control") {
+			assert.NoError(t, err, name)
+			continue
+		}
+		assert.ErrorIs(t, err, proxy.ErrUnknown, name)
+	}
 }
