@@ -1,8 +1,10 @@
 package kube_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -281,4 +283,27 @@ func TestToolCatalogs_AnswersTheBotsCatalogByItsUIDAndNoneForNoneOrOneOfAnotherF
 	})
 	_, _, err = catalogs.Catalog(context.Background(), uid)
 	assert.Error(t, err, "an unread catalog is no absent one")
+}
+
+func TestToolCatalogs_WarnsOfACatalogNotOfItsFormByItsNameAlone(t *testing.T) {
+	const credentials, data = "garam-tool-credentials", `{"bot": "held-data-1"`
+	var log bytes.Buffer
+	catalogs := kube.ToolCatalogs{
+		Kube: kubefake.NewClientset(&corev1.ConfigMap{
+			Namespace: credentials, Name: toolcatalog.Name("malformed"), Data: map[string]string{"tools.json": data},
+		}),
+		Namespace: credentials, Log: slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	_, ok, err := catalogs.Catalog(context.Background(), "malformed")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Contains(t, log.String(), "level=WARN")
+	assert.Contains(t, log.String(), credentials+" name="+toolcatalog.Name("malformed"))
+	assert.NotContains(t, log.String(), "held-data-1", "no value of the ConfigMap is logged")
+
+	log.Reset()
+	_, ok, err = catalogs.Catalog(context.Background(), "absent")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Empty(t, log.String(), "an absent catalog is not warned of: the manager has not written it yet")
 }

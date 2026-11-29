@@ -288,7 +288,7 @@ func toolIssuerOf(o workspaceOptions, env workspaceEnv) (*proxyissuer.Issuer, er
 	issuer, err := proxyissuer.New(proxyissuer.Config{
 		BaseURL: o.podToolIssueURL, CredentialFile: o.toolCredentialFile, Log: env.log,
 		Roots:    workspacekube.PublishedRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
-		Catalogs: workspacekube.ToolCatalogs{Kube: env.kube, Namespace: o.podToolCatalogs},
+		Catalogs: workspacekube.ToolCatalogs{Kube: env.kube, Namespace: o.podToolCatalogs, Log: env.log},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the Pod place's tool issuer: %w", err)

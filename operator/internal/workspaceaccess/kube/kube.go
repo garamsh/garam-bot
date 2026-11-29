@@ -5,6 +5,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
@@ -205,16 +206,19 @@ func (g PublishedRoots) Roots(ctx context.Context) (string, error) {
 }
 
 // ToolCatalogs are the Bots' tool catalogs in Namespace, the tool credentials' namespace, which the
-// manager writes (garam-bot-operator ADR 0103). The connector gets each by name and lists none.
+// manager writes (garam-bot-operator ADR 0103). The connector gets each by name and lists none. Log,
+// where set, takes the warning that a catalog is not of its form.
 type ToolCatalogs struct {
 	Kube      kubernetes.Interface
 	Namespace string
+	Log       *slog.Logger
 }
 
 var _ proxyissuer.Catalogs = ToolCatalogs{}
 
 // Catalog answers the tool catalog of the Bot of uid, and false where there is none, or the ConfigMap of
-// its name is not of toolcatalog's form: no tool is held available for that Bot.
+// its name is not of toolcatalog's form, which it warns of by the ConfigMap's name alone, as its data
+// is not this program's to log.
 func (c ToolCatalogs) Catalog(ctx context.Context, uid string) (toolcatalog.Catalog, bool, error) {
 	name := toolcatalog.Name(uid)
 	if name == "" {
@@ -229,6 +233,9 @@ func (c ToolCatalogs) Catalog(ctx context.Context, uid string) (toolcatalog.Cata
 	}
 	catalog, err := toolcatalog.Decode(held.Data)
 	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("the tool catalog is not of its form, and names no tool", "namespace", c.Namespace, "name", name)
+		}
 		return toolcatalog.Catalog{}, false, nil
 	}
 	return catalog, true, nil
