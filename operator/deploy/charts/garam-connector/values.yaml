@@ -211,10 +211,12 @@ toolProxy:
   ownRanges: []
   allowedRanges: []
   # egress are the address ranges and ports the tools' MCP servers and federated issuers are reached
-  # at: a list of {cidr, port}. The default admits any address on 443; the proxy itself refuses
-  # ownRanges and the ranges SEC-4 names whatever egress admits.
+  # at: a list of {cidr, port}. The default admits any IPv4 or IPv6 address on 443; the proxy itself
+  # refuses ownRanges and the ranges SEC-4 names whatever egress admits.
   egress:
     - cidr: 0.0.0.0/0
+      port: 443
+    - cidr: ::/0
       port: 443
   resources:
     requests:

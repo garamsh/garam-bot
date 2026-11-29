@@ -284,7 +284,7 @@ func TestChart_AdmitsTheConnectorAndThePodWorkspacesToTheProxyAlone(t *testing.T
 		fmt.Sprint(workspacePeer.PodSelector.MatchExpressions) != everyWorkspacePod {
 		t.Errorf("the proxy's tool surface admits %+v, want the workspace namespace's workspace Pods", workspacePeer)
 	}
-	wantEgress := []string{anyAddressOn443, dnsEgress, apiEgress}
+	wantEgress := []string{anyAddressOn443, anyIPv6AddressOn443, dnsEgress, apiEgress}
 	if got := egress(proxy.Spec.Egress); strings.Join(got, "; ") != strings.Join(wantEgress, "; ") {
 		t.Errorf("the proxy's egress = %v, want %v", got, wantEgress)
 	}

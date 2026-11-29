@@ -32,6 +32,8 @@ const (
 	everyWorkspacePod = "[{garam-bot.garam.sh/workspace Exists []}]"
 	// anyAddressOn443 is an egress rule to any address on 443, as egress describes it.
 	anyAddressOn443 = "0.0.0.0/0[] TCP/443"
+	// anyIPv6AddressOn443 is an egress rule to any IPv6 address on 443, as egress describes it.
+	anyIPv6AddressOn443 = "::/0[] TCP/443"
 	// withoutWorkspaces names a refusal case whose values leave the bots' workspaces off.
 	withoutWorkspaces = "without the workspaces"
 	// releaseNamespaceAlone watches the release namespace alone, as by default.

@@ -78,7 +78,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - **`helm uninstall` keeps the three objects and the tool Secrets in the namespace.** To start clean, delete the namespace by hand.
 - **The proxy's namespace is one more** the installer names, and `watchNamespaces` must leave out the release namespace where the proxy runs.
 - **With the proxy on, the manager can read any Secret of a watched namespace by name.** It reads only those decision 3 names, and a watched namespace holds the bots' objects and the Secrets they reference (ADR 0091 decision 2).
-- **The tools' egress defaults to any address on 443.** The proxy's own dial check keeps it from the cluster's ranges, whatever the network plugin does with `ipBlock`.
+- **The tools' egress defaults to any IPv4 or IPv6 address on 443.** The proxy's own dial check keeps it from the cluster's ranges, whatever the network plugin does with `ipBlock`.
 
 ## Signs the decision was wrong
 
