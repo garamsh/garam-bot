@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // keepAttempts is how often the record a registration answered is saved before the connector stops.
@@ -45,6 +46,20 @@ func (s *service) Establish(ctx context.Context) (Connection, error) {
 // register presents the token file's token once, unless it is the token presented last. It answers the
 // State as it stands after the attempt, which holds a Record only on success.
 func (s *service) register(ctx context.Context, state State) (State, error) {
+	token, ok := s.newToken(state)
+	if !ok {
+		return state, s.cfg.Sleep(ctx, s.cfg.TokenPoll)
+	}
+	state, wait, err := s.present(ctx, state, token)
+	if err == nil && wait > 0 {
+		err = s.cfg.Sleep(ctx, wait)
+	}
+	return state, err
+}
+
+// newToken reads the token file, and answers the token it holds where that is a token neither presented
+// last nor the one that registered the record (REG-7).
+func (s *service) newToken(state State) (string, bool) {
 	token, err := readToken(s.cfg.TokenFile)
 	if err != nil && !s.tokenUnreadable {
 		// By path alone: the error is the file system's, and the wait for the file is otherwise silent.
@@ -53,14 +68,18 @@ func (s *service) register(ctx context.Context, state State) (State, error) {
 	}
 	s.tokenUnreadable = err != nil
 	attempt := tokenDigest(token)
-	if err != nil || token == "" || attempt == state.Attempted {
-		return state, s.cfg.Sleep(ctx, s.cfg.TokenPoll)
-	}
+	return token, err == nil && token != "" && attempt != state.Attempted && attempt != state.Registered
+}
+
+// present sends token with state's key, which it stores first. It answers how long to wait before the
+// same token is presented again, where garam throttled it.
+func (s *service) present(ctx context.Context, state State, token string) (State, time.Duration, error) {
+	attempt := tokenDigest(token)
 	// Recorded, with the key, before the token is sent: the key a registration binds is never lost, and
 	// neither an answer nor a lost one is ever followed by the same token.
 	state.Attempted = attempt
 	if err := s.cfg.Store.Save(ctx, state); err != nil {
-		return state, fmt.Errorf("record the registration attempt: %w", err)
+		return state, 0, fmt.Errorf("record the registration attempt: %w", err)
 	}
 	got := s.post(ctx, s.cfg.HTTP, registrationPath, map[string]any{
 		"registrationToken": token,
@@ -73,26 +92,26 @@ func (s *service) register(ctx context.Context, state State) (State, error) {
 		// REG-7: a 429 spent nothing, so the same token is presented again after the wait.
 		state.Attempted = ""
 		if err := s.cfg.Store.Save(ctx, state); err != nil {
-			return state, fmt.Errorf("clear the throttled registration attempt: %w", err)
+			return state, 0, fmt.Errorf("clear the throttled registration attempt: %w", err)
 		}
 		s.cfg.Log.Warn("registration throttled; presenting the token again after the wait", "retry_after", got.retryAfter)
-		return state, s.cfg.Sleep(ctx, got.retryAfter)
+		return state, got.retryAfter, nil
 	case got.outcome != accepted:
 		s.cfg.Log.Error("registration failed; waiting for a new registration token", "status", got.status)
-		return state, nil
+		return state, 0, nil
 	case json.Unmarshal(got.body, &answered) != nil || answered.Cluster == "" || answered.ClientID == "" ||
 		answered.TokenURL == "":
 		s.cfg.Log.Error("registration answered without a record; waiting for a new registration token", "status", got.status)
-		return state, nil
+		return state, 0, nil
 	}
 	state.Record = &Record{Cluster: answered.Cluster, ClientID: answered.ClientID, TokenURL: answered.TokenURL}
 	state.KeySince = s.cfg.Now()
-	state.Attempted = ""
+	state.Attempted, state.Registered = "", attempt
 	if err := s.keepRecord(ctx, state); err != nil {
-		return state, fmt.Errorf("keep the registered record: %w", err)
+		return state, 0, fmt.Errorf("keep the registered record: %w", err)
 	}
 	s.cfg.Log.Info("registered", "cluster", answered.Cluster)
-	return state, nil
+	return state, 0, nil
 }
 
 // keepRecord saves the State a registration answered, again after a failure, up to keepAttempts times:
