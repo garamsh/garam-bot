@@ -99,6 +99,8 @@ func run(args []string, out io.Writer) error {
 		sub.Func("audience", "", func(v string) error { body["audience"] = v; return nil })
 		sub.Func("also-audience", "", func(v string) error { body["also-audience"] = v; return nil })
 		sub.Func("lifetime", "", func(v string) error { body["lifetime"] = v; return nil })
+		sub.Func("issued-at", "", func(v string) error { body["issued-at"] = v; return nil })
+		sub.Func("not-before", "", func(v string) error { body["not-before"] = v; return nil })
 		sub.BoolFunc("expired", "", func(string) error { body["expired"] = "true"; return nil })
 		sub.BoolFunc("foreign", "", func(string) error { body["foreign"] = "true"; return nil })
 	case "token":
@@ -293,6 +295,16 @@ func (p *place) control() http.Handler {
 				return nil, err
 			}
 			o.Life = life
+		}
+		for name, into := range map[string]*time.Time{"issued-at": &o.IssuedAt, "not-before": &o.NotBefore} {
+			if a[name] == "" {
+				continue
+			}
+			offset, err := time.ParseDuration(a[name])
+			if err != nil {
+				return nil, err
+			}
+			*into = p.now().Add(offset)
 		}
 		if a["expired"] != "" {
 			o.IssuedAt, o.Life = p.now().Add(-20*time.Minute), 10*time.Minute

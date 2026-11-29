@@ -26,6 +26,8 @@ type CredentialOptions struct {
 	// IssuedAt and Life are when it is issued and how long it lives. Zero is now and ten minutes.
 	IssuedAt time.Time
 	Life     time.Duration
+	// NotBefore is its nbf. Zero is now.
+	NotBefore time.Time
 }
 
 // Issue is a credential naming issuer.
@@ -35,6 +37,9 @@ func (c *Credentials) Issue(issuer string, now time.Time, o CredentialOptions) (
 	}
 	if o.IssuedAt.IsZero() {
 		o.IssuedAt = now
+	}
+	if o.NotBefore.IsZero() {
+		o.NotBefore = now
 	}
 	if o.Life == 0 {
 		o.Life = 10 * time.Minute
@@ -49,7 +54,7 @@ func (c *Credentials) Issue(issuer string, now time.Time, o CredentialOptions) (
 	}
 	return jwt.Signed(signer).Claims(jwt.Claims{
 		Subject: issuer, Audience: audience,
-		IssuedAt: jwt.NewNumericDate(o.IssuedAt), Expiry: jwt.NewNumericDate(o.IssuedAt.Add(o.Life)),
+		IssuedAt: jwt.NewNumericDate(o.IssuedAt), NotBefore: jwt.NewNumericDate(o.NotBefore), Expiry: jwt.NewNumericDate(o.IssuedAt.Add(o.Life)),
 	}).Serialize()
 }
 
