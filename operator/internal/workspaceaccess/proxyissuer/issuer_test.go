@@ -121,11 +121,12 @@ func TestIssuer_AnswersTheToolsOfTheBotsOwnCatalogAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []workspaceaccess.PlaceTool{{Name: githubTool}, {Name: deployTool, Audience: deployAud}}, tools)
 
-	other, otherUID := catalog, catalog
-	other.Name, otherUID.UID = "another", "other"
+	other, otherUID, otherNamespace := catalog, catalog, catalog
+	other.Name, otherUID.UID, otherNamespace.Namespace = "another", "other", "another-team"
 	for name, c := range map[string]catalogs{
-		"a catalog of another Bot":       {catalog: other, held: true},
-		"a catalog of the name, another": {catalog: otherUID, held: true},
+		"a catalog of another Bot":                   {catalog: other, held: true},
+		"a catalog of the name, another":             {catalog: otherUID, held: true},
+		"a catalog of the name in another namespace": {catalog: otherNamespace, held: true},
 	} {
 		tools, err := newIssuer(t, p, tokenFile, c).Tools(context.Background(), mira, uid)
 		require.NoError(t, err, name)

@@ -42,8 +42,9 @@ const (
 	podProvider = "pod"
 	// mainPath is the Bot's one attachment's workspace.
 	mainPath = access.WorkspacesPath + "main"
-	// nameClaim names an object in a credential's kubernetes.io claim.
+	// nameClaim and uidClaim name an object in a credential's kubernetes.io claim.
 	nameClaim = "name"
+	uidClaim  = "uid"
 )
 
 // apiServer stands in for the API server: its ServiceAccount issuer's key and the Pods it holds.
@@ -252,12 +253,14 @@ type issuer struct {
 	empty       bool
 	refusal     error
 	// catalog is the tools the place holds available for every Bot, toolTrust the tool proxy's roots,
-	// and subjects the subjects its last ToolTokens was given. toolsErr, while set, is Tools' error.
-	// toolsAsked and trustAsked count Tools' and ToolTrust's calls.
+	// and subjects the subjects its last ToolTokens was given. toolsErr, while set, is Tools' error, and
+	// emptyTool has it answer an empty tool token. toolsAsked and trustAsked count Tools' and
+	// ToolTrust's calls.
 	catalog    []workspaceaccess.PlaceTool
 	toolTrust  string
 	subjects   map[string]string
 	toolsErr   error
+	emptyTool  bool
 	toolsAsked int
 	trustAsked int
 }
@@ -315,6 +318,9 @@ func (i *issuer) ToolTokens(
 	answer := map[string]access.Token{}
 	for _, tool := range tools {
 		answer[tool.Name] = access.Token{Token: "tool_" + rand.Text(), ExpiresIn: 3600}
+		if i.emptyTool {
+			answer[tool.Name] = access.Token{ExpiresIn: 3600}
+		}
 		i.issued = append(i.issued, answer[tool.Name].Token)
 	}
 	return answer, nil
@@ -479,8 +485,8 @@ func (h *harness) credential(namespace, podName, podUID string, change ...claimC
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(10 * time.Minute)),
 	}
 	kubernetesIO := map[string]any{
-		"namespace": namespace, "pod": map[string]string{nameClaim: podName, "uid": podUID},
-		"serviceaccount": map[string]string{nameClaim: mira, "uid": "sa-uid"},
+		"namespace": namespace, "pod": map[string]string{nameClaim: podName, uidClaim: podUID},
+		"serviceaccount": map[string]string{nameClaim: mira, uidClaim: "sa-uid"},
 	}
 	for _, c := range change {
 		c(&claims, kubernetesIO)

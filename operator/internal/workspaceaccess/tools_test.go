@@ -180,6 +180,21 @@ func TestWorkspace_AsksThePlaceNoToolOfABotThatDeclaresNoneAndNoTrustWhereItHold
 	assert.Zero(t, h.issuer.trustAsked, "answers no trust, so reads none")
 }
 
+func TestTokens_AnswersNoToolTokenItsIssuerAnsweredEmpty(t *testing.T) {
+	h, p := federated(t)
+	h.issuer.mu.Lock()
+	h.issuer.emptyTool = true
+	h.issuer.mu.Unlock()
+	refused := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
+	assert.NotEqual(t, http.StatusOK, refused.status, "an empty tool token is answered: %s", refused.raw)
+
+	h.issuer.mu.Lock()
+	h.issuer.emptyTool = false
+	h.issuer.mu.Unlock()
+	answered := p.tokensWith(map[string]string{deployTool: p.subject(deployAud)})
+	assert.Equal(t, http.StatusOK, answered.status, "control: %s", answered.raw)
+}
+
 func TestTokens_RefusesASubjectTOK1DoesNotTake(t *testing.T) {
 	h, p := federated(t)
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -201,21 +216,24 @@ func TestTokens_RefusesASubjectTOK1DoesNotTake(t *testing.T) {
 	ofPod := func(name, uid string) string { return p.h.credential(watched, name, uid, audiences(deployAud)) }
 	lives := func(from, to time.Duration) claimChange { return times(now.Add(from), jwt.NewNumericDate(now.Add(to))) }
 	for name, subjects := range map[string]map[string]string{
-		"a subject for a secretRef tool":    {deployTool: own(), githubTool: own()},
-		"one of no audience for one":        {deployTool: own(), githubTool: p.subject("")},
-		"a subject for a tool not answered": {deployTool: own(), "undeclared": own()},
-		"a subject of no token":             {deployTool: ""},
-		"another audience":                  {deployTool: p.subject("other.example.com")},
-		"the tool's audience among others":  {deployTool: own(audiences(deployAud, "other.example.com"))},
-		"another Pod's":                     {deployTool: ofPod(p.podName, "another-uid")},
-		"another Pod of the name's":         {deployTool: ofPod("mira-other", p.pod.UID)},
-		"another ServiceAccount's":          {deployTool: own(subjectOf("system:serviceaccount:" + watched + ":other"))},
-		"one of no exp":                     {deployTool: own(times(now, nil))},
-		"one living past an hour":           {deployTool: own(lives(0, 2*time.Hour))},
-		"one expired":                       {deployTool: own(lives(-time.Hour, -time.Minute))},
-		"one not signed by the API server":  {deployTool: foreign()},
-		"one above 16 KiB":                  {deployTool: strings.Repeat("a", access.MaxSubjectBytes+1)},
-		"one that is no JWT":                {deployTool: "not-a-jwt"},
+		"a subject for a secretRef tool":                 {deployTool: own(), githubTool: own()},
+		"one of no audience for one":                     {deployTool: own(), githubTool: p.subject("")},
+		"a subject for a tool not answered":              {deployTool: own(), "undeclared": own()},
+		"a subject of no token":                          {deployTool: ""},
+		"another audience":                               {deployTool: p.subject("other.example.com")},
+		"the tool's audience among others":               {deployTool: own(audiences(deployAud, "other.example.com"))},
+		"another Pod's":                                  {deployTool: ofPod(p.podName, "another-uid")},
+		"another Pod of the name's":                      {deployTool: ofPod("mira-other", p.pod.UID)},
+		"another ServiceAccount's":                       {deployTool: own(subjectOf("system:serviceaccount:" + watched + ":other"))},
+		"one of no exp":                                  {deployTool: own(times(now, nil))},
+		"one living past an hour":                        {deployTool: own(lives(0, 2*time.Hour))},
+		"one expired":                                    {deployTool: own(lives(-time.Hour, -time.Minute))},
+		"one not signed by the API server":               {deployTool: foreign()},
+		"one above 16 KiB":                               {deployTool: strings.Repeat("a", access.MaxSubjectBytes+1)},
+		"one signed and above 16 KiB":                    {deployTool: own(padded(access.MaxSubjectBytes))},
+		"one bound to another ServiceAccount of the Pod": {deployTool: own(boundAccount("other"))},
+		"another ServiceAccount's, bound to it":          {deployTool: own(subjectOf("system:serviceaccount:"+watched+":other"), boundAccount("other"))},
+		"one that is no JWT":                             {deployTool: "not-a-jwt"},
 	} {
 		refused := p.tokensWith(subjects)
 		assert.Equal(t, http.StatusBadRequest, refused.status, "%s: %s", name, refused.raw)
@@ -235,6 +253,18 @@ func TestTokens_RefusesASubjectTOK1DoesNotTake(t *testing.T) {
 	answered := p.tokensWith(map[string]string{deployTool: own()})
 	assert.Equal(t, http.StatusOK, answered.status,
 		"control: the caller's own token of the tool's audience: %s", answered.raw)
+}
+
+// padded pads a token's claims past size bytes.
+func padded(size int) claimChange {
+	return func(_ *jwt.Claims, kubernetesIO map[string]any) { kubernetesIO["padding"] = strings.Repeat("a", size) }
+}
+
+// boundAccount names the ServiceAccount of name in the token's kubernetes.io claim.
+func boundAccount(name string) claimChange {
+	return func(_ *jwt.Claims, kubernetesIO map[string]any) {
+		kubernetesIO["serviceaccount"] = map[string]string{nameClaim: name, uidClaim: "sa-uid-" + name}
+	}
 }
 
 func audiences(names ...string) claimChange {
