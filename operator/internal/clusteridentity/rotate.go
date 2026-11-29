@@ -100,6 +100,9 @@ func (c *connection) resolve(ctx context.Context, interrupted bool) error {
 // a proof by the successor. A JWS that cannot be signed here is an error, never a request.
 func (c *connection) sendRotation(ctx context.Context) (answer, error) {
 	state, _ := c.current()
+	if state.Successor == nil {
+		return answer{}, ErrSuperseded
+	}
 	client := state.Record.ClientID
 	successorKID, err := thumbprint(state.Successor)
 	if err != nil {
@@ -151,6 +154,9 @@ func (c *connection) successorExchange(ctx context.Context) settled {
 // promote makes the successor the key the record signs with, from the next request on.
 func (c *connection) promote(ctx context.Context) error {
 	state, _ := c.current()
+	if state.Successor == nil {
+		return ErrSuperseded
+	}
 	state.Key, state.Successor, state.KeySince = state.Successor, nil, c.s.cfg.Now()
 	c.set(state)
 	if err := c.save(ctx, state); err != nil {

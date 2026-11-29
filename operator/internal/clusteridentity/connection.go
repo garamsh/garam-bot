@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/garamsh/garam-bot/operator/internal/machinetoken"
 )
@@ -16,6 +17,10 @@ type connection struct {
 
 	// rotating is held for the whole of a rotation, so two never run at once.
 	rotating sync.Mutex
+	// registering is held for the whole of a registration after a refusal, so two never run at once.
+	registering sync.Mutex
+	// registerAfter is when a token garam throttled may be presented again.
+	registerAfter time.Time
 
 	mu    sync.Mutex
 	state State
@@ -49,8 +54,58 @@ func (c *connection) Client() *http.Client {
 }
 
 func (c *connection) Token(ctx context.Context) (string, error) {
-	_, source := c.current()
-	return source.Token(ctx)
+	state, source := c.current()
+	token, err := source.Token(ctx)
+	if invalidClient(err) && c.reregister(ctx, state.Key) {
+		_, source = c.current()
+		return source.Token(ctx)
+	}
+	return token, err
+}
+
+// invalidClient is an exchange garam refused because the key authenticates no record.
+func invalidClient(err error) bool {
+	var failed *machinetoken.Error
+	return errors.As(err, &failed) && failed.Reason == machinetoken.ReasonInvalidClient
+}
+
+// reregister registers under a new key, with a token the file holds that is neither the one presented
+// last nor the one that registered the record, where stale, the key an exchange was refused under, is
+// still the record's key (ADR 0088 decision 7). It answers whether the record's key is no longer stale.
+// The old key authenticates nothing, so the new one replaces it as soon as it is stored: a registration
+// whose answer is lost leaves the record unbound until a new token is given.
+func (c *connection) reregister(ctx context.Context, stale *rsa.PrivateKey) bool {
+	c.registering.Lock()
+	defer c.registering.Unlock()
+	state, _ := c.current()
+	if state.Key != stale {
+		return true
+	}
+	if c.s.cfg.Now().Before(c.registerAfter) {
+		return false
+	}
+	token, ok := c.s.newToken(state)
+	if !ok {
+		return false
+	}
+	key, err := c.s.cfg.GenerateKey()
+	if err != nil {
+		c.s.cfg.Log.Error("generate a key to register again", "error", err)
+		return false
+	}
+	state.Key, state.Successor = key, nil
+	c.s.cfg.Log.Warn("garam refused the cluster's key; registering again with the new registration token",
+		"cluster", state.Record.Cluster)
+	state, wait, err := c.s.present(ctx, state, token)
+	if err != nil {
+		c.s.cfg.Log.Error("register again", "error", err)
+		return false
+	}
+	if wait > 0 {
+		c.registerAfter = c.s.cfg.Now().Add(wait)
+	}
+	c.set(state)
+	return state.Registered == tokenDigest(token)
 }
 
 func (c *connection) Invalidate(token string) {
@@ -98,8 +153,31 @@ type bearer struct {
 }
 
 func (b bearer) RoundTrip(request *http.Request) (*http.Response, error) {
-	_, source := b.c.current()
-	return (&machinetoken.Transport{Source: source, Base: b.base}).RoundTrip(request)
+	state, source := b.c.current()
+	response, err := (&machinetoken.Transport{Source: source, Base: b.base}).RoundTrip(request)
+	if !invalidClient(err) {
+		return response, err
+	}
+	again, ok := sendAgain(request)
+	if !ok || !b.c.reregister(request.Context(), state.Key) {
+		return response, err
+	}
+	_, source = b.c.current()
+	return (&machinetoken.Transport{Source: source, Base: b.base}).RoundTrip(again)
+}
+
+// sendAgain is request with a body to send once more, where it has one.
+func sendAgain(request *http.Request) (*http.Request, bool) {
+	again := request.Clone(request.Context())
+	if request.Body == nil || request.Body == http.NoBody {
+		return again, true
+	}
+	if request.GetBody == nil {
+		return nil, false
+	}
+	body, err := request.GetBody()
+	again.Body = body
+	return again, err == nil
 }
 
 // staticIdentity is an Identity of one key, for the exchange ROT-5 tries with a successor.

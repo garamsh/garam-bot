@@ -28,6 +28,10 @@ type State struct {
 	// Attempted is the SHA-256, in hex, of the registration token last presented, while Record is nil, so
 	// the same token is never presented again after an answer or a lost one (REG-7). It holds no token.
 	Attempted string
+	// Registered is the SHA-256, in hex, of the registration token that bound the record's current key, so
+	// that token is not presented again (REG-7). It holds no token, and is empty for a record stored before
+	// it was kept.
+	Registered string
 	// Successor is nil unless a rotation has been stored and not yet resolved (ROT-5).
 	Successor *rsa.PrivateKey
 }
@@ -40,6 +44,8 @@ var (
 	ErrTooManyKeys = errors.New("garam holds another key live on this record; the rotation did not take place")
 	// ErrRotationRefused is a rotation garam refused for any other reason. The predecessor goes on signing.
 	ErrRotationRefused = errors.New("garam refused the key rotation")
+	// ErrSuperseded is a rotation whose successor a registration under a new key dropped.
+	ErrSuperseded = errors.New("a registration under a new key replaced the rotation's key")
 	// ErrAnotherWriter is a Save refused because another process wrote the KeyStore after this one read
 	// it. Nothing is written over what the other wrote: the connection takes it up, and Run stops.
 	ErrAnotherWriter = errors.New("another process wrote the cluster's identity after this one read it")

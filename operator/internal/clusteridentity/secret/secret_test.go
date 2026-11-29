@@ -104,9 +104,10 @@ func TestStore_KeepsEveryStateItIsGiven(t *testing.T) {
 		Cluster: "grn:acme/iam/cluster/a1", ClientID: "grn:acme/iam/cluster/a1", TokenURL: "https://garam.example/oauth/token",
 	}
 	for test, state := range map[string]clusteridentity.State{
-		"a key before registration":     {Key: key(t), Attempted: "ab12"},
-		"a registered record":           {Key: key(t), Record: record, KeySince: since},
-		"a rotation stored, unresolved": {Key: key(t), Record: record, KeySince: since, Successor: key(t)},
+		"a key before registration":        {Key: key(t), Attempted: "ab12"},
+		"a registered record":              {Key: key(t), Record: record, KeySince: since},
+		"a record registered with a token": {Key: key(t), Record: record, KeySince: since, Registered: "cd34"},
+		"a rotation stored, unresolved":    {Key: key(t), Record: record, KeySince: since, Successor: key(t)},
 	} {
 		t.Run(test, func(t *testing.T) {
 			client := clientset(created())
@@ -128,6 +129,7 @@ func TestStore_KeepsEveryStateItIsGiven(t *testing.T) {
 			assert.Equal(t, state.Record, got.Record)
 			assert.True(t, state.KeySince.Equal(got.KeySince))
 			assert.Equal(t, state.Attempted, got.Attempted)
+			assert.Equal(t, state.Registered, got.Registered)
 		})
 	}
 }

@@ -22,13 +22,14 @@ import (
 
 // The Secret's data keys.
 const (
-	keyData       = "key.pem"
-	successorData = "successor.pem"
-	clusterData   = "cluster"
-	clientIDData  = "clientId"
-	tokenURLData  = "tokenUrl"
-	keySinceData  = "keySince"
-	attemptedData = "registrationAttempt"
+	keyData        = "key.pem"
+	successorData  = "successor.pem"
+	clusterData    = "cluster"
+	clientIDData   = "clientId"
+	tokenURLData   = "tokenUrl"
+	keySinceData   = "keySince"
+	attemptedData  = "registrationAttempt"
+	registeredData = "registeredWith"
 )
 
 // Store is a clusteridentity.KeyStore over one Secret the chart creates empty. It never creates a Secret,
@@ -111,6 +112,9 @@ func encode(state clusteridentity.State) (map[string][]byte, error) {
 	if state.Attempted != "" {
 		data[attemptedData] = []byte(state.Attempted)
 	}
+	if state.Registered != "" {
+		data[registeredData] = []byte(state.Registered)
+	}
 	return data, nil
 }
 
@@ -119,7 +123,8 @@ func decode(data map[string][]byte) (clusteridentity.State, error) {
 	if err != nil {
 		return clusteridentity.State{}, fmt.Errorf("%s: %w", keyData, err)
 	}
-	state := clusteridentity.State{Key: key, Attempted: string(data[attemptedData])}
+	state := clusteridentity.State{Key: key, Attempted: string(data[attemptedData]),
+		Registered: string(data[registeredData])}
 	if encoded, ok := data[successorData]; ok {
 		if state.Successor, err = decodeKey(encoded); err != nil {
 			return clusteridentity.State{}, fmt.Errorf("%s: %w", successorData, err)
