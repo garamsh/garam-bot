@@ -21,7 +21,7 @@ The suite is the package `conformance/` beside this file. `conformance.Run(t, su
   - **the tool servers** are at `/mcp/<tool>` of one TLS server, and record each call's method, path, query, headers and body. Unscripted, a server answers as an MCP server answers `initialize`, with `Mcp-Session-Id`, a cookie and a header of its own. Its next answer can be scripted as a redirect, a status with a `WWW-Authenticate` challenge of its own, a stream held after its first event, a stream hung up after it, or a hang-up with no answer;
   - **the issuer** is at `/token` of another, and records each exchange's path, form and headers. It answers an RFC 8693 token, `exchanged-tool-credential-<n>` for its n-th, with the `expires_in` the case sets. It can instead answer a 400 carrying a token, a redirect, or a 200 that is not a Bearer token.
 - **The bots of a case.** Each case places bots of its own. Each bot declares four tools: two `secretRef` tools, `github` and `search`; a `federated` tool, `deploy`; and a `garam` tool, `calendar`.
-- **Running it.** `toolproxyfake`'s `TestReference` runs it against the reference in `make test`. Each surface is served on a TLS listener of its own, and `Restart` makes the proxy again from the same signing key and place.
+- **Running it.** `toolproxyfake`'s `TestReference` runs it against the reference, and `pkg/toolproxy`'s `TestProxy_PassesInterface8sSuite` against the production proxy over a place in memory, both in `make test`. Each surface is served on a TLS listener of its own, and `Restart` makes the proxy again from the same signing key and place.
 
 ## Requirements and their tests
 
