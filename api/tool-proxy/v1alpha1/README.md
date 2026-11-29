@@ -26,7 +26,7 @@ The normative specification of garam-bot's interface 8, the tool proxy, at versi
 | Implementation | Place | State |
 |---|---|---|
 | `toolproxyfake` | none: its place is a map of bots it is given, and it checks credentials of a key it is given | the reference implementation, built, passing the suite in `make test` |
-| `pkg/toolproxy` | a user's cluster, in the operator's `cmd/tool-proxy`, to build, and later a PC's daemon | first production implementation, built, passing the suite over a place in memory in `make test` |
+| `pkg/toolproxy` | a user's cluster, in the operator's `cmd/tool-proxy`, and later a PC's daemon | first production implementation, passing the suite over a place in memory in `make test`, and over the cluster's place in the operator's `make test` |
 
 ## Transport
 

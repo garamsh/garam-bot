@@ -130,7 +130,11 @@ spec:
             {{- else }}
             - --pod-model-gateway-url={{ required "workspaces.pod.modelGatewayURL is required where workspaces.namespace is set and modelGateway is off" .pod.modelGatewayURL }}
             {{- end }}
-            - --pod-tool-proxy-url={{ required "workspaces.pod.toolProxyURL is required where workspaces.namespace is set" .pod.toolProxyURL }}
+            {{- if include "garam-connector.toolProxyOn" $ }}
+            - --pod-tool-proxy-url=https://{{ include "garam-connector.toolProxyService" $ }}.{{ $.Values.toolProxy.namespace }}.svc
+            {{- else }}
+            - --pod-tool-proxy-url={{ required "workspaces.pod.toolProxyURL is required where workspaces.namespace is set and toolProxy is off" .pod.toolProxyURL }}
+            {{- end }}
             - --pod-workspace-egress={{ include "garam-connector.workspaceEgress" (dict "name" "pod" "rules" .pod.egress) }}
             {{- if $.Values.connector.naru.enabled }}
             - --naru-model-gateway-url={{ required "workspaces.naru.modelGatewayURL is required where workspaces.namespace is set and connector.naru is enabled" .naru.modelGatewayURL }}

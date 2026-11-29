@@ -148,6 +148,7 @@ Before a delta between this file and the template is called stale, read it again
 | `adr/0098-build-the-bot-reconciler-on-the-restricted-pod-and-pull-policy-alone-and-keep-the-fence-and-claims-with-the-agent.md` | Build the Bot reconciler on the restricted Pod and the pull policy alone, and keep the fence and claims with the Agent | accepted; decision 3's cluster-owned Bot reaching no connector superseded by ADR-0099 |
 | `adr/0099-serve-every-bots-process-its-workspace-from-the-connector-in-one-dedicated-workspace-namespace-also-with-garam-off.md` | Serve every Bot's process its workspace from the connector, in one dedicated workspace namespace, also with garam off | accepted; decisions 7 and 9 amended by ADR-0100 |
 | `adr/0100-run-the-model-gateway-in-the-chart-for-the-pod-workspaces-and-obtain-each-bots-model-token-from-its-places-gateway.md` | Run the model gateway in the chart for the Pod workspaces, and obtain each Bot's model token from its place's gateway | accepted |
+| `adr/0101-run-the-tool-proxy-in-the-chart-for-the-pod-workspaces-and-give-it-each-bots-tools-in-one-secret-the-manager-writes.md` | Run the tool proxy in the chart for the Pod workspaces, and give it each Bot's tools in one Secret the manager writes | accepted |
 
 ### Templates
 

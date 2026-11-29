@@ -1,0 +1,85 @@
+# ADR 0101: Run the tool proxy in the chart for the Pod workspaces, and give it each Bot's tools in one Secret the manager writes
+
+> Status: accepted
+> Date: 2026-11-29
+
+Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
+
+## Context
+
+- **Interface 8.** garam-bot ADR 0045 makes it `api/tool-proxy/v1alpha1/`, a tool proxy at the place.
+  - **The tool surface.** A workspace calls each tool's MCP server through it, with a tool token of the proxy's own. The proxy adds the tool's own credential: a `secretRef` token the place holds, or a `federated` token it exchanges at the tool's issuer (garam-bot#1213).
+  - **The issue surface.** The place's issuer obtains each Bot's tool tokens there, apart on a base URL of its own (T-2).
+  - **The credential's custody.** No tool credential reaches a workspace, a log or a report.
+- **Interface 8's ISS-1, at a cluster.**
+  - **The credential.** It is the issuer's projected ServiceAccount token, of the audience `garam-tool-proxy`, which is not the model gateway's.
+  - **One issuer.** The proxy takes the one ServiceAccount it is given, by its exact `sub`.
+  - **The Pod binding.** Interface 8 does not require it. `pkg/toolproxy` checks it unless its place switches it off.
+- **The proxy exists.** `pkg/toolproxy` is the production implementation, and passes interface 8's suite over a place in memory (garam-bot#1322). Its place is three ports: `Place`, a Bot's tool and its credential from one reading; `Keys`, the keys issuer credentials are signed with; `Pods`, whether a credential's Pod is live.
+- **The model gateway is the precedent** (ADR 0100). Its replicas share a signing key, a serving pair and the roots they publish, and it runs in a namespace of its own.
+- **The PM's choices** on garam-bot#1213, on 2026-11-29:
+  - **Decision 6 of the approved design, changed to the manager's copy.** The proxy holds no right on Bots or on their namespaces' Secrets. The manager, which reads each Bot's declaration, writes one Secret per Bot into the proxy's namespace, and the proxy reads that alone.
+  - **What the proxy still checks itself.** DECL-2 and SEC-4 at every call: it takes no URL on the copy's word.
+  - **What this record holds.** The per-UID Secret is the proxy's whole view of a Bot, and a removed Bot's Secret is deleted on owner evidence, as ADR 0099's sweep deletes a workspace.
+  - **The split.** The proxy, its chart and this record in one pull request. The manager's copy, the connector's tool issuer and the runtime in the next.
+
+## Decision
+
+1. **The chart runs the tool proxy for the Pod workspaces, where `toolProxy.enabled` is set.**
+   - **Where it runs.** In a namespace of its own, `toolProxy.namespace`, which the chart renders as it renders the model gateway's: PodSecurity `restricted`, labelled with the release. It is a fifth program, `cmd/tool-proxy`, with its own ServiceAccount, Roles and NetworkPolicy. Its replicas, 2 by default, share its key and pair, so they run side by side.
+   - **What it needs.** The bots' workspaces on. It is then the Pod workspaces' tool proxy, at `https://garam-tool-proxy.<proxy namespace>.svc`, and `workspaces.pod.toolProxyURL` is refused.
+   - **Its two surfaces.** The tool surface is on the Service's port 443, to the proxy's 8443. The issue surface is apart, on 8444, so the network keeps it to the connector (decision 6).
+   - **naru Machines.** They run outside the cluster, and the chart opens no inbound path (ADR 0091 decision 4). So they still reach a proxy the installer names, `workspaces.naru.toolProxyURL`.
+2. **A Bot's whole view at the proxy is one Secret, which the manager writes into the proxy's namespace.**
+   - **Its name** is `garam-tools-<Bot UID>`, so a Bot recreated under its name is another Bot.
+   - **What it holds.** The Bot's namespace, name and UID; each tool it declares, with its server, its mode, and a federated tool's token URL, audience and scope; and each `secretRef` tool's credential.
+   - **How the proxy reads it.** By name, for each call and each issue, so a Bot's tools and credentials are never older than one read. A Secret naming another Bot, or not of this form, names no Bot.
+   - **What the proxy does not take on the copy's word.** It checks DECL-2 and SEC-4 at every call: a server or token URL that is not https or is an IP literal is held unavailable, and a dialed address in a refused range is refused.
+   - **Who writes it.** The manager, which already reads the Bot's declaration and its `secretRef` Secrets in the watched namespaces. It writes a tool's credential only where the Bot declares that tool and lists the Secret in `permissions.secrets`.
+3. **A removed Bot's Secret is deleted on owner evidence, as ADR 0099 decision 6 deletes a workspace.**
+   - **A live check.** A `GET` of the Bot from the API server, by the Secret's namespace and name, answers NotFound or a UID other than the Secret's.
+   - **A grace.** 10 minutes have passed since the manager first found it so. The first finding is held in memory, so a restart starts the grace again.
+   - **No live Bot is presumed absent from a cache,** and a Secret whose Bot's namespace is no longer watched is left alone.
+4. **The chart creates the proxy's three objects empty, in its namespace, with `helm.sh/resource-policy: keep`:** the signing key's Secret, the serving Secret and the trust ConfigMap. It keeps the namespace too. The chart never writes their data.
+5. **The proxy holds these rights, and no other:**
+   - in its namespace, `get` on Secrets, unnamed, since each tool Secret is named by a UID RBAC cannot name ahead;
+   - in its namespace, `update` on its signing key's and serving Secrets, by name;
+   - in its namespace, `get` and `update` on its trust ConfigMap, by name;
+   - in the release namespace, `get` on Pods, the one right it holds there.
+
+   The proxy's namespace holds nothing but its own objects and the tool Secrets, so no other Role of the chart is rendered there. The manager's right to write the tool Secrets, and the connector's read of the trust ConfigMap, come with the pull request that uses them.
+6. **ISS-1's check is `pkg/toolproxy`'s, over the API server's keys and a live read of the Pod.**
+   - **The keys** are the API server's ServiceAccount token keys, read as interface 6's server reads them.
+   - **The Pod** is taken where it is live, of the UID the credential names, and runs as the issuer's ServiceAccount. It is read only for the served issuer's credentials, so the proxy reads Pods of the release namespace alone.
+   - **Why not TokenReview:** as ADR 0100 decision 5 states.
+7. **The proxy's network.** Its NetworkPolicy admits the connector on 8444 alone, the issue surface, and the Pod workspaces on 8443 alone, the tool surface. It reaches the tools' servers and issuers (`toolProxy.egress`), DNS and the API server.
+   - **The workspaces' side.** A NetworkPolicy in the workspace namespace admits egress from every workspace Pod to the proxy's Pods on 8443, as ADR 0100 decision 6 renders the gateway's.
+   - **SEC-4.** The proxy refuses every address of the cluster's own ranges, `toolProxy.ownRanges`, which the chart requires, beside the ranges interface 8 refuses. `toolProxy.allowedRanges` names a tool the installer serves there on purpose.
+8. **No other workload can obtain the connector's credential, or reach the tools' credentials or the proxy's keys and roots.**
+   - The chart refuses `toolProxy.namespace` where it is the release namespace, a watched one, the workspace namespace or the model gateway's.
+   - The chart refuses the proxy where the release namespace is watched, since the manager could then run a Pod there as the connector.
+   - The chart refuses the proxy where `workspaces.pod.enforcesNetworkPolicy` is false.
+
+   `test/chart` checks, in every render it makes with the proxy on, that no Role but the proxy's own is rendered in its namespace and that no Role grants a workload's creation in the release namespace.
+
+## Consequences
+
+- **The limits are each replica's own,** as the gateway's are, and `values.yaml` says so.
+- **The signing key has no rotation,** as the gateway's has none: every replica reads it once, at start.
+- **A Bot's tools reach the proxy only once the manager writes its Secret.** Until the next pull request, nothing writes one, so every issue is answered `unknown_tool`.
+- **`helm uninstall` keeps the three objects and the tool Secrets in the namespace.** To start clean, delete the namespace by hand.
+- **The proxy's namespace is one more** the installer names, and `watchNamespaces` must leave out the release namespace where the proxy runs.
+- **The tools' egress defaults to any address on 443.** The proxy's own dial check keeps it from the cluster's ranges, whatever the network plugin does with `ipBlock`.
+
+## Signs the decision was wrong
+
+- **A tool credential changed in its Secret** reaches the proxy late enough to be seen, because the manager's copy lags.
+- **The manager's copy and the proxy's read disagree** on a Bot often enough to show in its issue answers.
+- **Installers ask to run a naru place's proxy in the cluster,** which would need an inbound path the chart refuses.
+
+## Rejected alternatives
+
+- **The proxy reading each Bot and its `secretRef` Secrets in the Bot's namespace:** it needs `get` on Secrets in every watched namespace, which RBAC cannot narrow by name, and a right on Bots (the PM's decision 6).
+- **The proxy in the model gateway's namespace or program:** a tool's credential and the provider key would be in one place, and the gateway's rights would reach the other's objects.
+- **The proxy in the release namespace:** the manager's rights in a watched release namespace would reach its keys, its roots and the connector's credential, as ADR 0100 rejects for the gateway.
+- **One port for both surfaces:** NetworkPolicy cannot split a port by path.
