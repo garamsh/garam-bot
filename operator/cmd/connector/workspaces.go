@@ -236,6 +236,8 @@ func placesOf(
 			return nil, fmt.Errorf("the Pod place's issuer: %w", err)
 		}
 		podPlace.Model = issuer
+	case stubModelIssuer != nil:
+		podPlace.Model = stubModelIssuer()
 	}
 	tools, err := toolIssuerOf(o, env)
 	if err != nil {
