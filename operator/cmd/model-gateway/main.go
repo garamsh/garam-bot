@@ -5,6 +5,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -176,16 +177,21 @@ type surfaces interface {
 
 // serve serves both of gateway's surfaces on listener, or, where issue is set, its model surface on
 // listener and its issue surface on issue (T-2). Either listener's end ends the gateway, so no replica
-// serves one surface without the other.
+// serves one surface without the other, and serve returns once both have shut down, with the first
+// one's error, or the other's where the first is none.
 func serve(ctx context.Context, listener, issue net.Listener, gateway surfaces,
 	get func(*tls.ClientHelloInfo) (*tls.Certificate, error), log *slog.Logger) error {
 	if issue == nil {
 		return replicaserving.Serve(ctx, listener, gateway, get, log)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	served := make(chan error, 2)
 	go func() { served <- replicaserving.Serve(ctx, issue, gateway.IssueSurface(), get, log) }()
 	go func() { served <- replicaserving.Serve(ctx, listener, gateway.ModelSurface(), get, log) }()
-	return <-served
+	first := <-served
+	cancel()
+	return cmp.Or(first, <-served)
 }
 
 // serveMetrics serves registry's metrics on listener until ctx ends.

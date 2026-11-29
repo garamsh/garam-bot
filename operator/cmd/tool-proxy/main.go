@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -192,13 +193,18 @@ func (o options) check() error {
 }
 
 // serve serves the tool surface on listener and the issue surface on issue (T-2). Either listener's end
-// ends the proxy, so no replica serves one surface without the other.
+// ends the proxy, so no replica serves one surface without the other, and serve returns once both have
+// shut down, with the first one's error, or the other's where the first is none.
 func serve(ctx context.Context, listener, issue net.Listener, tools, issues http.Handler,
 	get func(*tls.ClientHelloInfo) (*tls.Certificate, error), log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	served := make(chan error, 2)
 	go func() { served <- replicaserving.Serve(ctx, issue, issues, get, log) }()
 	go func() { served <- replicaserving.Serve(ctx, listener, tools, get, log) }()
-	return <-served
+	first := <-served
+	cancel()
+	return cmp.Or(first, <-served)
 }
 
 // apiServerKeys are the API server's keys for the proxy, read as interface 6 reads them.
