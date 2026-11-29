@@ -79,6 +79,7 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
 - **TOOL-1.** A `tools` entry MAY name these fields beside `name`:
   - **`server`**: the tool's MCP server, over MCP's Streamable HTTP transport. It is an `https` URL of at most 2048 characters, with no credentials, no query and no fragment.
     - **Its host** takes an `egress` host's rule: a DNS name of lowercase labels, none empty, whose last label begins with a letter, so it is never an IP literal.
+    - **No host of the place's own network.** It is not `localhost` or below it, and not below `svc`, `cluster.local` or `internal`, which name a cluster's Services and a cloud's internal hosts. A reader still checks the address it dials (interface 8's SEC-3), since a public name can resolve to a private address.
     - **Its port**, where it names one, is 1 to 65535.
   - **`secretRef`**: a reference (SEC-1) to the bearer token the place sends the server. It MUST also be one of `permissions.secrets`, so a bot's Secrets are all listed in one place.
   - **`federated`**: an RFC 8693 exchange at the tool's own issuer, which gives the token the place sends the server:
@@ -88,11 +89,19 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
 
   An implementation MUST refuse an entry with both `secretRef` and `federated`, or with either and no `server`. An entry with neither is the `garam` mode: garam issues the tool's token for a bot garam declared (`docs/architecture/bot-system.md` §External apps).
 - **TOOL-2.** A reader MUST add a tool's credential only to calls to that tool's `server`, and MUST NOT write it into a workspace.
-  - **`secretRef`** is resolved at the place, as SEC-2 says, and only from a Secret that opts in to that tool.
-    - **Opting in.** The Secret carries the annotation `bot.garam.sh/tool-server`, whose value is exactly the tool's `server`. A reader MUST hold the tool unavailable where the Secret carries no such annotation, or one of another value.
-    - **Why.** A bot may name any Secret of its namespace in `permissions.secrets`. Without the opt-in, a Bot that named a Secret beside a server of its own choosing would have the place send that Secret's value there. The opt-in is the Secret owner's statement of where its value may go.
+  - **`secretRef`** is resolved at the place, as SEC-2 says, and only from a Secret that opts in to that tool and that bot.
+    - **Opting in.** The Secret carries two annotations, both required:
+      - `bot.garam.sh/tool-server`, whose value is exactly the tool's `server`;
+      - `bot.garam.sh/tool-bots`, a comma-separated list of the names of the Bots of its namespace that may use it, which names the Bot.
+
+      A reader MUST hold the tool unavailable where either annotation is missing, or its value does not match.
+    - **Why.** A bot may name any Secret of its namespace in `permissions.secrets`. Without the opt-in, a Bot that named a Secret beside a server of its own choosing would have the place send that Secret's value there, and any Bot of the namespace could use a Secret meant for another. The opt-in is the Secret owner's statement of where its value may go, and for whom. It starts strict, since loosening it later is a release and tightening it is not.
   - **`federated`** presents a token of the bot's own identity at the place, issued for `audience`, as the subject token, and asks for `audience` and `scope`.
-    - **The place's own audiences.** A reader MUST NOT issue a subject for an audience any service of its own place accepts, and MUST hold such a tool unavailable. At a cluster those are `garam-workspace` (interface 7), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8). Otherwise a Bot could name one of them and have the place hand its own credential to the tool's issuer.
+    - **The place's own audiences.** A reader MUST NOT issue a subject for an audience any service of its own place accepts, and MUST hold such a tool unavailable. At a cluster those are:
+      - `garam-workspace` (interface 7), `garam-connector` (interface 6), `garam-model-gateway` (interface 5) and `garam-tool-proxy` (interface 8);
+      - the Kubernetes API server's own audiences, its `--api-audiences`, which default to its service account issuer.
+
+      Otherwise a Bot could name one of them and have the place hand its own credential, or a token the API server takes, to the tool's issuer.
   - **The `garam` mode.** A reader that does not serve it MUST hold the tool unavailable, and MUST NOT reach the server with any other credential.
 
 ## Images

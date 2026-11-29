@@ -3,6 +3,7 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,11 @@ var rules = map[string]func(self any) bool{
 
 		return true
 	},
+	"!self.matches('^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$')": func(self any) bool {
+		text, _ := self.(string)
+
+		return !placeHost.MatchString(text)
+	},
 	"duration(self.sleepAfter) > duration('0s')": func(self any) bool {
 		object, _ := self.(map[string]any)
 		text, _ := object["sleepAfter"].(string)
@@ -88,6 +94,10 @@ var rules = map[string]func(self any) bool{
 		return err == nil && sleepAfter > 0
 	},
 }
+
+// placeHost matches a URL whose host is one of the place's own network: localhost, *.svc,
+// *.cluster.local or *.internal.
+var placeHost = regexp.MustCompile(`^https://(([^/:]*\.)?localhost|[^/:]*\.(svc|cluster\.local|internal))([:/].*)?$`)
 
 // errNoRule is the refusal of a CEL rule rules does not hold.
 var errNoRule = errors.New("the rule has no implementation in this reader")

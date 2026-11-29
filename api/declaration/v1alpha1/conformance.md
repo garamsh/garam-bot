@@ -30,7 +30,7 @@ The tests of `README.md`'s requirements: what each one is, and how a new impleme
 | SEC-2 | `Run`: `SEC-2/a reference resolves in the object's namespace`, pending a reader suite. The first reader is garam-bot's runtime that runs one Bot |
 | WS-1 | `Run`: `WS-1/a second Exclusive claim on a Workspace does not attach it`, pending a reader suite |
 | TOOL-1 | `Run`: `TOOL-1/*`. `TestRules_EveryRuleOfTheDefinitionsHasAnImplementation` |
-| TOOL-2 | `Run`: `TOOL-2/a tool's credential reaches its server alone`, `TOOL-2/a secretRef whose Secret does not opt in for the tool's server holds the tool unavailable`, `TOOL-2/a federated tool naming an audience of the place's own services is held unavailable`, each pending a reader suite. The first readers are the tool proxy at a place, interface 8, and the cluster's manager, which copies a `secretRef`'s value and mounts a federated tool's subject (garam-bot#1213) |
+| TOOL-2 | `Run`: `TOOL-2/a tool's credential reaches its server alone`, `TOOL-2/a secretRef whose Secret does not opt in for the tool's server and the Bot holds the tool unavailable`, `TOOL-2/a federated tool naming an audience of the place's own services is held unavailable`, each pending a reader suite. The first readers are the tool proxy at a place, interface 8, and the cluster's manager, which copies a `secretRef`'s value and mounts a federated tool's subject (garam-bot#1213) |
 | VER-1 | `TestCRDs_VER1_EachNamesTheSpecRelease` |
 | VER-2 | `Run`: `VER-2/a reader does not act on an enum value it does not know`, pending a reader suite |
 | IMG-1 | `Run`: `IMG-1/*`. `TestCRDs_IMG1_NoPropertyNamesAnImage` |

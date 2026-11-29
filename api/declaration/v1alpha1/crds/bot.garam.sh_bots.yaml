@@ -146,6 +146,10 @@ spec:
                               maxLength: 2048
                               pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
                               type: string
+                              x-kubernetes-validations:
+                              - message: 'the URL names a host of the place''s own
+                                  network: localhost, *.svc, *.cluster.local or *.internal'
+                                rule: '!self.matches(''^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$'')'
                           required:
                           - audience
                           - tokenURL
@@ -172,11 +176,16 @@ spec:
                         server:
                           description: |-
                             Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL whose host is
-                            a DNS name as an egress host is, never an IP literal, with a port of 1 to 65535 where it names one,
-                            and no credentials, query or fragment.
+                            a DNS name as an egress host is, never an IP literal nor a host of the place's own network
+                            (localhost, *.svc, *.cluster.local, *.internal), with a port of 1 to 65535 where it names one, and
+                            no credentials, query or fragment.
                           maxLength: 2048
                           pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
                           type: string
+                          x-kubernetes-validations:
+                          - message: 'the URL names a host of the place''s own network:
+                              localhost, *.svc, *.cluster.local or *.internal'
+                            rule: '!self.matches(''^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$'')'
                       required:
                       - name
                       type: object

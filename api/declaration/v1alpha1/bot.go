@@ -184,10 +184,12 @@ type ToolPermission struct {
 	Name string `json:"name"`
 
 	// Server is the tool's MCP server, over MCP's Streamable HTTP transport: an https URL whose host is
-	// a DNS name as an egress host is, never an IP literal, with a port of 1 to 65535 where it names one,
-	// and no credentials, query or fragment.
+	// a DNS name as an egress host is, never an IP literal nor a host of the place's own network
+	// (localhost, *.svc, *.cluster.local, *.internal), with a port of 1 to 65535 where it names one, and
+	// no credentials, query or fragment.
 	// +optional
 	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$')",message="the URL names a host of the place's own network: localhost, *.svc, *.cluster.local or *.internal"
 	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
 	Server string `json:"server,omitempty"`
 
@@ -206,6 +208,7 @@ type ToolPermission struct {
 type FederatedCredential struct {
 	// TokenURL is the issuer's token endpoint: an https URL in the form of Server.
 	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$')",message="the URL names a host of the place's own network: localhost, *.svc, *.cluster.local or *.internal"
 	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
 	TokenURL string `json:"tokenURL"`
 
