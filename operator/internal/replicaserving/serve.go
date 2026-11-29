@@ -1,4 +1,4 @@
-package modelgateway
+package replicaserving
 
 import (
 	"context"
@@ -22,13 +22,13 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// The server's own errors are a client's handshakes and broken connections, which name no
-		// secret and are not the gateway's to report: they are logged at debug. A call's failure is
-		// the gateway's, logged where it is answered.
+		// secret and are not the service's to report: they are logged at debug. A call's failure is
+		// the service's, logged where it is answered.
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ServeTLS(listener, "", "") }()
-	log.Info("model gateway serves", "address", listener.Addr().String())
+	log.Info("serving", "address", listener.Addr().String())
 	select {
 	case err := <-done:
 		return err

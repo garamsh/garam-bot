@@ -1,0 +1,354 @@
+{{- if include "garam-connector.toolProxyOn" . }}
+{{- $p := .Values.toolProxy -}}
+{{- $selector := dict "root" . "program" "tool-proxy" -}}
+{{- $connector := dict "root" . "program" "connector" -}}
+{{- $namespace := $p.namespace -}}
+{{- $credentials := $p.credentialsNamespace -}}
+# Interface 8's tool proxy, which the Pod workspaces call their tools through with their tool tokens and
+# the connector obtains those tokens from (operator ADR 0101). It runs in a namespace of its own, apart
+# from the connector, the manager and the model gateway, so a tool's credential, its signing key and the
+# roots it publishes are reachable by no right the chart gives another program. The namespace and the
+# objects the proxy writes are kept on uninstall, so a reinstall keeps every workspace's tool token and
+# trust.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+    bot.garam.sh/tool-proxy-release: {{ printf "%s.%s" .Release.Namespace .Release.Name }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    helm.sh/resource-policy: keep
+---
+# The Bots' tool Secrets, one per Bot, which the manager writes and the proxy reads (ADR 0101). They are
+# apart from the proxy's keys and roots, so the right that writes them reaches neither. It runs no Pod,
+# and is kept on uninstall with the Secrets in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+    bot.garam.sh/tool-proxy-release: {{ printf "%s.%s" .Release.Namespace .Release.Name }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+---
+# The proxy's signing key, its shared serving pair, and the roots it publishes, which the proxy writes
+# and nothing else does. The chart creates each empty and never writes its data, and keeps it on
+# uninstall, so an upgrade or a reinstall keeps every workspace's tool token and trust (ADR 0101).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "garam-connector.toolProxySigningSecret" . }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "garam-connector.toolProxyServingSecret" . }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "garam-connector.toolProxyTrustConfigMap" . }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+---
+# The proxy's rights in its namespace: its three objects above, each by name (ADR 0101).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - {{ include "garam-connector.toolProxySigningSecret" . }}
+      - {{ include "garam-connector.toolProxyServingSecret" . }}
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "garam-connector.toolProxyTrustConfigMap" . }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-tool-proxy
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-tool-proxy
+    namespace: {{ $namespace }}
+---
+# The proxy's one right where the tool Secrets are: a read of every Secret, as each Bot's is named by the
+# Bot's UID, which RBAC cannot name ahead. The namespace holds nothing but the tool Secrets (ADR 0101).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-credentials
+  namespace: {{ $credentials }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-tool-proxy-credentials
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-tool-proxy
+    namespace: {{ $namespace }}
+---
+# The proxy's one right in the release namespace: a read of the Pods its issuer's credentials are bound
+# to, the connector's, live (ISS-1). RBAC cannot narrow it by name, as a Pod's is not known.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-tool-proxy-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-tool-proxy-pods
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-tool-proxy
+    namespace: {{ $namespace }}
+---
+# Its replicas share one signing key and one serving pair, so they may run side by side and roll over.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+    {{- include "garam-connector.selector" $selector | nindent 4 }}
+spec:
+  replicas: {{ $p.replicas | int }}
+  selector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "garam-connector.selector" $selector | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-tool-proxy
+      securityContext:
+        {{- include "garam-connector.podSecurity" . | nindent 8 }}
+      containers:
+        - name: tool-proxy
+          image: {{ include "garam-connector.image" (dict "name" "toolProxy" "ref" .Values.images.toolProxy) }}
+          imagePullPolicy: Always
+          args:
+            - --listen-address=:{{ include "garam-connector.toolProxyPort" . }}
+            - --issue-address=:{{ include "garam-connector.toolProxyIssuePort" . }}
+            - --namespace={{ $namespace }}
+            - --credentials-namespace={{ $credentials }}
+            - --service={{ include "garam-connector.toolProxyService" . }}
+            - --serving-secret={{ include "garam-connector.toolProxyServingSecret" . }}
+            - --trust-configmap={{ include "garam-connector.toolProxyTrustConfigMap" . }}
+            - --signing-key-secret={{ include "garam-connector.toolProxySigningSecret" . }}
+            - --issuer={{ .Release.Namespace }}/{{ .Release.Name }}-connector
+            {{- if not $p.ownRanges }}
+            {{- fail "toolProxy.ownRanges is required where toolProxy is enabled: the cluster's Service and Pod CIDRs, which the proxy connects to no address of (SEC-4)" }}
+            {{- end }}
+            - --own-ranges={{ join "," $p.ownRanges }}
+            {{- if $p.allowedRanges }}
+            - --allowed-ranges={{ join "," $p.allowedRanges }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: {{ include "garam-connector.toolProxyPort" . }}
+            - name: issue
+              containerPort: {{ include "garam-connector.toolProxyIssuePort" . }}
+          # The proxy opens its listeners once it serves a pair, so a rollout retires no replica before
+          # the next one can answer.
+          readinessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 5
+          # A replica that stops accepting its tool surface's connections for a minute is restarted.
+          livenessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            {{- include "garam-connector.containerSecurity" . | nindent 12 }}
+---
+# One replica stays up through a voluntary disruption, a node's drain among them.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+---
+# The Service the serving certificate is issued for: its tool surface on 443, which the Pod workspaces
+# reach, and its issue surface apart on its own port, which the connector alone reaches (T-2).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "garam-connector.toolProxyService" . }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "garam-connector.selector" $selector | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+    - name: issue
+      port: {{ include "garam-connector.toolProxyIssuePort" . }}
+      targetPort: issue
+---
+# The proxy admits the connector on its issue surface's port alone, and the Pod workspaces on its tool
+# surface's alone, and reaches the tools' servers and issuers, cluster DNS and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-tool-proxy
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "garam-connector.selector" $selector | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" $connector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.toolProxyIssuePort" . }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.workspaces.namespace }}
+          podSelector:
+            matchExpressions:
+              - key: {{ include "garam-connector.workspaceLabel" . }}
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.toolProxyPort" . }}
+  egress:
+    {{- if not $p.egress }}
+    {{- fail "toolProxy.egress is required where toolProxy is enabled: the address ranges the tools' servers and issuers are reached at" }}
+    {{- end }}
+    {{- range $p.egress }}
+    - to:
+        - ipBlock:
+            cidr: {{ required "each toolProxy.egress entry needs a cidr" .cidr }}
+      ports:
+        - protocol: TCP
+          port: {{ required "each toolProxy.egress entry needs a port" .port }}
+    {{- end }}
+    {{- include "garam-connector.dnsEgress" . | nindent 4 }}
+    {{- include "garam-connector.apiServerEgress" . | nindent 4 }}
+---
+# The Pod workspaces' way to the proxy's tool surface (ADR 0101), as to the model gateway's (ADR 0100).
+# Policies add up, so this one admits that egress beside every workspace's own, and narrows nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-workspaces-tool-proxy
+  namespace: {{ .Values.workspaces.namespace }}
+  labels:
+    {{- include "garam-connector.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: {{ include "garam-connector.workspaceLabel" . }}
+        operator: Exists
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "garam-connector.selector" $selector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "garam-connector.toolProxyPort" . }}
+{{- end }}

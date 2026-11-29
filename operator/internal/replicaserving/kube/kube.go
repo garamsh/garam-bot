@@ -1,4 +1,5 @@
-// Package kube is the model gateway's signing key, serving certificate and Pods over a Kubernetes API server.
+// Package kube is replicaserving's signing key, serving certificate and trust ConfigMap over a Kubernetes
+// API server.
 package kube
 
 import (
@@ -18,7 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
 )
 
 // SigningKeyData is the key of the Secret's data the signing key is held under, a PKCS #8 PEM block.
@@ -35,7 +36,7 @@ type SigningKeys struct {
 	Name      string
 }
 
-var _ modelgateway.SigningKeys = SigningKeys{}
+var _ replicaserving.SigningKeys = SigningKeys{}
 
 func (s SigningKeys) Load(ctx context.Context) (*ecdsa.PrivateKey, error) {
 	secrets := s.Kube.CoreV1().Secrets(s.Namespace)
@@ -115,23 +116,23 @@ type ServingSecret struct {
 	Name      string
 }
 
-var _ modelgateway.ServingStore = ServingSecret{}
+var _ replicaserving.ServingStore = ServingSecret{}
 
-func (s ServingSecret) Read(ctx context.Context) (modelgateway.ServingState, string, error) {
+func (s ServingSecret) Read(ctx context.Context) (replicaserving.ServingState, string, error) {
 	held, err := s.get(ctx)
 	if err != nil {
-		return modelgateway.ServingState{}, "", err
+		return replicaserving.ServingState{}, "", err
 	}
-	state := modelgateway.ServingState{
-		Current:  modelgateway.Pair{Certificate: held.Data[ServingCertificateData], Key: held.Data[ServingKeyData]},
-		Next:     modelgateway.Pair{Certificate: held.Data[NextCertificateData], Key: held.Data[NextKeyData]},
+	state := replicaserving.ServingState{
+		Current:  replicaserving.Pair{Certificate: held.Data[ServingCertificateData], Key: held.Data[ServingKeyData]},
+		Next:     replicaserving.Pair{Certificate: held.Data[NextCertificateData], Key: held.Data[NextKeyData]},
 		Previous: held.Data[PreviousData],
 	}
 	for key, into := range map[string]*time.Time{NextPublishedData: &state.NextPublished, PreviousUntilData: &state.PreviousUntil} {
 		if value := held.Data[key]; len(value) > 0 {
 			at, err := time.Parse(time.RFC3339, string(value))
 			if err != nil {
-				return modelgateway.ServingState{}, "", fmt.Errorf("the Secret %s/%s's %s is no time", s.Namespace, s.Name, key)
+				return replicaserving.ServingState{}, "", fmt.Errorf("the Secret %s/%s's %s is no time", s.Namespace, s.Name, key)
 			}
 			*into = at
 		}
@@ -139,20 +140,20 @@ func (s ServingSecret) Read(ctx context.Context) (modelgateway.ServingState, str
 	if value := held.Data[GenerationData]; len(value) > 0 {
 		generation, err := strconv.ParseInt(string(value), 10, 64)
 		if err != nil || generation < 0 {
-			return modelgateway.ServingState{}, "", fmt.Errorf("the Secret %s/%s's %s is no generation", s.Namespace, s.Name, GenerationData)
+			return replicaserving.ServingState{}, "", fmt.Errorf("the Secret %s/%s's %s is no generation", s.Namespace, s.Name, GenerationData)
 		}
 		state.Generation = generation
 	}
 	return state, held.ResourceVersion, nil
 }
 
-func (s ServingSecret) Write(ctx context.Context, state modelgateway.ServingState, version string) error {
+func (s ServingSecret) Write(ctx context.Context, state replicaserving.ServingState, version string) error {
 	held, err := s.get(ctx)
 	if err != nil {
 		return err
 	}
 	if held.ResourceVersion != version {
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	}
 	written := held.DeepCopy()
 	written.Data = map[string][]byte{}
@@ -176,7 +177,7 @@ func (s ServingSecret) Write(ctx context.Context, state modelgateway.ServingStat
 	_, err = s.Kube.CoreV1().Secrets(s.Namespace).Update(ctx, written, metav1.UpdateOptions{})
 	switch {
 	case apierrors.IsConflict(err):
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	case err != nil:
 		return fmt.Errorf("write the Secret %s/%s: %w", s.Namespace, s.Name, err)
 	}
@@ -194,8 +195,8 @@ func (s ServingSecret) get(ctx context.Context) (*corev1.Secret, error) {
 	return held, nil
 }
 
-// TrustKey is the key of the trust ConfigMap the gateway publishes its roots under, which the connector
-// reads them from.
+// TrustKey is the key of the trust ConfigMap a replicated service, the model gateway or the tool proxy,
+// publishes its roots under, which the connector reads them from.
 const TrustKey = "ca.crt"
 
 // GenerationAnnotation is the annotation of the trust ConfigMap naming the generation of the serving
@@ -212,7 +213,7 @@ type TrustConfigMap struct {
 	Key       string
 }
 
-var _ modelgateway.TrustStore = TrustConfigMap{}
+var _ replicaserving.TrustStore = TrustConfigMap{}
 
 func (t TrustConfigMap) Read(ctx context.Context) ([]byte, int64, error) {
 	held, err := t.get(ctx)
@@ -233,7 +234,7 @@ func (t TrustConfigMap) Publish(ctx context.Context, bundle []byte, generation i
 	case err != nil:
 		return err
 	case publishedGeneration > generation:
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	case publishedGeneration == generation && held.Data[t.Key] == string(bundle):
 		return nil
 	}
@@ -250,7 +251,7 @@ func (t TrustConfigMap) Publish(ctx context.Context, bundle []byte, generation i
 	_, err = t.Kube.CoreV1().ConfigMaps(t.Namespace).Update(ctx, written, metav1.UpdateOptions{})
 	switch {
 	case apierrors.IsConflict(err):
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	case err != nil:
 		return fmt.Errorf("write the ConfigMap %s/%s: %w", t.Namespace, t.Name, err)
 	}
@@ -278,27 +279,4 @@ func (t TrustConfigMap) generation(held *corev1.ConfigMap) (int64, error) {
 		return 0, fmt.Errorf("the ConfigMap %s/%s's %s is no generation", t.Namespace, t.Name, GenerationAnnotation)
 	}
 	return generation, nil
-}
-
-// Pods reads Pods from the API server, as they are now. A Pod that has ended or is being deleted is
-// answered as none.
-type Pods struct {
-	Kube kubernetes.Interface
-}
-
-var _ modelgateway.Pods = Pods{}
-
-func (p Pods) Pod(ctx context.Context, namespace, name string) (modelgateway.Pod, bool, error) {
-	pod, err := p.Kube.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		return modelgateway.Pod{}, false, nil
-	case err != nil:
-		return modelgateway.Pod{}, false, fmt.Errorf("read the Pod %s/%s: %w", namespace, name, err)
-	}
-	if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
-		// A Pod that has ended, or is being deleted, is no live Pod, though its object remains.
-		return modelgateway.Pod{}, false, nil
-	}
-	return modelgateway.Pod{UID: string(pod.UID), ServiceAccount: pod.Spec.ServiceAccountName}, true, nil
 }

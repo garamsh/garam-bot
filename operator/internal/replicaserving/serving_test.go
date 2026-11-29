@@ -1,4 +1,4 @@
-package modelgateway_test
+package replicaserving_test
 
 import (
 	"bytes"
@@ -18,7 +18,12 @@ import (
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 
 	"github.com/garamsh/garam-bot/operator/internal/certificate"
-	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
+	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
+)
+
+// servingName is the name the serving certificates are issued under.
+const (
+	servingName = "garam-model-gateway"
 )
 
 const (
@@ -35,21 +40,21 @@ const (
 // block holds every read until its context ends.
 type memoryStore struct {
 	mu          sync.Mutex
-	state       modelgateway.ServingState
+	state       replicaserving.ServingState
 	version     int
 	beforeWrite func()
 	refuse      bool
-	stale       *modelgateway.ServingState
+	stale       *replicaserving.ServingState
 	block       bool
 }
 
-func (m *memoryStore) Read(ctx context.Context) (modelgateway.ServingState, string, error) {
+func (m *memoryStore) Read(ctx context.Context) (replicaserving.ServingState, string, error) {
 	m.mu.Lock()
 	block := m.block
 	m.mu.Unlock()
 	if block {
 		<-ctx.Done()
-		return modelgateway.ServingState{}, "", ctx.Err()
+		return replicaserving.ServingState{}, "", ctx.Err()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -61,7 +66,7 @@ func (m *memoryStore) Read(ctx context.Context) (modelgateway.ServingState, stri
 	return m.state, strconv.Itoa(m.version), nil
 }
 
-func (m *memoryStore) Write(_ context.Context, state modelgateway.ServingState, version string) error {
+func (m *memoryStore) Write(_ context.Context, state replicaserving.ServingState, version string) error {
 	m.mu.Lock()
 	before := m.beforeWrite
 	m.beforeWrite = nil
@@ -75,7 +80,7 @@ func (m *memoryStore) Write(_ context.Context, state modelgateway.ServingState, 
 		return errors.New("the API server is unreachable")
 	}
 	if version != strconv.Itoa(m.version) {
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	}
 	m.state = state
 	m.version++
@@ -88,7 +93,7 @@ func (m *memoryStore) set(change func(m *memoryStore)) {
 	change(m)
 }
 
-func (m *memoryStore) held() modelgateway.ServingState {
+func (m *memoryStore) held() replicaserving.ServingState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
@@ -118,7 +123,7 @@ func (b *trustBundles) Publish(_ context.Context, bundle []byte, generation int6
 	defer b.mu.Unlock()
 	if generation < b.generation {
 		b.stale++
-		return modelgateway.ErrServingChanged
+		return replicaserving.ErrServingChanged
 	}
 	if b.fail > 0 && !bytes.Equal(bundle, b.bundle) {
 		b.fail--
@@ -176,10 +181,10 @@ func (c *clock) advance(d time.Duration) {
 }
 
 // replica is one gateway replica's serving certificate over store and trust, loaded.
-func replica(t *testing.T, store modelgateway.ServingStore, trust modelgateway.TrustStore, c *clock) *modelgateway.Serving {
+func replica(t *testing.T, store replicaserving.ServingStore, trust replicaserving.TrustStore, c *clock) *replicaserving.Serving {
 	t.Helper()
-	s, err := modelgateway.NewServing(modelgateway.ServingConfig{
-		Store: store, Trust: trust, DNSNames: []string{servingDNSName}, Now: c.Now,
+	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
+		Store: store, Trust: trust, Name: servingName, DNSNames: []string{servingDNSName}, Now: c.Now,
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.Load(context.Background()))
@@ -187,7 +192,7 @@ func replica(t *testing.T, store modelgateway.ServingStore, trust modelgateway.T
 }
 
 // served is the certificate s answers a handshake with.
-func served(t *testing.T, s *modelgateway.Serving) []byte {
+func served(t *testing.T, s *replicaserving.Serving) []byte {
 	t.Helper()
 	held, err := s.GetCertificate(&tls.ClientHelloInfo{})
 	require.NoError(t, err)
@@ -207,12 +212,12 @@ func verifies(t *testing.T, bundle, der []byte, now time.Time) bool {
 }
 
 // update is one replica's pass over the shared state, as Run makes it every minute.
-func update(t *testing.T, s *modelgateway.Serving) {
+func update(t *testing.T, s *replicaserving.Serving) {
 	t.Helper()
 	require.NoError(t, s.Update(context.Background()))
 }
 
-func pending(s *modelgateway.Serving) bool {
+func pending(s *replicaserving.Serving) bool {
 	_, held := s.Pending()
 	return held
 }
@@ -390,10 +395,10 @@ func TestServing_ServesNoNewRootOfALostSecretUntilItHasBeenPublishedForTheOverla
 	old := served(t, first)
 
 	// The Secret is emptied while the replicas run, as an apply that writes its data does.
-	store.set(func(m *memoryStore) { m.state = modelgateway.ServingState{} })
+	store.set(func(m *memoryStore) { m.state = replicaserving.ServingState{} })
 	update(t, first)
 	update(t, second)
-	for _, s := range []*modelgateway.Serving{first, second} {
+	for _, s := range []*replicaserving.Serving{first, second} {
 		assert.Equal(t, old, served(t, s), "no replica serves a root no client was answered")
 		wait, held := s.Pending()
 		assert.True(t, held, "the gateway answers no call while it may serve no pair")
@@ -414,7 +419,7 @@ func TestServing_ServesNoNewRootOfALostSecretUntilItHasBeenPublishedForTheOverla
 	c.advance(time.Second)
 	update(t, first)
 	update(t, second)
-	for _, s := range []*modelgateway.Serving{first, second} {
+	for _, s := range []*replicaserving.Serving{first, second} {
 		assert.False(t, pending(s))
 		assert.Equal(t, fresh, served(t, s), "the new root is served once published for the overlap")
 	}
@@ -499,8 +504,8 @@ func TestServing_PublishesThePreviousRootAsACertificateAlone(t *testing.T) {
 func TestServing_BoundsEachPassInTime(t *testing.T) {
 	c := &clock{now: time.Now()}
 	store := &memoryStore{}
-	s, err := modelgateway.NewServing(modelgateway.ServingConfig{
-		Store: store, Trust: &trustBundles{}, DNSNames: []string{servingDNSName}, Now: c.Now, Timeout: 50 * time.Millisecond,
+	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
+		Store: store, Trust: &trustBundles{}, Name: servingName, DNSNames: []string{servingDNSName}, Now: c.Now, Timeout: 50 * time.Millisecond,
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.Load(context.Background()))
@@ -517,8 +522,8 @@ func TestServing_BoundsEachPassInTime(t *testing.T) {
 }
 
 func TestServing_AnswersNoHandshakeBeforeItIsLoaded(t *testing.T) {
-	s, err := modelgateway.NewServing(modelgateway.ServingConfig{
-		Store: &memoryStore{}, Trust: &trustBundles{}, DNSNames: []string{servingDNSName},
+	s, err := replicaserving.NewServing(replicaserving.ServingConfig{
+		Store: &memoryStore{}, Trust: &trustBundles{}, Name: servingName, DNSNames: []string{servingDNSName},
 	})
 	require.NoError(t, err)
 	_, err = s.GetCertificate(&tls.ClientHelloInfo{})
@@ -533,11 +538,11 @@ func mustIssue(t *testing.T, c *clock) *tls.Certificate {
 }
 
 // pairPEM is issued as the Secret holds a pair.
-func pairPEM(t *testing.T, issued *tls.Certificate) modelgateway.Pair {
+func pairPEM(t *testing.T, issued *tls.Certificate) replicaserving.Pair {
 	t.Helper()
 	der, err := x509.MarshalPKCS8PrivateKey(issued.PrivateKey)
 	require.NoError(t, err)
-	return modelgateway.Pair{
+	return replicaserving.Pair{
 		Certificate: certificate.Bundle(issued),
 		Key:         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}),
 	}

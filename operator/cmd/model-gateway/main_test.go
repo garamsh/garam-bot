@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,28 +153,35 @@ func (named) IssueSurface() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("issue")) })
 }
 
-func TestServe_ServesTheIssueSurfaceApartWhereItHasAListenerOfItsOwn(t *testing.T) {
-	served, err := certificate.Issue("gateway", []string{"localhost"}, time.Now(), time.Hour)
+// served is a serving pair for localhost, and a client that trusts it alone.
+func served(t *testing.T) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), *http.Client) {
+	t.Helper()
+	issued, err := certificate.Issue("gateway", []string{"localhost"}, time.Now(), time.Hour)
 	require.NoError(t, err)
-	key, err := x509.MarshalPKCS8PrivateKey(served.PrivateKey)
+	key, err := x509.MarshalPKCS8PrivateKey(issued.PrivateKey)
 	require.NoError(t, err)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.crt"), certificate.Bundle(served), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.crt"), certificate.Bundle(issued), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.key"),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600))
 	reloader, err := certificate.NewReloader(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
 	require.NoError(t, err)
-	get := reloader.GetCertificate
 	roots := x509.NewCertPool()
-	require.True(t, roots.AppendCertsFromPEM(certificate.Bundle(served)))
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+	require.True(t, roots.AppendCertsFromPEM(certificate.Bundle(issued)))
+	return reloader.GetCertificate, &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12,
 	}}}
-	listen := func() net.Listener {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		return listener
-	}
+}
+
+func listen(t *testing.T) net.Listener {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	return listener
+}
+
+func TestServe_ServesTheIssueSurfaceApartWhereItHasAListenerOfItsOwn(t *testing.T) {
+	get, client := served(t)
 	answer := func(listener net.Listener) string {
 		response, err := client.Get("https://" + listener.Addr().String() + "/")
 		require.NoError(t, err)
@@ -185,7 +193,7 @@ func TestServe_ServesTheIssueSurfaceApartWhereItHasAListenerOfItsOwn(t *testing.
 	log := slog.New(slog.DiscardHandler)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	model, issue := listen(), listen()
+	model, issue := listen(t), listen(t)
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, model, issue, named{}, get, log) }()
 	assert.Equal(t, "model", answer(model), "the model listener serves the model surface alone")
@@ -195,7 +203,46 @@ func TestServe_ServesTheIssueSurfaceApartWhereItHasAListenerOfItsOwn(t *testing.
 
 	ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
-	both := listen()
+	both := listen(t)
 	go func() { done <- serve(ctx, both, nil, named{}, get, log) }()
 	assert.Equal(t, "both", answer(both), "control: with no issue listener, one listener serves both surfaces")
+}
+
+// slow is named, whose issue surface holds each call until release is closed.
+type slow struct {
+	named
+	began, release chan struct{}
+	finished       *atomic.Bool
+}
+
+func (s slow) IssueSurface() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(s.began)
+		<-s.release
+		s.finished.Store(true)
+		_, _ = w.Write([]byte("issue"))
+	})
+}
+
+func TestServe_ReturnsOnceBothSurfacesHaveShutDown(t *testing.T) {
+	get, client := served(t)
+	held := slow{began: make(chan struct{}), release: make(chan struct{}), finished: &atomic.Bool{}}
+	model, issue := listen(t), listen(t)
+	done := make(chan error, 1)
+	go func() { done <- serve(context.Background(), model, issue, held, get, slog.New(slog.DiscardHandler)) }()
+	answered := make(chan error, 1)
+	go func() {
+		response, err := client.Get("https://" + issue.Addr().String() + "/")
+		if err == nil {
+			_ = response.Body.Close()
+		}
+		answered <- err
+	}()
+	<-held.began
+	require.NoError(t, model.Close(), "the model surface's listener ends")
+	// The call is let go well after serve would have returned, had it not waited for the issue surface.
+	time.AfterFunc(200*time.Millisecond, func() { close(held.release) })
+	assert.Error(t, <-done, "the gateway ends with the model surface's listener")
+	assert.True(t, held.finished.Load(), "serve returned while the issue surface still held a call")
+	assert.NoError(t, <-answered, "the issue surface's call is answered as it shuts down")
 }

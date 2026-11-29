@@ -21,7 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
-	gatewaykube "github.com/garamsh/garam-bot/operator/internal/modelgateway/kube"
+	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess/gatewayissuer"
 	workspacekube "github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
@@ -88,7 +88,7 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 			"gateway is not the chart's.")
 	fs.StringVar(&o.podGatewayTrust, "pod-model-gateway-trust-configmap", "",
 		"The ConfigMap, as <namespace>/<name>, the Pod workspaces' model gateway publishes its roots to, under "+
-			gatewaykube.TrustKey+": the gateway is verified against them alone, and they are answered as the model's "+
+			servingkube.TrustKey+": the gateway is verified against them alone, and they are answered as the model's "+
 			"trust. Set with --model-gateway-credential-file.")
 	fs.StringVar(&o.podIssueURL, "pod-model-gateway-issue-url", "",
 		"The base URL of the Pod workspaces' model gateway's issue surface, apart from "+
@@ -196,7 +196,7 @@ func placesOf(
 		}
 		issuer, err := gatewayissuer.New(gatewayissuer.Config{
 			BaseURL: o.podIssueURL, CredentialFile: o.gatewayCredentialFile, Log: env.log,
-			Roots: workspacekube.GatewayRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: gatewaykube.TrustKey},
+			Roots: workspacekube.GatewayRoots{Kube: env.kube, Namespace: namespace, Name: name, Key: servingkube.TrustKey},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("the Pod place's issuer: %w", err)

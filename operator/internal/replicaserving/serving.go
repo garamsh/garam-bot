@@ -1,4 +1,4 @@
-package modelgateway
+package replicaserving
 
 import (
 	"bytes"
@@ -21,8 +21,8 @@ const (
 	// defaultServingValidity is how long a serving certificate is valid. A successor is made once two
 	// thirds of it have passed.
 	defaultServingValidity = 90 * 24 * time.Hour
-	// defaultServingOverlap is how long a root is published before the gateway serves it, and how long
-	// a retired root stays published after the gateway stops serving it: interface 7's TrustOverlap,
+	// defaultServingOverlap is how long a root is published before the service serves it, and how long
+	// a retired root stays published after the service stops serving it: interface 7's TrustOverlap,
 	// the hour a place answers a new root beside the old (TRUST-1), and ten minutes more. Those minutes
 	// cover the connector's read of the published roots, a replica's next pass, and the skew between
 	// the clock of the replica that published and that of the replica that serves.
@@ -34,8 +34,6 @@ const (
 	passTimeout = 30 * time.Second
 	// maxServingPasses bounds the passes made at once, each after a write that changed the state.
 	maxServingPasses = 4
-	// servingName is the serving certificate's common name.
-	servingName = "garam-model-gateway"
 	// pemCertificate is a PEM certificate block's type.
 	pemCertificate = "CERTIFICATE"
 )
@@ -78,8 +76,8 @@ type ServingStore interface {
 	Write(ctx context.Context, state ServingState, version string) error
 }
 
-// TrustStore publishes the roots the gateway's serving certificates are verified against, which the
-// connector answers its workspaces as their model's trust (interface 7's TRUST-1).
+// TrustStore publishes the roots the service's serving certificates are verified against, which the
+// connector answers its workspaces as that service's trust (interface 7's TRUST-1).
 type TrustStore interface {
 	// Read answers the bundle published, PEM, and the generation of the state it was made from, zero
 	// where none is.
@@ -93,7 +91,8 @@ type TrustStore interface {
 type ServingConfig struct {
 	Store ServingStore
 	Trust TrustStore
-	// DNSNames are the names the serving certificate is issued for.
+	// Name is the serving certificate's common name, and DNSNames the names it is issued for.
+	Name     string
 	DNSNames []string
 	// Validity, Overlap and Every default to 90 days, interface 7's TrustOverlap and ten minutes, and a
 	// minute. Now defaults to the clock, and Log discards.
@@ -106,17 +105,17 @@ type ServingConfig struct {
 	Log     *slog.Logger
 }
 
-// Serving is the gateway's serving certificate: one pair every replica serves, made by the first that
-// finds none, and replaced by a successor that is published, beside it, for the overlap before any
-// replica serves it. A retired root stays published for the overlap, and no longer. Its key is held
-// in the store, read by the gateway alone.
+// Serving is a replicated service's serving certificate: one pair every replica serves, made by the
+// first that finds none, and replaced by a successor that is published, beside it, for the overlap
+// before any replica serves it. A retired root stays published for the overlap, and no longer. Its key
+// is held in the store, read by the service alone.
 type Serving struct {
 	cfg ServingConfig
 
 	mu     sync.Mutex
 	served *tls.Certificate
 	// pendingUntil is when a successor may be served, while the state holds no pair that may be:
-	// until then the gateway answers no call (Pending).
+	// until then the service answers no call (Pending).
 	pendingUntil time.Time
 	pending      bool
 }
@@ -126,8 +125,8 @@ func NewServing(cfg ServingConfig) (*Serving, error) {
 	switch {
 	case cfg.Store == nil || cfg.Trust == nil:
 		return nil, errors.New("the serving certificate needs its store and its trust store")
-	case len(cfg.DNSNames) == 0:
-		return nil, errors.New("the serving certificate needs the names it is issued for")
+	case cfg.Name == "" || len(cfg.DNSNames) == 0:
+		return nil, errors.New("the serving certificate needs its name and the names it is issued for")
 	}
 	if cfg.Validity <= 0 {
 		cfg.Validity = defaultServingValidity
@@ -162,7 +161,7 @@ func (s *Serving) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
 }
 
 // Pending answers whether the shared state holds no pair that may be served, and how long until its
-// successor may be. While it does, the gateway answers every call 503 with Retry-After.
+// successor may be. While it does, the service answers every call 503 with Retry-After.
 func (s *Serving) Pending() (time.Duration, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -365,7 +364,7 @@ func (s *Serving) write(ctx context.Context, state ServingState, version string,
 	return true, nil
 }
 
-// serve serves state's current pair, or, where it holds none, marks the gateway pending until its
+// serve serves state's current pair, or, where it holds none, marks the service pending until its
 // successor may be served and keeps serving what it served before.
 func (s *Serving) serve(state ServingState, now time.Time) {
 	current, _ := parsePair(state.Current)
@@ -401,7 +400,7 @@ func sameState(a, b ServingState) bool {
 }
 
 func (s *Serving) issue() (*tls.Certificate, error) {
-	return certificate.Issue(servingName, s.cfg.DNSNames, s.cfg.Now(), s.cfg.Validity)
+	return certificate.Issue(s.cfg.Name, s.cfg.DNSNames, s.cfg.Now(), s.cfg.Validity)
 }
 
 // bundleOf is the previous certificates, then the current's and the successor's, as a client trusts

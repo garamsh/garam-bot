@@ -26,6 +26,20 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
+// Values and descriptions several tests share.
+const (
+	// everyWorkspacePod is the selector of every workspace Pod, as a peer describes it.
+	everyWorkspacePod = "[{garam-bot.garam.sh/workspace Exists []}]"
+	// anyAddressOn443 is an egress rule to any address on 443, as egress describes it.
+	anyAddressOn443 = "0.0.0.0/0[] TCP/443"
+	// anyIPv6AddressOn443 is an egress rule to any IPv6 address on 443, as egress describes it.
+	anyIPv6AddressOn443 = "::/0[] TCP/443"
+	// withoutWorkspaces names a refusal case whose values leave the bots' workspaces off.
+	withoutWorkspaces = "without the workspaces"
+	// releaseNamespaceAlone watches the release namespace alone, as by default.
+	releaseNamespaceAlone = "--set-json=watchNamespaces=[]"
+)
+
 // chartDir is the chart, from this package's directory.
 var chartDir = filepath.Join("..", "..", "deploy", "charts", "garam-connector")
 
@@ -224,7 +238,7 @@ var valueSets = map[string][]string{
 		"--set=metrics.enabled=true",
 		`--set-json=metrics.from=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]`,
 	},
-	"release namespace alone": {"--set-json=watchNamespaces=[]"},
+	"release namespace alone": {releaseNamespaceAlone},
 	"naru":                    naruValues,
 	"workspaces":              workspaceValues,
 	"naru workspaces":         naruWorkspaceValues,
@@ -234,6 +248,11 @@ var valueSets = map[string][]string{
 	"mailbox proxy":           mailboxProxyValues,
 	"model gateway":           gatewayValues,
 	"naru model gateway": append(slices.DeleteFunc(slices.Clone(naruWorkspaceValues), func(arg string) bool {
+		return strings.HasPrefix(arg, "--set=workspaces.pod.modelGatewayURL=")
+	}), "--set=modelGateway.enabled=true", "--set=modelGateway.namespace="+gatewayNamespace,
+		"--set=images.modelGateway="+gatewayImage),
+	"tool proxy": proxyValues,
+	"model gateway tool proxy": append(slices.DeleteFunc(slices.Clone(proxyValues), func(arg string) bool {
 		return strings.HasPrefix(arg, "--set=workspaces.pod.modelGatewayURL=")
 	}), "--set=modelGateway.enabled=true", "--set=modelGateway.namespace="+gatewayNamespace,
 		"--set=images.modelGateway="+gatewayImage),
@@ -459,7 +478,7 @@ func TestChart_SendsTheConnectorToGaramThroughTheProxyWhereOneIsSet(t *testing.T
 		args  []string
 		garam string
 	}{
-		"no proxy": {nil, "0.0.0.0/0[] TCP/443"},
+		"no proxy": {nil, anyAddressOn443},
 		"proxy":    {valueSets["proxy"], "10.9.0.0/24[] TCP/3128"},
 	} {
 		t.Run(name, func(t *testing.T) {
