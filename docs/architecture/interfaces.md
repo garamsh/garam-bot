@@ -6,6 +6,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 
 - **Every component boundary is a versioned public interface with a conformance suite, and admits more than one implementation from its first version** (ADR 0031), as `docs/convention/interfaces.md` requires of every boundary between separately built components. There are ten: the declaration spec, the agent, the workspace provider, the control connection protocol, the model gateway, the bot token, workspace access, the tool proxy, hosting and A2A, the last two decided and not built.
 - **The interfaces are the Go module `github.com/garamsh/garam-bot/api`,** apart from the root module the binary ships from, so a consumer imports an interface and not garam-bot (ADR 0032). It imports nothing from the root module, and the root module requires a published version of it, as any consumer does.
+- **No interface names garam as a requirement** (ADR 0051 decision 1). A Bot's controller, garam or another, reaches it through interface 1, the place's controller binding, interface 6 and interface 11, and garam's rules are one controller's case in a non-normative note. Decided, not built: the releases that rename what names garam today are garam-bot#1366, compatible within each `v1alpha1`, the garam-named elements kept as deprecated until each interface's next version.
 - **Each interface version is a directory, `api/<interface>/<version>/`,** holding:
   - `README.md`, the normative specification, with numbered requirements, its compatibility rules and its open questions;
   - `conformance.md`, each requirement mapped to the tests of it;
@@ -42,6 +43,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 
   - **`Capabilities.Egress` is the place's setting,** because the Kubernetes API cannot say whether the network plugin enforces a NetworkPolicy; **`Capabilities.Snapshot` is read from the cluster,** true when it serves `snapshot.storage.k8s.io/v1`; `Capabilities.Stdin` is true, because the `exec` subresource carries stdin. A kind cluster enforces egress through kindnet and serves no snapshots, so the run skips the snapshot cases.
   - **The file calls exec garam-bot's file helper** (`cmd/workspacefile`, ADR 0034), which an init container copies into a read-only mount of the workspace container, so the workspace's image carries no `cat` for them.
+- **Interface 4 moves to garam** (ADR 0051 decision 4, garam ADR-0196). It is garam's protocol with garam's own connector, so its specification, schema, suites and reference server go to garam's `lib/cluster-connection/` (garam#2133), and an `api` release drops `api/cluster-connection/` (garam-bot#1369), after goals 3 and 4. Its number is not reused. Until then:
 - **Interface 4, the control connection protocol, is `api/cluster-connection/v1alpha1/` for a cluster:** the HTTPS long-poll protocol between garam's connection service and the connector a user's cluster runs (operator ADR 0092). It came with the operator's move into `operator/` (#1205), its contents unchanged.
   - **Release.** Its package states `SpecRelease`, `0.1.0` (VER-1), as the other interfaces' packages do.
   - **Availability.** REP-10, the server's one read of a report's `status`, a Bot's `Available` condition, and REP-11, the client's `connector.contactInterval` with garam's staleness rule, are written for release `0.2.0`, which garam-bot#1351 cuts (ADR 0046).
@@ -94,6 +96,13 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
   - **The answer** is the host's result of each task, a file under `/run/garam-bot/bots/<name>/results/`, sent also to garam for a mailbox message.
   - **Its suite** runs the profile's cases and `a2aproject/a2a-tck` against both servers.
 
+- **Interface 11, the message source, is to be `api/message-source/v1alpha1/`:** how a bot's process takes its messages from its controller and sends back each one's result (ADR 0051 decision 2). Decided, not built, after goals 3 and 4: garam-bot#1365, garam#2132.
+  - **The poll** is a long poll by cursor, with acknowledgement and redelivery of a message handed out and not acknowledged.
+  - **A message** is optionally a JWS, verified against the JWKS the controller binding names.
+  - **The result call** carries the host's result of a task, which ADR 0049 decision 3 sends.
+  - **The credential** is the Bot's interface 6 token with a DPoP proof.
+  - **Its implementations** are a reference server, the second, and garam's server over each bot's mailbox (garam#2132). The inbox stays the local source, behind the same `MessageSource`, and is not an implementation of interface 11.
+
 - **The `api/` module is tagged `api/vX.Y.Z`, and both modules that require it pin a tag.** The tag is the module's own semver (declaration spec VER-1): a release of any version package in it moves it, and it equals no one version's release. Its first tag is `api/v0.4.0`, on `db41d959`, the highest `SpecRelease` in the module at the time (workspace and workspace access, 0.4.0); `api/` had no tag before it. A release of an interface is these steps, in order: the pull request that changes `api/` merges to `dev`; the maintainer pushes the tag on the `dev` commit that carries the release, so `dev` never requires a tag that does not exist; then a pull request moves the `github.com/garamsh/garam-bot/api` require in the root `go.mod` and in `operator/go.mod` to that tag and brings each `go.sum` with it by `go mod tidy`. The tag is pushed by hand, as the release workflow's `v*` tag is, and a tag names one commit and never moves.
 
 - **A caller compares a peer's `SpecRelease` on major and minor alone.** A peer that answers its release, as interface 2's adapter does in `Info`, has a feature where its `SpecRelease` is that feature's `major.minor` or later. The patch number never decides a feature, and a release not of the form `major.minor.patch` is taken as having none. `internal/bot` gives interface 2's `model.trustFile` only to an adapter of release 0.2 or later (garam-bot#1309).
@@ -116,6 +125,7 @@ Governs garam-bot's public interfaces: where they live, how each is versioned an
 - ADR 0048: why interface 2 stays the workspace boundary rather than becoming ACP, and why an adapter in the workspace bridges any ACP agent to it.
 - ADR 0049: why A2A is served where a bot's messages already arrive, garam for its bots and `garam-bot a2a` without garam, and why both serve one profile of A2A.
 - ADR 0050: why a Workspace is served on its own rather than only through a Bot, and why agent-sandbox is a provider of interface 3 rather than interface 1's kind.
+- ADR 0051: why no interface names garam, why a controller binding and interface 11 are the seams, why the fixed names stay, and why interface 4 moves to garam.
 
 ## Open questions
 

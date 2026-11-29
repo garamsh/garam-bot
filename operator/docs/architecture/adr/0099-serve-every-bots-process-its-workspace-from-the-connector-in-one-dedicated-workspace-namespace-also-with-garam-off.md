@@ -1,6 +1,6 @@
 # ADR 0099: Serve every Bot's process its workspace from the connector, in one dedicated workspace namespace, also with garam off
 
-> Status: accepted; decisions 7 and 9 amended by ADR-0100
+> Status: accepted; decisions 7 and 9 amended by ADR-0100; decisions 1 and 3 superseded by ADR-0107, from garam-bot#1368
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

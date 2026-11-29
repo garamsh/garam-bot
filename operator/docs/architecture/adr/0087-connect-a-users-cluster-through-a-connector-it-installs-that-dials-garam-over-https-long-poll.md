@@ -1,6 +1,6 @@
 # ADR 0087: Connect a user's cluster to garam through a connector it installs, which dials garam over HTTPS long-poll
 
-> Status: accepted
+> Status: accepted; decision 1's one chart superseded in part by ADR-0107, from garam-bot#1368
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

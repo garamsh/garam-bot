@@ -18,25 +18,25 @@
 
 ## Decision
 
-1. **`garam-bot daemon` is one long-running process per place, in the root module's `garam-bot` binary.** It is the connector of a PC and of a naru-host place. It:
-   - registers the place once (ADR 0036);
-   - long-polls its declarations, and reads the place's own from a directory of files;
-   - runs its Bots in one host child `garam-bot run`, serving it interfaces 6, 7 and 9 (ADR 0047 decision 8);
+1. **`garam-bot daemon` is one long-running process per place, in the root module's `garam-bot` binary.** It is the engine of a PC and of a naru-host place, and knows no garam (ADR 0051). It:
+   - takes declarations through its local API and from a directory of files;
+   - runs its Bots in one host child `garam-bot run`, serving it interfaces 7 and 9 (ADR 0047 decision 8), and passes each Bot of a controller binding that binding's interface 6 and 11 URLs;
    - makes and reaches each Bot's workspaces through the providers it is configured with;
-   - exchanges the token of each Bot garam declared and placed on it (ADR 0037); a Bot declared in a file runs with no garam token (ADR 0036);
-   - reports to garam.
+   - answers each Bot's status and `Available` condition through its local API.
+
+   garam's connector of the place, `connector/cmd/host` in garam's connector module (garam#2134), is a service beside it: it registers the place once (ADR 0036), long-polls its declarations and applies them through the local API, exchanges the token of each Bot garam declared and placed on it (ADR 0037) and serves it as interface 6, and reports to garam. A Bot declared in a file runs with no controller token.
 2. **The providers by place:**
    - a Linux PC: container (Docker or Podman), and mvmd where the PC has KVM;
    - a Mac, later (garam-bot#1263): container;
    - a naru-host place: the naru Machine provider. The daemon runs on a machine beside the fleet, as a use of naru, and not as a service of a naru host.
 3. **Registration on a PC goes through the PC app.**
    1. A person signs in with the device grant (RFC 8628).
-   2. The app asks garam for the place's one-time token and hands it to the daemon.
-   3. The daemon makes its key, which never leaves the PC: the operating system's key store where it has one, a file only the daemon's user reads otherwise.
+   2. The app asks garam for the place's one-time token and hands it to garam's connector of the place.
+   3. The connector makes its key, which never leaves the PC: the operating system's key store where it has one, a file only the connector's user reads otherwise.
 
    At a naru-host place, the token is given at install.
-4. **The PC app is a desktop app in the garam repository, and attaches only through public interfaces** (garam#2128). It has two paths, kept apart:
-   - **the PC's own place:** the daemon's versioned local API, which garam-bot publishes under `api/` and the daemon serves over a local socket only the PC's user reaches. Through it the app shows the place, its bots, their workspaces and their state, and a person registers the place and starts and stops bots;
+4. **The PC app is a desktop app in the garam repository, and attaches only through public interfaces** (garam#2128), and installs garam's connector of the place beside the daemon. It has two paths, kept apart:
+   - **the PC's own place:** the daemon's versioned local API, which garam-bot publishes under `api/` and the daemon serves over a local socket only the PC's user reaches. Through it the app shows the place, its bots, their workspaces and their state, and a person registers a controller binding and starts and stops bots;
    - **the whole garam account:** garam's versioned public API, with the person's device-grant session. Through it the app shows every place and bot of the account.
 
    It holds no bot's token. Someone without garam drives the daemon by the CLI or by their own client of the same local API.
@@ -55,4 +55,4 @@
 - A PC's daemon and a naru-host place's diverge until one binary carries two programs.
 - People want the PC app to run bots without the daemon, which would show the service is in the way.
 - The app needs a daemon call the local API does not carry, and garam-bot adds it for the app alone, which would show the screens and the engine change together and belong in one repository.
-- The operating system key stores cannot hold an RSA key the daemon signs with, so the file fallback becomes the rule.
+- The operating system key stores cannot hold an RSA key the connector signs with, so the file fallback becomes the rule.

@@ -26,13 +26,13 @@
    - as a file at a PC or a naru-host place, which that place owns.
 
    garam shows every bot of every place, and changes only those it owns. Interface 1's ownership marker value `cluster` names the place's own objects at every kind of place, by a wording release of interface 1's OWN-1, which today calls such an object "the cluster's".
-2. **An execution place is a cluster, a PC or a naru-host place, and runs one connector:**
-   - in a cluster, the connector of `operator/`, installed by its Helm chart;
-   - on a PC, or beside a naru fleet as a use of it, `garam-bot daemon`, one process that runs several bots.
+2. **An execution place is a cluster, a PC or a naru-host place, and runs one connector of garam's beside garam-bot's engine** (ADR 0051):
+   - in a cluster, garam's `connector/cmd/cluster`, installed by garam's `garam-connector` chart on top of garam-bot's `garam-bot` chart, whose place server and manager run the Bots;
+   - on a PC, or beside a naru fleet as a use of it, garam's `connector/cmd/host`, a service beside `garam-bot daemon`, the one process that runs several bots, which it drives through the daemon's local API.
 3. **A connector registers once,** with a one-time registration token and a key it makes at the place, which never leaves it. It rotates the key itself. Revoking or deleting the place in garam ends its access at its next request.
 4. **Every connection is opened by the place.** Declarations, messages to bots and reports travel by long poll or stream over HTTPS that the connector or the bot's process opens. garam opens no connection to a place, and a place opens no inbound port.
-5. **One protocol for every place.** Interface 4 is the cluster-connection protocol, widened from a cluster to a place. A PC or a naru-host place holds one namespace and no claim. garam's record of a place is one record kind for every kind of place.
-6. **Only a bot garam declared and placed gets a garam token.** garam ADR-0184's decision "A cluster's token reaches the cluster-connection routes, and the mint of the tokens of a bot placed on that cluster by a live declaration, and nothing else", and the protocol's AUTH-5, hold at every place. A bot declared at its place runs with no garam token, and whether it gets a garam identity is open with garam.
+5. **One protocol for every place.** Interface 4 is the cluster-connection protocol, widened from a cluster to a place. It is garam's, between garam and garam's connector, and its specification moves to garam's `lib/cluster-connection/` (ADR 0051 decision 4). A PC or a naru-host place holds one namespace and no claim. garam's record of a place is one record kind for every kind of place.
+6. **Only a bot garam declared and placed gets a garam token,** served to it by garam's connector as its controller's token through interface 6 (ADR 0051 decision 2). garam ADR-0184's decision "A cluster's token reaches the cluster-connection routes, and the mint of the tokens of a bot placed on that cluster by a live declaration, and nothing else", and the protocol's AUTH-5, hold at every place. A bot declared at its place runs with no garam token, and whether it gets a garam identity is open with garam.
 
 ## Consequences
 
