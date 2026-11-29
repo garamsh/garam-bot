@@ -1,6 +1,6 @@
 # Agent v1alpha1
 
-The normative specification of garam-bot's interface 2, the agent, at version `v1alpha1`: the protocol between a bot's process and the adapter that runs an agent harness, such as Claude Code or Codex, inside the bot's workspace. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The conformance tests are `conformance.md` beside this file.
+The normative specification of garam-bot's interface 2, the agent, at version `v1alpha1`: the protocol between a bot's process and the adapter that runs an agent harness, such as Claude Code or Codex, inside the bot's workspace. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The schemas are `openapi.yaml` beside this file. The conformance tests are `conformance.md` beside this file.
 
 ## Contents
 - Scope and implementations

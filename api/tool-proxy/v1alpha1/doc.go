@@ -1,7 +1,7 @@
 // Package v1alpha1 is version v1alpha1 of garam-bot's tool proxy interface, interface 8: the protocol
 // by which a workspace's harness calls a bot's MCP servers through its place's tool proxy with a
 // short-lived token for each tool, and by which the place's issuer obtains those tokens for a bot. These
-// are its names, bounds and bodies. README.md beside this file is the normative specification.
+// are its names, bounds and bodies. README.md beside this file is the normative specification, and openapi.yaml its wire form.
 package v1alpha1
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).

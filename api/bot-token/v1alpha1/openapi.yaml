@@ -1,0 +1,84 @@
+# The wire schemas of bot-token v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of token.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: bot-token
+  version: v1alpha1
+  description: The place's server that exchanges a bot's place credential for garam's DPoP-bound token.
+servers:
+  - url: "{base}"
+    variables:
+      base:
+        default: https://place.example
+paths:
+  /bot-token/v1alpha1/token:
+    post:
+      operationId: exchangeToken
+      summary: Exchange the bot's place credential for garam's token, bound to the proof's key.
+      security: [{ credential: [] }]
+      parameters:
+        - name: DPoP
+          in: header
+          required: true
+          description: "A DPoP proof (RFC 9449) signed with the bot's key for garam's token endpoint, the URL htu names, with the nonce DPoP-Nonce gave (PROOF-1, NONCE-1)."
+          schema: { type: string }
+      responses:
+        "200":
+          description: "garam's token, bound to the proof's key."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400":
+          description: A nonce to sign the proof with (use_dpop_nonce, with DPoP-Nonce), or a proof garam refused (invalid_dpop_proof).
+          headers:
+            DPoP-Nonce:
+              required: false
+              description: Present with use_dpop_nonce.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
+components:
+  securitySchemes:
+    credential:
+      type: http
+      scheme: bearer
+      description: The place's credential naming the bot, of this interface's own audience (CRED-1).
+  responses:
+    Error:
+      description: A refusal.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Retry:
+      description: Try again after Retry-After, where it is given.
+      headers:
+        Retry-After:
+          required: false
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+  schemas:
+    Token:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: DPoP }
+        expires_in: { type: integer, minimum: 1, description: The seconds the token lives. }
+    Code:
+      type: string
+      enum: [use_dpop_nonce, invalid_dpop_proof, invalid_credential, unknown_bot, refused, temporarily_unavailable]
+      description: Names a refusal. A caller keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        error_description: { type: string }
+        htu: { type: string, description: The URL the proof is to be signed for, with use_dpop_nonce (NONCE-1). }

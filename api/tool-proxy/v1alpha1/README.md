@@ -1,6 +1,6 @@
 # Tool proxy v1alpha1
 
-The normative specification of garam-bot's interface 8, the tool proxy, at version `v1alpha1`. It is the protocol by which a workspace's harness calls a bot's MCP servers through its place's tool proxy, with a short-lived token for each tool. It is also the protocol by which the place's issuer obtains those tokens for a bot. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The conformance tests are `conformance.md` beside this file.
+The normative specification of garam-bot's interface 8, the tool proxy, at version `v1alpha1`. It is the protocol by which a workspace's harness calls a bot's MCP servers through its place's tool proxy, with a short-lived token for each tool. It is also the protocol by which the place's issuer obtains those tokens for a bot. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The schemas are `openapi.yaml` beside this file. The conformance tests are `conformance.md` beside this file.
 
 ## Contents
 - Scope and implementations

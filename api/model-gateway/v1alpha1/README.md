@@ -1,6 +1,6 @@
 # Model gateway v1alpha1
 
-The normative specification of garam-bot's interface 5, the model gateway, at version `v1alpha1`: the protocol by which a workspace's harness calls a model through its place's gateway with a short-lived token, and by which the place's issuer obtains that token from the gateway for a bot. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The conformance tests are `conformance.md` beside this file.
+The normative specification of garam-bot's interface 5, the model gateway, at version `v1alpha1`: the protocol by which a workspace's harness calls a model through its place's gateway with a short-lived token, and by which the place's issuer obtains that token from the gateway for a bot. The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. The schemas are `openapi.yaml` beside this file. The conformance tests are `conformance.md` beside this file.
 
 ## Contents
 - Scope and implementations

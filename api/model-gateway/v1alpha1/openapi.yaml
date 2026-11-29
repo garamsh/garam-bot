@@ -1,0 +1,162 @@
+# The wire schemas of model-gateway v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of gateway.go and doc.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: model-gateway
+  version: v1alpha1
+  description: "The model gateway in two surfaces: the issue surface, where an issuer asks for a model token for a bot, and the model surface, the provider's own API, which the harness calls with that token (T-2)."
+servers:
+  - url: "{base}"
+    description: The issue surface's base URL, which the place gives its issuer.
+    variables:
+      base:
+        default: https://model-gateway.example
+paths:
+  /model-gateway/v1alpha1/model-tokens:
+    post:
+      operationId: issueModelToken
+      summary: A model token for a bot (ISS-2).
+      security: [{ credential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelToken" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/messages:
+    post:
+      operationId: createMessage
+      summary: The provider's Messages call, passed through (MOD-2).
+      servers:
+        - url: "{base}"
+          description: The model surface's base URL, which interface 2's model.baseUrl names.
+          variables:
+            base:
+              default: https://model-gateway.example
+      security: [{ modelToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "The provider's own request, passed on as it is." }
+      responses:
+        "200":
+          description: "The provider's own answer, a JSON body or a text/event-stream, with the provider's status and headers."
+        "401": { $ref: "#/components/responses/ProviderError" }
+        "404": { $ref: "#/components/responses/ProviderError" }
+        "413": { $ref: "#/components/responses/ProviderError" }
+        "429": { $ref: "#/components/responses/ProviderError" }
+        "502": { $ref: "#/components/responses/ProviderError" }
+  /v1/messages/count_tokens:
+    post:
+      operationId: countMessageTokens
+      summary: The provider's token count call, passed through (MOD-2).
+      servers:
+        - url: "{base}"
+          description: The model surface's base URL, which interface 2's model.baseUrl names.
+          variables:
+            base:
+              default: https://model-gateway.example
+      security: [{ modelToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: "The provider's own request, passed on as it is." }
+      responses:
+        "200":
+          description: "The provider's own answer, with the provider's status and headers."
+        "401": { $ref: "#/components/responses/ProviderError" }
+        "404": { $ref: "#/components/responses/ProviderError" }
+        "413": { $ref: "#/components/responses/ProviderError" }
+        "429": { $ref: "#/components/responses/ProviderError" }
+        "502": { $ref: "#/components/responses/ProviderError" }
+components:
+  securitySchemes:
+    credential:
+      type: http
+      scheme: bearer
+      description: The issuer's credential, of the audience garam-model-gateway alone, at most an hour long (ISS-1).
+    modelToken:
+      type: http
+      scheme: bearer
+      description: A ModelToken's token (MOD-1).
+  responses:
+    Error:
+      description: A refusal of the issue surface.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Throttled:
+      description: The issuer's limit is reached.
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Unavailable:
+      description: The gateway cannot answer now.
+      headers:
+        Retry-After:
+          required: false
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    ProviderError:
+      description: A refusal of the model surface, in the provider API's error form.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ProviderError" }
+  schemas:
+    TokenRequest:
+      type: object
+      required: [namespace, name, uid]
+      properties:
+        namespace: { type: string, minLength: 1, maxLength: 253 }
+        name: { type: string, minLength: 1, maxLength: 253 }
+        uid: { type: string, minLength: 1, maxLength: 253 }
+    ModelToken:
+      type: object
+      required: [token, expiresIn]
+      properties:
+        token: { type: string, description: Opaque to every party but the gateway. }
+        expiresIn: { type: integer, minimum: 1, maximum: 3600, description: The seconds the token lives. }
+    Code:
+      type: string
+      enum: [invalid, invalid_credential, forbidden, not_found, temporarily_unavailable]
+      description: Names a refusal of the issue surface. A caller keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        error_description: { type: string }
+    ProviderError:
+      type: object
+      required: [type, error]
+      properties:
+        type: { type: string, const: error }
+        error: { $ref: "#/components/schemas/ProviderDetail" }
+    ProviderDetail:
+      type: object
+      required: [type, message]
+      properties:
+        type:
+          type: string
+          description: "One of authentication_error, not_found_error, request_too_large, api_error and rate_limit_error, as MOD-1 to MOD-5 and LIMIT-1 say."
+        message: { type: string }

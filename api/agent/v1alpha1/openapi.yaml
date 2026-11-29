@@ -1,0 +1,283 @@
+# The wire schemas of agent v1alpha1. README.md beside this file is normative for behaviour; this file is normative for shapes.
+# A test of this package holds it to the Go types of agent.go (openapi_test.go).
+openapi: 3.1.0
+info:
+  title: agent
+  version: v1alpha1
+  description: The harness adapter in a workspace, as the bot's process calls it through the workspace provider's Dial.
+servers:
+  - url: "{base}"
+    variables:
+      base:
+        default: http://adapter.invalid:7700
+paths:
+  /agent/v1alpha1/info:
+    get:
+      operationId: getInfo
+      summary: Which harness the adapter runs (INFO-1).
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The harness, its version and the release the adapter implements.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Info" }
+        "401": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /agent/v1alpha1/sessions/{session}:
+    parameters:
+      - $ref: "#/components/parameters/Session"
+    put:
+      operationId: putSession
+      summary: Begin the session, idempotent by identifier (SES-1).
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionSpec" }
+      responses:
+        "200":
+          description: The session lives with this spec already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "201":
+          description: The session is begun.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    get:
+      operationId: getSession
+      summary: The session's identifier, spec and state (SES-2).
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteSession
+      summary: End the session, stopping its task, idempotent (SES-3).
+      security: [{ bearer: [] }]
+      responses:
+        "204":
+          description: The session is ended, or was not there.
+        "401": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /agent/v1alpha1/sessions/{session}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/Session"
+    post:
+      operationId: postTask
+      summary: Give the session a task, idempotent by identifier (TASK-1).
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskRequest" }
+      responses:
+        "202":
+          description: The task is taken.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /agent/v1alpha1/sessions/{session}/tasks/{task}/stop:
+    parameters:
+      - $ref: "#/components/parameters/Session"
+      - $ref: "#/components/parameters/Task"
+    post:
+      operationId: stopTask
+      summary: Stop a running task (TASK-2).
+      security: [{ bearer: [] }]
+      responses:
+        "202":
+          description: The task is stopped, or had ended.
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /agent/v1alpha1/sessions/{session}/events:
+    parameters:
+      - $ref: "#/components/parameters/Session"
+    get:
+      operationId: getEvents
+      summary: Long-poll the session's events after a sequence number (EVT-1).
+      security: [{ bearer: [] }]
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: The sequence number to read after, 0 when absent.
+          schema: { type: integer, minimum: 0 }
+        - name: wait
+          in: query
+          required: false
+          description: The seconds to hold the read when no event is there.
+          schema: { type: integer, minimum: 0, maximum: 50, default: 50 }
+      responses:
+        "200":
+          description: The events after the number asked for, possibly none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The content of /run/garam-bot/agent/token in the workspace, read again at each request (AUTH-1).
+  parameters:
+    Session:
+      name: session
+      in: path
+      required: true
+      description: The caller's identifier of the session, a DNS label (SES-1).
+      schema: { type: string, minLength: 1, maxLength: 63 }
+    Task:
+      name: task
+      in: path
+      required: true
+      description: The caller's identifier of the task (TASK-1).
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._-]+$" }
+  responses:
+    Error:
+      description: A refusal or a failure.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+  schemas:
+    Info:
+      type: object
+      required: [harness, version, specRelease]
+      properties:
+        harness: { type: string, description: "The name a Bot's spec.agent.harness names, such as claude-code or codex." }
+        version: { type: string, description: "The harness's own version." }
+        specRelease: { type: string, description: "The release of this version the adapter implements." }
+    SessionSpec:
+      type: object
+      required: [bot, model]
+      properties:
+        bot: { $ref: "#/components/schemas/Bot" }
+        instructions: { type: string, description: "The bot's instructions, which the harness takes as its system prompt or its equivalent." }
+        model: { $ref: "#/components/schemas/Model" }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/Tool" }
+          description: The MCP servers the harness reaches, and the only ones (TOOL-1).
+        workingDir: { type: string, description: "Where the harness works, the workspace's data volume when empty." }
+    Bot:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        grn: { type: string, description: "The bot's garam GRN, empty for a bot that runs without garam." }
+    Model:
+      type: object
+      required: [baseUrl, tokenFile]
+      properties:
+        baseUrl: { type: string, description: "The model gateway's base URL, interface 5's." }
+        tokenFile: { type: string, description: "The workspace file holding the short-lived token the gateway takes." }
+        trustFile: { type: string, description: "The workspace file holding the PEM roots the gateway's certificate is verified against (MODEL-2). Added in release 0.2.0." }
+        name: { type: string, description: "The model the harness asks for, the harness's default when empty." }
+    Tool:
+      type: object
+      required: [name, url, tokenFile]
+      properties:
+        name: { type: string, description: "The server's name as the harness shows it." }
+        url: { type: string }
+        tokenFile: { type: string, description: "The workspace file holding the short-lived bearer token the server takes." }
+        trustFile: { type: string, description: "The workspace file holding the PEM roots the server's certificate is verified against (TOOL-2). Added in release 0.3.0." }
+    SessionState:
+      type: string
+      enum: [idle, working, unknown]
+      description: Where a session is. A caller reads a state it does not know as unknown (VER-2).
+    Session:
+      type: object
+      required: [id, spec, state]
+      properties:
+        id: { type: string }
+        spec: { $ref: "#/components/schemas/SessionSpec" }
+        state: { $ref: "#/components/schemas/SessionState" }
+        task: { type: string, description: "The running task's identifier, empty while idle." }
+    TaskRequest:
+      type: object
+      required: [id, input]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._-]+$" }
+        input:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Input" }
+    Input:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        from: { type: string, description: "Who sent it, as the bot's mailbox records them." }
+    EventType:
+      type: string
+      enum: [message, toolCall, toolResult, taskDone]
+      description: What an Event reports. A caller skips a type it does not know (VER-2).
+    Outcome:
+      type: string
+      enum: [completed, failed, stopped]
+      description: How a task ended.
+    Event:
+      type: object
+      required: [seq, task, type]
+      properties:
+        seq: { type: integer, minimum: 1, description: "A session's events are numbered from 1, without a gap." }
+        task: { type: string }
+        type: { $ref: "#/components/schemas/EventType" }
+        text: { type: string, description: "A message's text." }
+        call: { $ref: "#/components/schemas/ToolCall" }
+        result: { $ref: "#/components/schemas/ToolResult" }
+        outcome: { $ref: "#/components/schemas/Outcome" }
+        reason: { type: string, description: "A taskDone's reason, for an outcome failed or stopped." }
+    ToolCall:
+      type: object
+      required: [id, tool, name]
+      properties:
+        id: { type: string }
+        tool: { type: string }
+        name: { type: string }
+        input: { description: "The call's arguments, any JSON." }
+    ToolResult:
+      type: object
+      required: [id, isError]
+      properties:
+        id: { type: string, description: "The identifier of the call it answers." }
+        isError: { type: boolean }
+    EventPage:
+      type: object
+      required: [events, next]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/Event" }
+        next: { type: integer, minimum: 0, description: "The number to read after next." }
+    Code:
+      type: string
+      enum: [invalid, unauthorized, not-found, conflict, busy, internal]
+      description: Names a refusal, so a caller branches on it and not on the message. A caller keeps a code it does not know as the string it is and acts on the status.
+    ErrorBody:
+      type: object
+      required: [error, message]
+      properties:
+        error: { $ref: "#/components/schemas/Code" }
+        message: { type: string }
