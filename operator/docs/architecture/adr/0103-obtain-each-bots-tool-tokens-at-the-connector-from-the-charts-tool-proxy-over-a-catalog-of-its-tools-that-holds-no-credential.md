@@ -1,6 +1,6 @@
 # ADR 0103: Obtain each Bot's tool tokens at the connector from the chart's tool proxy, over a catalog of its tools that holds no credential
 
-> Status: accepted; supersedes in part ADR-0100 decision 7, for the Pod place's tool issuer, and ADR-0101 decisions 1, 6 and 9, for the proxy's disruption budget and the connector's rights in the proxy's two namespaces
+> Status: accepted; supersedes in part ADR-0100 decision 7, for the Pod place's tool issuer, and ADR-0101 decisions 1, 6 and 9, for the proxy's disruption budget and the connector's rights in the proxy's two namespaces; decision 5's check, for the manager's Role in the tool credentials' namespace, superseded in part by ADR-0105
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
