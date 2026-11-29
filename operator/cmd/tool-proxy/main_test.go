@@ -70,6 +70,8 @@ func TestOptions_RefuseAProxyWithoutWhatItNeedsOrWithItsSurfacesOrNamespacesToge
 		"an issuer ending in /":            append(slices.Clone(whole), "--issuer=garam-system/"),
 		"one address for both":             append(slices.Clone(whole), "--listen-address=:8443", "--issue-address=:8443"),
 		"no issue address":                 append(slices.Clone(whole), "--issue-address="),
+		"no API server requests a second":  append(slices.Clone(whole), "--kube-qps=0"),
+		"no API server requests at once":   append(slices.Clone(whole), "--kube-burst=0"),
 	} {
 		assert.Error(t, parsed(t, args...).check(), name)
 	}

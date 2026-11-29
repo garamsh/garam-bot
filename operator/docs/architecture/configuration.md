@@ -110,6 +110,7 @@ How this project's binaries are configured, and which repository owns each value
 | `--allowed-ranges` | CIDRs, comma-separated, the proxy connects to despite SEC-4 | none |
 | `--bot-burst`, `--bot-every` | Each bot's limit on the tool surface | `120`, `500ms` |
 | `--issuer-burst`, `--issuer-every` | The issuer's limit on the issue surface | `600`, `100ms` |
+| `--kube-qps`, `--kube-burst` | The proxy's budget of requests to the API server, a second and at once | `50`, `100` |
 
 ### The control service
 

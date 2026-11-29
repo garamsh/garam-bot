@@ -54,6 +54,8 @@ type options struct {
 	botEvery       time.Duration
 	issuerBurst    int
 	issuerEvery    time.Duration
+	kubeQPS        float64
+	kubeBurst      int
 }
 
 // prefixes is a flag of comma-separated CIDRs.
@@ -112,6 +114,10 @@ func (o *options) register(flags *flag.FlagSet) {
 	flags.IntVar(&o.issuerBurst, "issuer-burst", 600, "How many tool tokens the issuer may obtain at once.")
 	flags.DurationVar(&o.issuerEvery, "issuer-every", 100*time.Millisecond,
 		"How long an issuer's token call takes to come back.")
+	// Each call reads its Bot's tool Secret, and each issue the issuer's Pod, so client-go's default of
+	// 5 reads a second would queue the calls behind one another.
+	flags.Float64Var(&o.kubeQPS, "kube-qps", 50, "How many requests a second the proxy makes of the API server.")
+	flags.IntVar(&o.kubeBurst, "kube-burst", 100, "How many requests the proxy makes of the API server at once.")
 }
 
 func main() {
@@ -136,6 +142,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load the cluster's configuration: %w", err)
 	}
+	restConfig.QPS, restConfig.Burst = float32(o.kubeQPS), o.kubeBurst
 	kube, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
 		return err
@@ -235,6 +242,8 @@ func (o options) check() error {
 	case len(o.own) == 0:
 		return errors.New("--own-ranges is required: the cluster's Service and Pod CIDRs, which the proxy connects to no " +
 			"address of (SEC-4)")
+	case o.kubeQPS <= 0 || o.kubeBurst <= 0:
+		return errors.New("--kube-qps and --kube-burst are above zero")
 	}
 	return nil
 }
