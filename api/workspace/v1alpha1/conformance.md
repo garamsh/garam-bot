@@ -30,6 +30,7 @@ The tests of `README.md`'s requirements: what each one is, and how a new impleme
 | FILE-1 | `FILE-1/a written file reads back whole`, `FILE-1/a path that is not absolute and clean, or is a system directory, is refused`. `TestCheckPath_FILE1` |
 | FILE-2 | `FILE-2/a read of a missing file is file not found` |
 | FILE-3 | The implementations' own tests: the suite reaches a workspace only through `Provider`, which plants no link. The Pod provider's are `cmd/workspacefile`'s `TestRun_WriteReplacesALinkAtThePathAndLeavesItsTarget` and `TestRun_WriteThroughALinkedDirectoryExitsLink`. The naru Machine provider holds none until naru#455 |
+| FILE-4 | `FILE-4/a write creates the missing directories of its path`. What the case leaves to the implementations' own tests: no link followed to make a directory, a component that is no directory, and mode 0700. The Pod provider's are `cmd/workspacefile`'s `TestRun_WriteCreatesTheMissingDirectoriesOfItsPath`, `TestRun_WriteThroughALinkedMissingDirectoryExitsLink` and `TestRun_WriteBelowAFileExitsFailureAndWritesNothing` |
 | ISO-1 | `ISO-1/one workspace does not see another's files` |
 | DIAL-1 | `DIAL-1/dial reaches a spec port and refuses another`. That the listener authenticates every connection is interface 2's AUTH-1, tested there |
 | LABEL-1 | `LABEL-1/labels are answered by every read as written`, `LABEL-1/labels are refused without the labels capability`. `TestSpecCheck_SPEC1` and `TestSameSpec_LIFE1` hold the form and the comparison |

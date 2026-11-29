@@ -28,3 +28,16 @@ func TestRun_WriteOnAKernelWithoutOpenat2ExitsUnsupportedAndWritesNothing(t *tes
 	openat2 = unix.Openat2
 	require.Equal(t, 0, run([]string{"write", path}, strings.NewReader("token"), &out, &errOut), errOut.String())
 }
+
+func TestRun_WriteThroughALinkedMissingDirectoryExitsLink(t *testing.T) {
+	dir := realDir(t)
+	elsewhere, linked := filepath.Join(dir, "elsewhere"), filepath.Join(dir, "agent")
+	require.NoError(t, os.Mkdir(elsewhere, 0o700))
+	require.NoError(t, os.Symlink(elsewhere, linked))
+
+	var out, errOut bytes.Buffer
+	assert.Equal(t, exitLink, run([]string{"write", filepath.Join(linked, "deeper", "token")}, strings.NewReader("token"), &out, &errOut))
+	entries, err := os.ReadDir(elsewhere)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no directory is made through the link")
+}

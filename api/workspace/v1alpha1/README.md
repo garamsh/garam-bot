@@ -67,6 +67,10 @@ What this interface does not carry:
 - **FILE-3.** `WriteFile` MUST NOT follow a symbolic link at any component of its path, since code in the workspace can plant one where the caller writes.
   - **At the final component**, it replaces the link, never the file the link names.
   - **At any other component**, it writes nothing, and answers `ErrInvalid`.
+- **FILE-4.** `WriteFile` creates each directory of its path that does not exist, below the path's first existing directory, and writes the file in it. A caller need not make the directories it writes into.
+  - **No link is followed** to create or to enter a directory (FILE-3), and a component that exists and is no directory is refused, with nothing written.
+  - **Nothing is created outside the workspace.** A directory is made only on the path the caller named, inside the workspace's own file system, never on the node or in another workspace (ISO-1).
+  - **A directory it creates** is readable and writable by its owner alone (mode 0700), and its owner is the user the implementation writes files as.
 - **ISO-1.** A workspace MUST NOT see another workspace's files, whichever caller holds the other.
 - **DIAL-1.** `Dial` opens a connection to one of the spec's `Ports` in the workspace, carried as the implementation reaches its backend. An implementation MUST refuse a port the spec does not name with `ErrInvalid`. Interface 2's adapter listens on such a port, and the caller speaks to it through `Dial`.
 - **`Dial` is not an authentication.** A backend may serve a port to more than its caller: naru-proxy serves a Machine's services to whoever reaches it (naru `docs/architecture/proxy.md`). So the listener behind every port MUST authenticate each connection itself, as interface 2's AUTH-1 does with a token that lives at most an hour.
@@ -166,7 +170,7 @@ Each mapping is its implementation issue's to build, and this section is what th
 
 - **A release of `v1alpha1` may add** a method on a new interface the caller asserts for, an optional field of `Spec`, a field of `Capabilities`, a phase or a sentinel. Each leaves every implementation that passed the suite passing it, and every caller that built against an earlier release building.
 - **A new version is required** to add a method to `Provider`, remove or rename anything, make a field required, tighten a rule of `Spec.Check`, or change what an operation means, its idempotency or the state it leaves after a failure.
-- **A new requirement of an implementation** that no conforming caller relies on, a tightening, is a release, as FILE-3's write that follows no link is (release 0.4.0). One a caller must act on is a new version.
+- **A new requirement of an implementation** that no conforming caller relies on, a tightening, is a release, as FILE-3's write that follows no link is (release 0.4.0). One a caller may rely on, as FILE-4's write that creates the directories of its path (release 0.5.0), is a release too. One a caller must act on is a new version.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **VER-2.** A caller MUST read a phase it does not know as `unknown`, and a snapshot phase it does not know as `SnapshotUnknown`. This is what makes adding a phase a compatible release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
