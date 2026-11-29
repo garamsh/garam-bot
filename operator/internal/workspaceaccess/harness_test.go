@@ -153,6 +153,9 @@ type provider struct {
 	calls map[string]int
 	// stuck, while set, holds every Get or Dial until it is closed, whatever its context says.
 	stuckGet, stuckDial chan struct{}
+	// answerPhase, where set, is the phase every Get answers whatever the workspace holds, as a provider
+	// of a later release answers one this release does not know.
+	answerPhase workspace.Phase
 }
 
 // set changes what the provider fails on.
@@ -214,7 +217,14 @@ func (p *provider) Get(ctx context.Context, name workspace.Name) (workspace.Work
 	if stuck != nil {
 		<-stuck
 	}
-	return p.Provider.Get(ctx, name)
+	ws, err := p.Provider.Get(ctx, name)
+	p.mu.Lock()
+	answer := p.answerPhase
+	p.mu.Unlock()
+	if err == nil && answer != "" {
+		ws.Status.Phase = answer
+	}
+	return ws, err
 }
 
 func (p *provider) Dial(ctx context.Context, name workspace.Name, port uint16) (net.Conn, error) {
