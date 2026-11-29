@@ -302,7 +302,7 @@ These are designed in goal ④ and built in goal ⑤ (sauce, comment 19857097; A
   - 5.5. garam-bot: the naru-host place: the daemon beside the fleet with the naru Machine provider, as a naru caller (naru#409). Needs 5.4 and G1.
   - 5.6. garam-bot: the container provider (Docker and Podman on Linux) and the mvmd provider. A Mac's container engine is later (garam-bot#1263). Needs garam-bot#1206.
   - 5.7. garam: the PC app's toolkit and packaging decided (a garam ADR), and the app scaffolded in the garam repository (garam#2128).
-  - 5.8. garam-bot: the daemon's local API, versioned under `api/` with its conformance suite, served on the local socket, and the Linux key store (garam-bot#1234); garam: the PC app's device sign-in and registration through it (garam#2128). Needs 5.4 and 5.7.
+  - 5.8. garam-bot: the daemon's local API, versioned under `api/` with its conformance suite, served on the local socket (garam-bot#1234); garam: the PC app's device sign-in and registration through it (garam#2128), and the Linux key store of garam's host connector (garam#2134). Needs 5.4 and 5.7.
   - 5.9. garam-bot: the daemon as a systemd service, with packages for Linux (garam-bot#1234). Needs 5.4. A launchd service and a macOS package are later (garam-bot#1263).
   - 5.10. garam-bot: the codex adapter of interface 2, the ACP bridge run with codex-acp (ADR 0048, garam-bot#1235). Needs garam-bot#1206 and the check of Codex's terms.
   - 5.11. End to end: a bot declared in garam runs on a naru-host place and on a Linux PC, shown in the PC app. Needs 5.3, 5.5, 5.6, 5.8 and 5.9.
