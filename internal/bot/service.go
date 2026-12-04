@@ -57,6 +57,10 @@ type Options struct {
 	MailboxOrigin string
 	GaramRootFile string
 	BotGRN        string
+	// TaskHooks answers, for each Bot run, who is told of its tasks and the flag that drains it, either
+	// of them nil for none. It is called each time a Bot starts, and a host of several calls it from its
+	// parts. A Bot with no workspace has no task.
+	TaskHooks func(BotRef) (TaskReporter, *Drain)
 	// Sleep waits d, or until ctx ends. Time's own where nil.
 	Sleep func(ctx context.Context, d time.Duration) error
 	// StatusFile is the path the status contract's file is written at.
@@ -135,6 +139,7 @@ func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
 			})
 		})
 	}
+	ref := BotRef{Namespace: bot.Namespace, Name: bot.Name, Generation: bot.Generation}
 	var driver *Driver
 	if space != nil {
 		background(func(ctx context.Context) {
@@ -142,12 +147,15 @@ func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
 				o.Logger.Warn("workspace not ready; retrying", "attachment", space.cfg.Attachment, "error", err)
 			})
 		})
-		if driver, err = NewDriver(DriverConfig{Bot: bot, Place: space, Messages: messages, Sleep: o.Sleep, Logger: o.Logger}); err != nil {
+		config := DriverConfig{Bot: bot, Place: space, Messages: messages, Sleep: o.Sleep, Logger: o.Logger}
+		if o.TaskHooks != nil {
+			config.Tasks, config.Drain = o.TaskHooks(ref)
+		}
+		if driver, err = NewDriver(config); err != nil {
 			return err
 		}
 		background(driver.Run)
 	}
-	ref := BotRef{Namespace: bot.Namespace, Name: bot.Name, Generation: bot.Generation}
 	var availability Availability
 	write := func(state State) error {
 		now := o.Now()
