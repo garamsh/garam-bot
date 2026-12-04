@@ -56,6 +56,14 @@ func TestServer(t *testing.T) {
 		{"REP-3/a bot never reported is Starting", placeStarting},
 		{"REP-3/a report older than 60 seconds is Unresponsive", placeUnresponsive},
 		{"REP-3/a bot of a host that stopped is Stopped", placeStopped},
+		{"TASK-1/a task is taken, and the place keeps it as the bot's activity", taskKept},
+		{"TASK-1/a body that is not a task is refused, and nothing is taken", taskRefused},
+		{"TASK-1/a task of a bot not assigned to the instance is unknown_bot", taskUnassigned},
+		{"TASK-4/a repeated report changes nothing, and a new task cancels the one in hand", taskRepeated},
+		{"TASK-5/a task its host's end cut short is cancelled", taskCutShort},
+		{"DRAIN-1/a pending stop marks the bot to drain, wakes a held read, and a start clears it", drainMarked},
+		{"DRAIN-2/the end of the task in hand completes the pending stop", drainCompletes},
+		{"PLACE-1/the assignment of a host at a PC says so, and no other does", placePC},
 		{"LIMIT-1/an instance past its request limit is answered 429, refused requests counted", limitInstance},
 		{"SEC-1/a refusal carries no credential", secretsNotInRefusal},
 	} {
@@ -459,6 +467,154 @@ func placeStopped(t *testing.T) {
 	got := h.availability(t, "mira")
 	assert.False(t, got.Available)
 	assert.Equal(t, "Stopped", got.Reason)
+}
+
+func taskKept(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", v1alpha1.Task{Summary: "review the change"}).status)
+	kept := h.activity(t, "mira")
+	require.NotNil(t, kept.Current, "the task in hand is kept (TASK-4)")
+	assert.Equal(t, "review the change", kept.Current.Summary)
+	assert.Empty(t, kept.Finished)
+	links := []daemon.Link{{URL: "https://example.test/pr/1", Title: "the change"}}
+	ended := v1alpha1.Task{Summary: "reviewed the change", Outcome: daemon.OutcomeFailed, Links: links}
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", ended).status)
+	kept = h.activity(t, "mira")
+	assert.Nil(t, kept.Current)
+	require.Len(t, kept.Finished, 1)
+	assert.Equal(t, ended.Summary, kept.Finished[0].Summary)
+	assert.Equal(t, daemon.OutcomeFailed, kept.Finished[0].Outcome)
+	assert.Equal(t, links, kept.Finished[0].Links)
+}
+
+func taskRefused(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	for label, body := range map[string]any{
+		"not JSON":                      []byte("task"),
+		"no summary":                    map[string]any{},
+		"a summary of two lines":        map[string]any{"summary": "one\ntwo"},
+		"a summary over 200 characters": map[string]any{"summary": strings.Repeat("s", v1alpha1.MaxSummary+1)},
+		"links on a task in hand":       map[string]any{"summary": "review", "links": []daemon.Link{{URL: "https://example.test"}}},
+		"a link of another scheme":      map[string]any{"summary": "review", "outcome": "done", "links": []daemon.Link{{URL: "file:///x"}}},
+		"an unknown member":             map[string]any{"summary": "review", "message": "the body"},
+	} {
+		refused := h.task(t, "mira", "t-1", body)
+		assert.Equal(t, http.StatusBadRequest, refused.status, "%s: %s", label, refused.raw)
+		assert.Equal(t, v1alpha1.CodeInvalid, refused.code, label)
+	}
+	refused := h.task(t, "mira", "T_1", v1alpha1.Task{Summary: "review"})
+	assert.Equal(t, v1alpha1.CodeInvalid, refused.code, "an identifier that is no DNS label: %s", refused.raw)
+	// Control: a summary of 200 characters under a DNS label is taken.
+	body := v1alpha1.Task{Summary: strings.Repeat("s", v1alpha1.MaxSummary)}
+	assert.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", body).status)
+}
+
+func taskUnassigned(t *testing.T) {
+	h, other := newHost(t), newHost(t)
+	h.assign(t, "mira")
+	other.assign(t, "zora")
+	for label, name := range map[string]string{"a bot assigned to no host": "ines", "a bot of another host": "zora"} {
+		refused := h.task(t, name, "t-1", v1alpha1.Task{Summary: "review"})
+		assert.Equal(t, http.StatusForbidden, refused.status, "%s: %s", label, refused.raw)
+		assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code, label)
+	}
+	// Control: the host's own bot takes its task.
+	assert.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", v1alpha1.Task{Summary: "review"}).status)
+}
+
+func taskRepeated(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	report := func(id string, task v1alpha1.Task) {
+		t.Helper()
+		require.Equal(t, http.StatusNoContent, h.task(t, "mira", id, task).status)
+	}
+	first := v1alpha1.Task{Summary: "first"}
+	report("t-1", first)
+	report("t-1", first)
+	assert.Empty(t, h.activity(t, "mira").Finished, "a repeated start cancels nothing")
+	report("t-2", v1alpha1.Task{Summary: "second"})
+	kept := h.activity(t, "mira")
+	require.Len(t, kept.Finished, 1, "the replaced task is recorded")
+	assert.Equal(t, daemon.OutcomeCancelled, kept.Finished[0].Outcome)
+	require.NotNil(t, kept.Current)
+	assert.Equal(t, "second", kept.Current.Summary)
+	done := v1alpha1.Task{Summary: "second", Outcome: daemon.OutcomeDone}
+	report("t-2", done)
+	report("t-2", done)
+	report("t-1", first)
+	kept = h.activity(t, "mira")
+	assert.Len(t, kept.Finished, 2, "a task that ended is recorded once")
+	assert.Nil(t, kept.Current, "a late start of an ended task does not bring it back")
+}
+
+func taskCutShort(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", v1alpha1.Task{Summary: "review"}).status)
+	require.NotNil(t, h.activity(t, "mira").Current) // control: the task is in hand before the restart
+	run(t, "restart", h.instance)
+	kept := h.activity(t, "mira")
+	assert.Nil(t, kept.Current)
+	require.Len(t, kept.Finished, 1)
+	assert.Equal(t, daemon.OutcomeCancelled, kept.Finished[0].Outcome)
+}
+
+func drainMarked(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	h.assign(t, "zora")
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", v1alpha1.Task{Summary: "review"}).status)
+	before := h.current(t)
+	assert.Equal(t, map[string]bool{"mira": false, "zora": false}, drains(t, before), "control: nothing drains yet")
+	answers := h.held(t, before.Cursor, 50)
+	run(t, "stop-after-current", h.instance, "mira")
+	a := within(t, answers, 5*time.Second)
+	require.Equal(t, http.StatusOK, a.status, a.raw)
+	marked := assignmentOf(t, a.answered)
+	assert.Equal(t, map[string]bool{"mira": true, "zora": false}, drains(t, marked), "the stopping Bot alone drains, and stays")
+	run(t, "start", h.instance, "mira")
+	cleared := h.current(t)
+	assert.NotEqual(t, marked.Cursor, cleared.Cursor)
+	assert.Equal(t, map[string]bool{"mira": false, "zora": false}, drains(t, cleared), "a start clears the drain")
+}
+
+func drainCompletes(t *testing.T) {
+	h := newHost(t)
+	h.assign(t, "mira")
+	h.assign(t, "zora")
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", v1alpha1.Task{Summary: "review"}).status)
+	run(t, "stop-after-current", h.instance, "mira")
+	require.Len(t, h.current(t).Bots, 2, "control: the Bot stays while its task is in hand")
+	done := v1alpha1.Task{Summary: "review", Outcome: daemon.OutcomeDone}
+	require.Equal(t, http.StatusNoContent, h.task(t, "mira", "t-1", done).status)
+	assert.Equal(t, map[string]bool{"zora": false}, drains(t, h.current(t)), "the stopped Bot leaves the assignment")
+	run(t, "stop-after-current", h.instance, "zora")
+	assert.Empty(t, h.current(t).Bots, "with no task in hand the stop completes at once")
+}
+
+func placePC(t *testing.T) {
+	pc := &host{process: newProcess(t), instance: instanceOf(t, "host", "conformance-pc", "--pc")}
+	pc.credential = credential(t, pc.instance)
+	assert.True(t, pc.current(t).PC, "a host at a PC is told so")
+	// Control: a host the fixture starts without --pc is told nothing.
+	assert.NotContains(t, newHost(t).assignment(t).raw, `"pc"`)
+}
+
+// drains is each assigned Bot's name and whether it drains.
+func drains(t *testing.T, a v1alpha1.Assignment) map[string]bool {
+	t.Helper()
+	bots := map[string]bool{}
+	for _, assigned := range a.Bots {
+		object, err := manifest.Parse(assigned.Bot)
+		require.NoError(t, err)
+		bot, ok := object.(*declaration.Bot)
+		require.True(t, ok)
+		bots[bot.Name] = assigned.Drain
+	}
+	return bots
 }
 
 func limitInstance(t *testing.T) {
