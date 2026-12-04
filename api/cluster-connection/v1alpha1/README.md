@@ -56,7 +56,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **AUTH-2.** The server MUST read, on every request, that the token is live, that its cluster record exists and that the key it was exchanged under is live. A request failing any of these MUST be answered 401.
 - **AUTH-3.** On a 401 the client MUST exchange once more and repeat the request once. A second 401 is reported and backed off as T-6 says.
 - **AUTH-4.** A token of a cluster record MUST reach only this protocol's routes and the bot-token mint garam names for a cluster. Every other machine operation MUST refuse it.
-- **AUTH-5.** The bot-token mint MUST refuse a cluster record's token for a bot that is not placed on that record by a live declaration.
+- **AUTH-5.** The bot-token mint MUST refuse a cluster record's token for a bot that is not placed on that record by a live declaration, with 400 `invalid_request` or `invalid_grant`. It MUST answer an `actor_token` that does not authenticate (AUTH-2) with 401 `invalid_token` and `WWW-Authenticate: DPoP error="invalid_token"`, so the client mints a fresh token of its own and asks once more (interface 6 BOT-2). A form it refuses is answered 400.
 
 ## Key rotation
 
@@ -122,6 +122,10 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **REP-9.** The server MUST treat a cluster-owned object's `spec` and every `status` and `message` as display data. It never acts on them as a declaration, and it renders them only as text. REP-10 is the one exception.
 
 REP-10 and REP-11 are the requirements of release 0.2.0 (garam-bot ADR 0046).
+
+Release 0.5.0 (garam-bot#1217):
+
+- **AUTH-5, a correction (see Compatibility).** AUTH-5 names the mint's refusals: 401 `invalid_token` for the actor token, 400 for the subject and the form. A server of 0.4.0 or earlier may answer a refused actor token 400 `invalid_request`, which a client reads as a refusal of the bot, so it never replaces an expired token on that answer.
 
 Release 0.4.0 (garam-bot#1217):
 
