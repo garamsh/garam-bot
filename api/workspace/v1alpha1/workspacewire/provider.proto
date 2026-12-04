@@ -1,0 +1,231 @@
+// The wire of interface 3, the workspace provider (../README.md §The wire, ADR 0052). A message
+// field carries the field of the same name of the Go type in ../, as written (WIRE-4). A refusal is
+// a status carrying a google.rpc.ErrorInfo of the domain workspace.garam.sh (WIRE-7).
+syntax = "proto3";
+
+package garam.workspace.v1alpha1;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/garamsh/garam-bot/api/workspace/v1alpha1/workspacewire;workspacewire";
+
+// Provider is one RPC per method of the Go Provider, and Info.
+service Provider {
+  // Info answers who serves the endpoint (WIRE-3).
+  rpc Info(InfoRequest) returns (InfoResponse);
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+
+  rpc Create(CreateRequest) returns (CreateResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+  // List answers one workspace per message, ordered by name.
+  rpc List(ListRequest) returns (stream ListResponse);
+  rpc Start(StartRequest) returns (StartResponse);
+  rpc Stop(StopRequest) returns (StopResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+
+  // Exec takes its request's stdin in chunks and runs once the caller has closed its side. The
+  // output follows in chunks, and the exit code in the last message.
+  rpc Exec(stream ExecRequest) returns (stream ExecResponse);
+  // ReadFile answers the file's content in chunks.
+  rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
+  // WriteFile writes once the caller has closed its side, and a stream cut before that writes
+  // nothing.
+  rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
+  // Dial carries one connection (WIRE-6).
+  rpc Dial(stream DialRequest) returns (stream DialResponse);
+
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
+  rpc DeleteSnapshot(DeleteSnapshotRequest) returns (DeleteSnapshotResponse);
+}
+
+message Spec {
+  string image = 1;
+  Resources resources = 2;
+  map<string, string> env = 3;
+  // A value above 65535 is refused as invalid.
+  repeated uint32 ports = 4;
+  repeated EgressRule egress = 5;
+  string from_snapshot = 6;
+  map<string, string> labels = 7;
+}
+
+message Resources {
+  uint32 cpu = 1;
+  uint64 memory_bytes = 2;
+  uint64 disk_bytes = 3;
+}
+
+message EgressRule {
+  // The prefix in canonical text, such as 192.0.2.0/24.
+  string prefix = 1;
+  string protocol = 2;
+  repeated PortRange ports = 3;
+}
+
+message PortRange {
+  uint32 first = 1;
+  uint32 last = 2;
+}
+
+message Workspace {
+  string name = 1;
+  Spec spec = 2;
+  Status status = 3;
+}
+
+message Status {
+  string phase = 1;
+  string reason = 2;
+}
+
+message VolumeSnapshot {
+  string name = 1;
+  string workspace = 2;
+  uint64 disk_bytes = 3;
+  string phase = 4;
+  string reason = 5;
+}
+
+message InfoRequest {}
+
+message InfoResponse {
+  // The provider's name, which the caller is configured with.
+  string name = 1;
+  // The release of v1alpha1's specification the provider serves.
+  string spec_release = 2;
+  // The provider's own version, free text.
+  string version = 3;
+}
+
+message CapabilitiesRequest {}
+
+message CapabilitiesResponse {
+  bool snapshot = 1;
+  bool egress = 2;
+  bool stdin = 3;
+  bool labels = 4;
+}
+
+message CreateRequest {
+  string name = 1;
+  Spec spec = 2;
+}
+
+message CreateResponse {
+  Workspace workspace = 1;
+  bool created = 2;
+}
+
+message GetRequest {
+  string name = 1;
+}
+
+message GetResponse {
+  Workspace workspace = 1;
+}
+
+message ListRequest {}
+
+message ListResponse {
+  Workspace workspace = 1;
+}
+
+message StartRequest {
+  string name = 1;
+}
+
+message StartResponse {
+  Workspace workspace = 1;
+}
+
+message StopRequest {
+  string name = 1;
+  google.protobuf.Duration grace = 2;
+}
+
+message StopResponse {
+  Workspace workspace = 1;
+}
+
+message DeleteRequest {
+  string name = 1;
+}
+
+message DeleteResponse {}
+
+// The first message carries the name, the command and the timeout. Every message may carry a chunk
+// of stdin of at most 1 MiB.
+message ExecRequest {
+  string name = 1;
+  repeated string command = 2;
+  google.protobuf.Duration timeout = 3;
+  bytes stdin = 4;
+}
+
+// Each message carries a chunk of stdout or stderr of at most 1 MiB, or the exit code, which the
+// last message alone carries.
+message ExecResponse {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  optional int32 exit_code = 3;
+}
+
+message ReadFileRequest {
+  string name = 1;
+  string path = 2;
+}
+
+message ReadFileResponse {
+  // A chunk of at most 1 MiB.
+  bytes content = 1;
+}
+
+// The first message carries the name and the path. Every message may carry a chunk of content of at
+// most 1 MiB.
+message WriteFileRequest {
+  string name = 1;
+  string path = 2;
+  bytes content = 3;
+}
+
+message WriteFileResponse {}
+
+// The first message carries the name and the port, and no data. Each later one carries a chunk of
+// at most 1 MiB.
+message DialRequest {
+  string name = 1;
+  uint32 port = 2;
+  bytes data = 3;
+}
+
+// The first message carries no data and says the connection is open. Each later one carries a chunk
+// of at most 1 MiB.
+message DialResponse {
+  bytes data = 1;
+}
+
+message SnapshotRequest {
+  string name = 1;
+  // The workspace the snapshot is taken of.
+  string of = 2;
+}
+
+message SnapshotResponse {
+  VolumeSnapshot snapshot = 1;
+  bool created = 2;
+}
+
+message GetSnapshotRequest {
+  string name = 1;
+}
+
+message GetSnapshotResponse {
+  VolumeSnapshot snapshot = 1;
+}
+
+message DeleteSnapshotRequest {
+  string name = 1;
+}
+
+message DeleteSnapshotResponse {}

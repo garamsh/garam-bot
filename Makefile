@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto generate ci hooks conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production
+.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -519,7 +519,7 @@ conformance-daemon-reference conformance-daemon-production: conformance-daemon-%
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
 
-ci: lint format generate test build conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-daemon
+ci: lint format generate proto-breaking test build conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-daemon
 
 proto:
 	buf lint
@@ -528,6 +528,43 @@ proto:
 # target, and read from status rather than diff, so a stub that appeared counts as
 # one that moved. A stub named here is not committed; committing it clears this.
 	@test -z "$$(git status --porcelain -- '*.pb.go')" || { git status --porcelain -- '*.pb.go'; exit 1; }
+
+# `buf breaking` over the .proto files under api/, the published interfaces, against the newest released api/ tag, or
+# against PROTO_BASE where it is set. A shallow checkout holds no tag, so the
+# api/ tags are fetched then, and no tag at all fails. The base is unpacked
+# rather than read through buf's git input, which a linked worktree's .git file
+# is not. Each side is built to an image in its own tree, since `--path` takes no
+# path of the other. A base that holds none leaves nothing to compare, and says so.
+# buf is pinned at the version ci.yml's buf-action installs.
+BUF = github.com/bufbuild/buf/cmd/buf@v1.72.0
+PROTO_BASE ?=
+newest_api_tag = git tag --list 'api/v*' --sort=-v:refname | head -n 1
+
+proto-breaking:
+	@base="$(PROTO_BASE)"; \
+	if [ -z "$$base" ]; then base=$$($(newest_api_tag)); fi; \
+	if [ -z "$$base" ]; then \
+		git fetch --quiet --depth=1 origin 'refs/tags/api/v*:refs/tags/api/v*' || exit $$?; \
+		base=$$($(newest_api_tag)); \
+	fi; \
+	test -n "$$base" || { echo "$@: no api/v* tag to compare against"; exit 1; }; \
+	files=$$(git ls-tree -r --name-only "$$base" -- api) || exit $$?; \
+	protos=$$(printf '%s\n' "$$files" | grep -c '\.proto$$'); \
+	if [ "$$protos" -eq 0 ]; then echo "$@: $$base holds no .proto file under api/; nothing is compared"; exit 0; fi; \
+	dir=$$(mktemp -d) || exit $$?; trap 'rm -r -- "$${dir:?}"' EXIT; \
+	git archive -o "$$dir/base.tar" "$$base" && mkdir "$$dir/base" && tar -xf "$$dir/base.tar" -C "$$dir/base" || exit $$?; \
+	echo "$@: comparing against the $$protos .proto files under api/ at $$base"; \
+	go run $(BUF) build --path api -o "$$dir/head.binpb" && \
+	(cd "$$dir/base" && go run $(BUF) build --path api -o "$$dir/base.binpb") && \
+	go run $(BUF) breaking "$$dir/head.binpb" --against "$$dir/base.binpb"
+
+# Interface 3's suite over the wire against the provider at ENDPOINT
+# (api/workspace/v1alpha1/conformance.md). `make test` runs it against the
+# reference provider; this is for any other. The image and resources come from
+# the WORKSPACE_PROVIDER_* environment conformance.md names.
+conformance-workspace:
+	@test -n "$(ENDPOINT)" || { echo "$@: set ENDPOINT=unix://<absolute path>.sock"; exit 1; }
+	cd api && WORKSPACE_PROVIDER_ENDPOINT="$(ENDPOINT)" go test ./workspace/v1alpha1/workspacewire -run '^TestConformance$$' -v -count=1
 
 # Regenerates the interface packages' deep-copy methods and
 # CustomResourceDefinitions from their Go types, then fails where that moved a
