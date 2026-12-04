@@ -82,7 +82,8 @@ func (b botExchange) send(c botCall) (answer, string) {
 	defer func() { _ = response.Body.Close() }()
 	read, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	return answer{status: response.StatusCode, body: read}, response.Header.Get("DPoP-Nonce")
+	return answer{status: response.StatusCode, header: response.Header, body: read},
+		response.Header.Get("DPoP-Nonce")
 }
 
 // nonce is the nonce the server answers a proof that carries none.
@@ -136,10 +137,6 @@ func TestBotToken_RefusesWhatDoesNotHold(t *testing.T) {
 			func(b botExchange, _ botCall) { b.h.fix("tombstone", reference.FixtureRequest{ID: b.id}) },
 			"invalid_request",
 		},
-		"an actor token never issued": {
-			func(_ botExchange, c botCall) { c.form.Set("actor_token", "not-a-token") },
-			"invalid_request",
-		},
 		"another subject_token_type": {
 			func(_ botExchange, c botCall) {
 				c.form.Set("subject_token_type", "urn:ietf:params:oauth:token-type:jwt")
@@ -178,6 +175,21 @@ func TestBotToken_RefusesWhatDoesNotHold(t *testing.T) {
 			assert.Equal(t, tc.code, got.json(t)["error"])
 		})
 	}
+}
+
+func TestBotToken_AnswersARefusedActorToken401AndLeavesTheProofUnspent(t *testing.T) {
+	b := newBotExchange(t)
+	c := b.call(b.nonce())
+	c.form.Set("actor_token", "not-a-token")
+
+	got, _ := b.send(c)
+
+	require.Equal(t, http.StatusUnauthorized, got.status, string(got.body))
+	assert.Equal(t, "invalid_token", got.json(t)["error"])
+	assert.Equal(t, `DPoP error="invalid_token"`, got.header.Get("WWW-Authenticate"))
+	c.form.Set("actor_token", b.actor)
+	again, _ := b.send(c)
+	assert.Equal(t, http.StatusOK, again.status, string(again.body))
 }
 
 func TestBotToken_RefusesAProofSpentBefore(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 )
 
 // The bot-token mint, in the form garam answers it (garam's platform/internal/machineapi/bot_token.go,
-// at garam 2521883b): an RFC 8693 token exchange whose actor is the cluster's token, whose subject is a
+// at garam 2521883b), except a refused actor token, which is answered as AUTH-5 names it: an RFC 8693 token exchange whose actor is the cluster's token, whose subject is a
 // bot's GRN, and whose token is bound by DPoP (RFC 9449) to the key of the proof the request carries.
 const (
 	grantTokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -86,7 +86,9 @@ func (s *Server) exchangeBotToken(w http.ResponseWriter, r *http.Request, form u
 	}
 	c, ok := s.holderOf(form.Get("actor_token"))
 	if !ok {
-		refused("invalid_request", "the actor token is not accepted")
+		w.Header().Set("WWW-Authenticate", `DPoP error="invalid_token"`)
+		writeJSON(w, http.StatusUnauthorized,
+			oauthError{Error: "invalid_token", Description: "the actor token is not accepted"})
 		return
 	}
 	if !s.places(c.grn, form.Get("subject_token")) {
