@@ -101,7 +101,7 @@ func TestRun_ReportsTheWholeViewOfTheClaimedNamespaces(t *testing.T) {
 	assert.Equal(t, false, applied["orphaned"])
 	assert.NotContains(t, applied, "spec", "REP-2: a garam-owned object carries no spec")
 	assert.Equal(t, map[string]any{}, applied["status"], "an object with no status reports an empty one")
-	for _, member := range []string{"apiVersion", "kind", "namespace", "uid", "generation"} {
+	for _, member := range []string{"apiVersion", "kind", "namespace", "uid", memberGeneration} {
 		assert.NotEmpty(t, applied[member], member)
 	}
 	assert.Equal(t, true, objects["gone"]["orphaned"], "DECL-13")

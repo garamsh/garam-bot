@@ -28,8 +28,9 @@ type oauthError struct {
 	Description string `json:"error_description"`
 }
 
-// exchange answers a client_credentials grant carrying a private_key_jwt assertion signed by a live key
-// of the record its client_id names (AUTH-1), with a token of accessTokenLifetime.
+// exchange answers the bot-token exchange, or a client_credentials grant carrying a private_key_jwt
+// assertion signed by a live key of the record its client_id names (AUTH-1), with a token of
+// accessTokenLifetime.
 func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -42,9 +43,14 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, oauthError{Error: "invalid_request", Description: "the body is not a form"})
 		return
 	}
-	if r.PostForm.Get("grant_type") != "client_credentials" {
+	switch r.PostForm.Get("grant_type") {
+	case "client_credentials":
+	case grantTokenExchange:
+		s.exchangeBotToken(w, r, r.PostForm)
+		return
+	default:
 		writeJSON(w, http.StatusBadRequest,
-			oauthError{Error: "unsupported_grant_type", Description: "only client_credentials"})
+			oauthError{Error: "unsupported_grant_type", Description: "only client_credentials and token exchange"})
 		return
 	}
 	if r.PostForm.Get("client_assertion_type") != assertionType {

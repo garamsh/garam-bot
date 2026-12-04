@@ -148,7 +148,7 @@ func (h *harness) declare(id string, object map[string]any) int64 {
 	encoded, err := json.Marshal(object)
 	require.NoError(h.t, err)
 	got := h.fix("declare", reference.FixtureRequest{Cluster: reference.GRN(h.record), ID: id, Object: encoded})
-	generation, ok := got["generation"].(float64)
+	generation, ok := got[memberGeneration].(float64)
 	require.True(h.t, ok)
 	return int64(generation)
 }
@@ -252,8 +252,10 @@ func hasOutcome(id string, want declaration.Outcome) func(declaration.Status) bo
 
 // kindPool is the kind most tests declare, and maxField its one field.
 const (
-	kindPool = "BotPool"
-	maxField = "maxBotsPerPod"
+	// memberGeneration is the generation member of a change and of a reported object.
+	memberGeneration = "generation"
+	kindPool         = "BotPool"
+	maxField         = "maxBotsPerPod"
 )
 
 // declaredObject is a declaration's object: kind at apiVersion, in namespace where it is not empty.
