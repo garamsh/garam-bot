@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// GRN names a cluster record, grn:<org>/iam/cluster/<id>.
+// GRN names a cluster record, grn:<org>/iam/<type>/<id>.
 type GRN string
 
 // Record is what a registration answered (REG-6): the record, the client_id its tokens are exchanged

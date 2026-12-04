@@ -21,7 +21,7 @@ const (
 
 // Config is what a Service is built from.
 type Config struct {
-	// Record is the cluster record's GRN, grn:<org>/iam/cluster/<id>.
+	// Record is the cluster record's GRN, grn:<org>/iam/<type>/<id>.
 	Record string
 	// Namespaces are the watched namespaces. A Bot of any other is unknown (BOT-1).
 	Namespaces []string

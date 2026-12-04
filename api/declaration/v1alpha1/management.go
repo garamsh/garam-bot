@@ -41,7 +41,7 @@ const maxDeclarationIDLength = 256
 
 // GaramDeclaration is where a garam-owned object comes from.
 type GaramDeclaration struct {
-	// Cluster is the GRN of the cluster record that applied the object, grn:<org>/iam/cluster/<id>.
+	// Cluster is the GRN of the cluster record that applied the object, grn:<org>/iam/<type>/<id>.
 	Cluster string
 	// ID is the declaration's identifier, opaque to the cluster.
 	ID string
@@ -143,8 +143,8 @@ func parseGaramDeclaration(annotations map[string]string) (GaramDeclaration, err
 }
 
 func (d GaramDeclaration) validate() error {
-	if !isClusterGRN(d.Cluster) {
-		return fmt.Errorf("%w: %s is %q, not grn:<org>/iam/cluster/<id>", ErrInvalidMarker, AnnotationCluster, d.Cluster)
+	if !isRecordGRN(d.Cluster) {
+		return fmt.Errorf("%w: %s is %q, not grn:<org>/iam/<type>/<id>", ErrInvalidMarker, AnnotationCluster, d.Cluster)
 	}
 	if d.ID == "" || len(d.ID) > maxDeclarationIDLength || strings.ContainsFunc(d.ID, notVisibleASCII) {
 		return fmt.Errorf("%w: %s is %q, not 1 to %d visible ASCII characters", ErrInvalidMarker, AnnotationDeclaration, d.ID, maxDeclarationIDLength)
@@ -156,18 +156,18 @@ func (d GaramDeclaration) validate() error {
 	return nil
 }
 
-// isClusterGRN reports whether grn is grn:<org>/iam/cluster/<id>, each part non-empty visible ASCII
+// isRecordGRN reports whether grn is grn:<org>/iam/<type>/<id>, each part non-empty visible ASCII
 // with no "/".
-func isClusterGRN(grn string) bool {
+func isRecordGRN(grn string) bool {
 	rest, ok := strings.CutPrefix(grn, "grn:")
 	if !ok {
 		return false
 	}
 	parts := strings.Split(rest, "/")
-	if len(parts) != 4 || parts[1] != "iam" || parts[2] != "cluster" {
+	if len(parts) != 4 || parts[1] != "iam" {
 		return false
 	}
-	for _, part := range []string{parts[0], parts[3]} {
+	for _, part := range []string{parts[0], parts[2], parts[3]} {
 		if part == "" || strings.ContainsFunc(part, notVisibleASCII) {
 			return false
 		}
