@@ -75,6 +75,27 @@ func TestServe_AnswersTheNonceItHoldsWithoutAskingGaram(t *testing.T) {
 	assert.Len(t, s.mint.read(), asked, "garam is not asked for a nonce the server holds")
 }
 
+func TestServe_RefusesAGaramBotHeaderThatNamesAnotherBot(t *testing.T) {
+	s := start(t)
+	p := newProcess(t)
+	htu := s.mint.server.URL + "/oauth/token"
+	require.Equal(t, http.StatusOK, s.obtain(t, s.api.credentialFor(t, watched, mira), p).status) // setup: a nonce is held
+	credential := s.api.credentialFor(t, watched, mira)
+	asked := len(s.mint.read())
+
+	for _, named := range [][]string{{"another"}, {""}, {mira, mira}} {
+		refused := s.call(t, credential, p.proof(t, htu, s.mint.nonce), named...)
+
+		assert.Equal(t, http.StatusForbidden, refused.status, "%q: %v", named, refused.body)
+		assert.Equal(t, "unknown_bot", refused.code(), "%q", named)
+	}
+	assert.Len(t, s.mint.read(), asked, "a refused request does not reach garam")
+
+	// Control: the same credential, unspent by the refusals, obtains a token naming its own Bot.
+	answered := s.call(t, credential, p.proof(t, htu, s.mint.nonce), mira)
+	assert.Equal(t, http.StatusOK, answered.status, answered.body)
+}
+
 func TestServe_RefusesASpentCredentialWhateverKeySignsItsProof(t *testing.T) {
 	s := start(t)
 	credential := s.api.credentialFor(t, watched, mira)

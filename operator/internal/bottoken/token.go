@@ -18,13 +18,18 @@ type answer struct {
 
 // obtain is one call: the credential, the Bot it names, then the exchange with the proof (CRED-2,
 // BOT-1, NONCE-1, EXCH-1). The credential is spent only where a token is answered (CRED-3).
-func (s *service) obtain(ctx context.Context, credential string, proofs []string) (Bot, answer, error) {
+func (s *service) obtain(ctx context.Context, credential string, proofs, named []string) (Bot, answer, error) {
 	held, err := s.credentials.take(ctx, credential)
 	if err != nil {
 		return Bot{}, answer{}, err
 	}
 	obtained := false
 	defer func() { s.credentials.release(held, obtained) }()
+	// The connector serves no host of Bots, so Garam-Bot, where given, names the credential's own Bot once
+	// and never selects another (BOT-3).
+	if len(named) > 1 || (len(named) == 1 && named[0] != held.bot.Name) {
+		return held.bot, answer{}, fmt.Errorf("%w: Garam-Bot names another bot than the credential's", errUnknownBot)
+	}
 	subject, err := s.subject(ctx, held)
 	if err != nil {
 		return held.bot, answer{}, err

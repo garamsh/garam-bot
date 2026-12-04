@@ -457,7 +457,7 @@ type answer struct {
 func (a answer) code() any { return a.body[errorKey] }
 
 // call makes the one call with credential and, where proof is not empty, proof.
-func (s *server) call(t *testing.T, credential, proof string) answer {
+func (s *server) call(t *testing.T, credential, proof string, botHeader ...string) answer {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, s.url, nil)
 	require.NoError(t, err)
@@ -466,6 +466,9 @@ func (s *server) call(t *testing.T, credential, proof string) answer {
 	}
 	if proof != "" {
 		request.Header.Set("DPoP", proof)
+	}
+	for _, name := range botHeader {
+		request.Header.Add("Garam-Bot", name)
 	}
 	response, err := s.client.Do(request)
 	require.NoError(t, err)

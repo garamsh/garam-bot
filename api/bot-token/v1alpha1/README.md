@@ -26,7 +26,7 @@ The package's constants are the schema's names: the path, the headers, `Garam-Bo
 | Implementation | Place | State |
 |---|---|---|
 | `reference` | none: it issues its own place credentials, holds its bots in memory and mints its own tokens | the reference implementation, built, passing the server suite |
-| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite is checked by `garam-bot#1252`; it serves no host of Bots (BOT-3) until `garam-bot#1357` |
+| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite is not checked yet (`garam-bot#1409`); it serves no host of Bots (BOT-3) until `garam-bot#1357` |
 | the daemon | a PC or a naru host (ADR 0039) | second production implementation; to build |
 
 ## Transport
