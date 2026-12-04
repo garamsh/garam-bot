@@ -29,7 +29,8 @@ func (s *service) handler() http.Handler {
 		if !bearer {
 			credential = ""
 		}
-		bot, obtained, err := s.obtain(r.Context(), credential, r.Header.Values(headerProof))
+		bot, obtained, err := s.obtain(r.Context(), credential, r.Header.Values(headerProof),
+			r.Header.Values(headerBot))
 		if err == nil {
 			s.cfg.Log.Info("bot token answered", "namespace", bot.Namespace, "bot", bot.Name,
 				"expiresIn", obtained.token.ExpiresIn)

@@ -20,8 +20,10 @@ const (
 	tokenTypeAccess    = "urn:ietf:params:oauth:token-type:access_token"
 	tokenTypeDPoP      = "DPoP"
 	headerProof        = "DPoP"
-	headerNonce        = "DPoP-Nonce"
-	headerRetryAfter   = "Retry-After"
+	// headerBot is interface 6's Garam-Bot header, which the pinned api module does not name yet.
+	headerBot        = "Garam-Bot"
+	headerNonce      = "DPoP-Nonce"
+	headerRetryAfter = "Retry-After"
 	// maxAnswer bounds what is read of garam's answer.
 	maxAnswer = 64 << 10
 )
