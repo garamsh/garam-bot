@@ -80,6 +80,9 @@ type Entry struct {
 	Owner    string          `json:"owner"`
 	Revision string          `json:"revision"`
 	Stopped  bool            `json:"stopped,omitempty"`
+	// Stopping and Activity are a Bot's alone, since release 0.2.0.
+	Stopping bool      `json:"stopping,omitempty"`
+	Activity *Activity `json:"activity,omitempty"`
 }
 
 // Workspace is one workspace of the place (WS-1).
@@ -165,4 +168,30 @@ type Change struct {
 	Key     string          `json:"key"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Deleted bool            `json:"deleted,omitempty"`
+}
+
+// Activity is what a Bot is doing and has lately done (ACT-2).
+type Activity struct {
+	Current  *CurrentTask   `json:"current,omitempty"`
+	Finished []FinishedTask `json:"finished"`
+}
+
+// CurrentTask is the task in hand.
+type CurrentTask struct {
+	Summary   string    `json:"summary"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// FinishedTask is one task that ended.
+type FinishedTask struct {
+	Summary    string    `json:"summary"`
+	FinishedAt time.Time `json:"finishedAt"`
+	Outcome    string    `json:"outcome"`
+	Links      []Link    `json:"links,omitempty"`
+}
+
+// Link is one link a task's agent adapter reported (ACT-4).
+type Link struct {
+	URL   string `json:"url"`
+	Title string `json:"title,omitempty"`
 }

@@ -75,6 +75,8 @@ type Server struct {
 	host          v1alpha1.Host
 	objects       map[string]*object
 	stopped       map[string]bool
+	stopping      map[string]bool
+	activity      map[string]*v1alpha1.Activity
 	workspaces    map[string]v1alpha1.Workspace
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
@@ -117,6 +119,7 @@ func New(opts Options) *Server {
 		placeID:    newUUID(),
 		objects:    map[string]*object{},
 		stopped:    map[string]bool{},
+		stopping:   map[string]bool{},
 		workspaces: map[string]v1alpha1.Workspace{},
 		bindings:   map[string]v1alpha1.Binding{},
 	}
@@ -136,6 +139,10 @@ func (s *Server) start() {
 	s.changes = map[changeKey]uint64{}
 	s.wake = make(chan struct{})
 	s.registrations = map[string]*registration{}
+	s.activity = map[string]*v1alpha1.Activity{}
+	for name := range s.stopping {
+		s.completeStopLocked(name)
+	}
 	s.host = v1alpha1.Host{State: v1alpha1.HostRunning, Instance: newUUID(), Since: s.opts.Now().UTC().Truncate(time.Second)}
 }
 
@@ -181,6 +188,7 @@ func (s *Server) handler(admitted []int) http.Handler {
 		http.MethodGet: s.getObject, http.MethodPut: s.putObject, http.MethodDelete: s.deleteObject,
 	})
 	route(p+"/objects/Bot/{name}/stop", map[string]http.HandlerFunc{http.MethodPost: s.stopper(true)})
+	route(p+"/objects/Bot/{name}/activity", map[string]http.HandlerFunc{http.MethodGet: s.getActivity})
 	route(p+"/objects/Bot/{name}/start", map[string]http.HandlerFunc{http.MethodPost: s.stopper(false)})
 	route(p+"/workspaces", map[string]http.HandlerFunc{http.MethodGet: s.listWorkspaces})
 	route(p+"/workspaces/{name}", map[string]http.HandlerFunc{http.MethodGet: s.getWorkspace})
@@ -239,13 +247,19 @@ func (s *Server) entry(o *object) v1alpha1.Entry {
 	if err != nil {
 		panic(err)
 	}
-	return v1alpha1.Entry{Object: value, Origin: o.origin, Owner: o.owner, Revision: o.revision,
-		Stopped: o.kind == v1alpha1.KindBot && s.stopped[o.name]}
+	e := v1alpha1.Entry{Object: value, Origin: o.origin, Owner: o.owner, Revision: o.revision}
+	if o.kind == v1alpha1.KindBot {
+		e.Stopped, e.Stopping = s.stopped[o.name], s.stopping[o.name]
+		activity := s.activityLocked(o.name)
+		e.Activity = &activity
+	}
+	return e
 }
 
 // entriesLocked answers the objects of kind, or of every kind where kind is empty, sorted by kind and
 // then name. s.mu is held.
 func (s *Server) entriesLocked(kind string) []v1alpha1.Entry {
+	s.ageActivityLocked()
 	keys := slices.Sorted(maps.Keys(s.objects))
 	entries := []v1alpha1.Entry{}
 	for _, k := range keys {
@@ -272,6 +286,7 @@ func (s *Server) listObjects(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getObject(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ageActivityLocked()
 	o, ok := s.objects[r.PathValue("kind")+"/"+r.PathValue("name")]
 	if !ok {
 		fail(w, http.StatusNotFound, v1alpha1.ErrNotFound, "no such object")
@@ -464,15 +479,26 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request) {
 	delete(s.objects, kind+"/"+name)
 	if kind == v1alpha1.KindBot {
 		delete(s.stopped, name)
+		delete(s.stopping, name)
+		delete(s.activity, name)
 	}
 	s.changed(v1alpha1.ChangeObject, kind+"/"+name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// stopper sets (stop) or clears a Bot's stop flag (STOP-1).
+// stopper sets (stop) or clears a Bot's stop flag (STOP-1), at once or after the current task
+// (STOP-5 to STOP-9).
 func (s *Server) stopper(stop bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+		mode := v1alpha1.StopNow
+		if stop && r.URL.Query().Has("mode") {
+			mode = r.URL.Query().Get("mode")
+		}
+		if mode != v1alpha1.StopNow && mode != v1alpha1.StopAfterCurrent {
+			fail(w, http.StatusBadRequest, v1alpha1.ErrInvalidRequest, "mode is now or after-current")
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		o, ok := s.objects[v1alpha1.KindBot+"/"+name]
@@ -480,15 +506,34 @@ func (s *Server) stopper(stop bool) http.HandlerFunc {
 			fail(w, http.StatusNotFound, v1alpha1.ErrNotFound, "no such Bot")
 			return
 		}
-		if s.stopped[name] != stop {
-			if stop {
-				s.stopped[name] = true
-			} else {
+		switch {
+		case !stop:
+			if s.stopped[name] || s.stopping[name] {
 				delete(s.stopped, name)
+				delete(s.stopping, name)
+				s.writeStatus(o)
 			}
-			s.writeStatus(o)
+		case s.stopped[name]:
+		case mode == v1alpha1.StopAfterCurrent && s.activityLocked(name).Current != nil:
+			if !s.stopping[name] {
+				s.stopping[name] = true
+				s.writeStatus(o)
+			}
+		default:
+			s.endTaskLocked(name, v1alpha1.OutcomeCancelled, nil)
+			s.completeStopLocked(name)
 		}
+		s.ageActivityLocked()
 		answer(w, http.StatusOK, s.entry(o))
+	}
+}
+
+// completeStopLocked sets a Bot's stop flag and ends its pending stop. s.mu is held.
+func (s *Server) completeStopLocked(name string) {
+	delete(s.stopping, name)
+	s.stopped[name] = true
+	if o, ok := s.objects[v1alpha1.KindBot+"/"+name]; ok {
+		s.writeStatus(o)
 	}
 }
 
@@ -822,6 +867,7 @@ func (s *Server) cursor() string { return s.boot + "." + strconv.FormatUint(s.se
 func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ageActivityLocked()
 	registrations := s.registrationsLocked()
 	answer(w, http.StatusOK, v1alpha1.State{
 		Place: s.placeLocked(), Objects: s.entriesLocked(""), Workspaces: s.workspacesLocked(),
@@ -883,6 +929,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); s.waiters--; s.mu.Unlock() }()
 	for {
 		s.ageRegistrations()
+		s.ageActivityLocked()
 		if boot != s.boot || after > s.seq {
 			s.mu.Unlock()
 			fail(w, http.StatusGone, v1alpha1.ErrCursorExpired, "the cursor is of another start of the daemon")

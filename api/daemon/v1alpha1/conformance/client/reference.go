@@ -97,14 +97,18 @@ func (ReferenceClient) Check(ctx context.Context, _ Place) error {
 			served = append(served, v.Version+" "+v.SpecRelease)
 			continue
 		}
-		if covers(v.SpecRelease, v1alpha1.SpecRelease) {
+		if covers(v.SpecRelease, reliesOn) {
 			return nil
 		}
 		served = append(served, v.Version+" "+v.SpecRelease)
 	}
 	return fmt.Errorf("%w: it serves [%s], and this client speaks %s %s", ErrUnsupported,
-		strings.Join(served, ", "), v1alpha1.Version, v1alpha1.SpecRelease)
+		strings.Join(served, ", "), v1alpha1.Version, reliesOn)
 }
+
+// reliesOn is the release that has every feature ReferenceClient relies on (VER-3): it uses nothing a
+// later release added.
+const reliesOn = "0.1.0"
 
 // covers says whether release has every feature of wanted: the same major, and a minor no lower. A
 // patch is not compared (VER-3).

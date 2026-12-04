@@ -4,8 +4,10 @@
 // file is the normative specification.
 package v1alpha1
 
+import "time"
+
 // SpecRelease is the release of this version's specification that this package implements (VER-1).
-const SpecRelease = "0.1.0"
+const SpecRelease = "0.2.0"
 
 // Version is this version's name, as discovery answers it (VER-2).
 const Version = "v1alpha1"
@@ -72,6 +74,28 @@ const (
 const (
 	ConditionAvailable = "Available"
 	ReasonStopped      = "Stopped"
+)
+
+// A finished task's outcomes (ACT-4). The enumeration is open (VER-5).
+const (
+	OutcomeDone      = "done"
+	OutcomeFailed    = "failed"
+	OutcomeCancelled = "cancelled"
+)
+
+// The modes of a stop (STOP-5).
+const (
+	StopNow          = "now"
+	StopAfterCurrent = "after-current"
+)
+
+// The bounds of a Bot's activity (ACT-3 to ACT-5).
+const (
+	MaxSummary   = 200
+	MaxLinks     = 10
+	MaxLinkURL   = 2048
+	MaxFinished  = 200
+	FinishedKept = 24 * time.Hour
 )
 
 // The registration states (REG-1). The enumeration is open (VER-5).
