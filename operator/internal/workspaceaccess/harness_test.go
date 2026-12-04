@@ -450,6 +450,8 @@ type process struct {
 	pod        workspaceaccess.Pod
 	credential string
 	key        *ecdsa.PrivateKey
+	// botHeader is what each call sends as Garam-Bot.
+	botHeader []string
 }
 
 // instance starts an instance of declared's Bot, in the watched namespace.
@@ -545,6 +547,9 @@ func (p *process) call(method, path string, body any) answered {
 	require.NoError(p.h.t, err)
 	request.Header.Set("Authorization", "Bearer "+p.credential)
 	request.Header.Set(access.HeaderProof, p.proof(method, path))
+	for _, value := range p.botHeader {
+		request.Header.Add("Garam-Bot", value)
+	}
 	response, err := p.h.server.Client().Do(request)
 	require.NoError(p.h.t, err)
 	defer func() { _ = response.Body.Close() }()
