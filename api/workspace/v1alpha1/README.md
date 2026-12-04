@@ -10,6 +10,7 @@ The normative specification of garam-bot's interface 3, the workspace provider, 
 - Network
 - Snapshots
 - Errors
+- The wire
 - Mapping onto naru's Machine API
 - Mapping onto the other implementations
 - Versioning and compatibility
@@ -19,7 +20,7 @@ The normative specification of garam-bot's interface 3, the workspace provider, 
 
 A workspace is where a bot's agent runs and keeps its files: interface 2's adapter runs inside it, and the bot's process runs outside it (ADR 0031). A workspace provider makes workspaces of one kind. The caller is the program that runs bots at an execution place: the cluster connector, the PC daemon or the naru-host connector (`docs/architecture/bot-system.md`, garam-bot#1208). garam never calls a provider. A WorkspaceClass of interface 1 names its provider by `spec.provider`.
 
-The interface is the Go interface `Provider` in this package, a driver API: an implementation is a Go package that the caller links, and it reaches its backend however that backend is reached. The types in this package are the schema, and `workspace.go` holds the rules every implementation applies (`ParseName`, `Spec.Check`, `SameSpec`).
+The interface is the Go interface `Provider` in this package, a driver API: an implementation is a Go package that the caller links, and it reaches its backend however that backend is reached. From release 0.6.0 it is also a wire, §The wire: an implementation in any language is a program the caller reaches on a Unix socket, and every requirement below binds it as it binds a linked one (ADR 0052). The wire is decided and not built: `SpecRelease` stays `0.5.0` until garam-bot#1335 builds it. The types in this package are the schema, and `workspace.go` holds the rules every implementation applies (`ParseName`, `Spec.Check`, `SameSpec`).
 
 | Implementation | Backend | Places | State |
 |---|---|---|---|
@@ -93,6 +94,49 @@ What this interface does not carry:
 ## Errors
 
 Every refusal is one of the sentinels in `errors.go`, wrapped with `%w`, read with `errors.Is`. An implementation translates its backend's errors into them before it returns, and returns any other failure as an error none of them matches. A caller treats such an error as a failure of the backend and retries with backoff.
+
+## The wire
+
+How a caller reaches an implementation that it does not link (ADR 0052, release 0.6.0, not built). Every other section binds an implementation reached this way as written; this section adds only how the calls travel.
+
+- **WIRE-1. The transport.** The wire is the gRPC service `garam.workspace.v1alpha1.Provider`, on a Unix domain socket, in plaintext.
+  - **The endpoint** is `unix://<absolute path>`, the path ending in `.sock`. The caller is configured with it and with the provider's name, which a WorkspaceClass's `spec.provider` selects. It is a DNS label and none of the names of the providers the caller links.
+  - **Who starts the provider.** The caller never launches it, and watches no directory for one. The place's operator runs it and names its endpoint.
+  - **No TCP.** `v1alpha1` defines no other transport. A provider whose backend is remote proxies to it from the place.
+- **WIRE-2. Who may connect.** Only the caller's account and the provider's.
+  - **The socket.** A provider MUST make its socket with mode 0600 or 0660, in a directory no other account may write to or enter. It MAY also check the peer's credentials and refuse others.
+  - **One caller per endpoint.** A provider serves each endpoint to one caller, so every name on it is that caller's (NAME-1, LIFE-5).
+  - **The socket is the authorization.** Whoever connects can make, exec in, read and delete every workspace on that endpoint, and receives the token files the caller writes. A place installs a provider as it would install code it links.
+- **WIRE-3. `Info`.** Besides one RPC per method of `Provider`, the service has `Info`, which answers the provider's name, its `SpecRelease` and its own version, free text. The caller calls it when it connects, and MUST hold a provider whose name is not the one it is configured with unavailable. It compares the release on major and minor alone, and decides what it calls by `Capabilities`.
+- **WIRE-4. Values.** Each message carries the Go type's fields as written.
+  - **Strings.** A phase, a snapshot phase and a protocol are their strings, so a value a later release adds passes through, and VER-2 holds for it at the caller.
+  - **Durations** are `google.protobuf.Duration`.
+  - **Ports** are `uint32`. A provider MUST refuse a value above 65535 with `invalid`.
+  - **A prefix** is its canonical text. One that does not parse is refused with `invalid`.
+  - **Names are not parsed on the way.** A name reaches the implementation as the caller sent it, so NAME-1 refuses it there.
+- **WIRE-5. Data in chunks.** File content, an `Exec`'s `Stdin`, `Stdout` and `Stderr` travel in chunks of at most 1 MiB, and `List` answers one workspace per message, so no message nears gRPC's default bound of 4 MiB.
+  - **The whole is what counts.** An implementation acts on the whole: `WriteFile` writes once its last chunk has arrived, and a stream cut before its end writes nothing. An `Exec` runs once its last `Stdin` chunk has arrived.
+  - **FILE-1 and EXEC-1 are unchanged.** A caller reads a file and an `Exec`'s output whole, as a linked implementation answers them.
+- **WIRE-6. `Dial`.** `Dial` is a bidirectional stream.
+  - **Opening.** The caller's first message names the workspace and the port. The provider answers that the connection is open before any byte flows, or ends the stream with its refusal: DIAL-1's `invalid`, RUN-1's `not-running`.
+  - **Its life.** The bytes of the connection then flow both ways in chunks of at most 1 MiB, until either side ends the stream, which closes the connection. The context of the call that opened it bounds the opening, not the connection.
+- **WIRE-7. Refusals.** A refusal is a gRPC status carrying a `google.rpc.ErrorInfo` of the domain `workspace.garam.sh`, whose `reason` names the sentinel.
+  - **The caller maps the reason, never the code alone.** A status with no `ErrorInfo` of the domain, or with a reason it does not know, is a failure matching no sentinel, retried with backoff as §Errors requires.
+  - **The code** follows the reason, for a generic client:
+
+    | Sentinel | `reason` | Code |
+    |---|---|---|
+    | `ErrInvalid` | `invalid` | `INVALID_ARGUMENT` |
+    | `ErrNotFound` | `not-found` | `NOT_FOUND` |
+    | `ErrSnapshotNotFound` | `snapshot-not-found` | `NOT_FOUND` |
+    | `ErrConflict` | `conflict` | `ALREADY_EXISTS` |
+    | `ErrDeleting` | `deleting` | `FAILED_PRECONDITION` |
+    | `ErrNotRunning` | `not-running` | `FAILED_PRECONDITION` |
+    | `ErrFileNotFound` | `file-not-found` | `NOT_FOUND` |
+    | `ErrUnsupported` | `unsupported` | `UNIMPLEMENTED` |
+
+  - **Deadlines and cancellation are gRPC's.** A call's deadline is its context's, and a call the caller cancels is cancelled at the implementation.
+- **WIRE-8. State outlives the process.** A workspace or a snapshot made before the provider's process restarts MUST be answered after it, since the caller cannot tell that it restarted: a provider's state is its backend's. `workspacefake`, the reference, keeps its state in memory and holds it for its own life only.
 
 ## Mapping onto naru's Machine API
 
@@ -172,12 +216,15 @@ Each mapping is its implementation issue's to build, and this section is what th
 - **A release of `v1alpha1` may add** a method on a new interface the caller asserts for, an optional field of `Spec`, a field of `Capabilities`, a phase or a sentinel. Each leaves every implementation that passed the suite passing it, and every caller that built against an earlier release building.
 - **A new version is required** to add a method to `Provider`, remove or rename anything, make a field required, tighten a rule of `Spec.Check`, or change what an operation means, its idempotency or the state it leaves after a failure.
 - **A new requirement of an implementation** that no conforming caller relies on, a tightening, is a release, as FILE-3's write that follows no link is (release 0.4.0). One a caller may rely on, as FILE-4's write that creates the directories of its path (release 0.5.0), is a release too. One a caller must act on is a new version.
+- **The wire's `.proto` file follows the same rules.** A release may add a field whose absence means the earlier behaviour, a field of `Capabilities`, a `reason` (WIRE-7), or an RPC a caller calls only where a `Capabilities` field says the implementation serves it: one of an earlier release answers it `UNIMPLEMENTED` and reports the field false. No field number is reused or retyped, and `buf breaking` against the last release's file holds that. A new version is a new protobuf package, `garam.workspace.v1alpha2` and on, which a provider may serve beside this one on the same socket.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **VER-2.** A caller MUST read a phase it does not know as `unknown`, and a snapshot phase it does not know as `SnapshotUnknown`. This is what makes adding a phase a compatible release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite.
 
 ## Open questions
+
+- **A provider on another host.** The wire is a Unix socket alone (WIRE-1). A provider reached over TCP needs mutual TLS and an identity of its caller, which a release may add if a provider that cannot run beside its caller is wanted.
 
 - **Events for the caller.** The Machine API, the Kubernetes API and the container engines each offer a stream of changes, and an implementation follows its backend's itself. A `Watcher` interface that hands those changes to the caller is an addition.
 - **A caller-only proxy route.** naru-proxy has no caller authentication, so a Machine's port is reached by whoever reaches the proxy and the adapter's token is the only bar. A route naru serves to the Machine's caller alone is naru's to add.
