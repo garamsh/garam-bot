@@ -124,6 +124,7 @@ Interface 3's errors reach the client so:
   - **A host's request.** The server MUST resolve the bot from the header against what the place assigned the host instance (interface 9's ASSIGN-1), and MUST answer a request naming none, naming one more than once, or naming one the place did not assign the instance, 403 `unknown_bot`. A bot unassigned is no longer reached, nor is a bot made again under its name since it was assigned, which is another bot (BOT-1).
   - **A single bot's request.** A header naming another bot than the credential's is answered 403 `unknown_bot`. The header selects a bot and never widens what the credential reaches.
   - **Each bot's own.** For a host, PIN-1's pin, LIMIT-2's limit and DIAL-3's bound on an instance's dials are each bot's, so one part of the host neither steals nor starves another's.
+  - **A host is one trust boundary.** Bots hosted in one instance share a trust boundary, since every part of a host holds the host's credential, so Shared Bots of one pool can act for each other through their host. A user who wants a bot isolated declares it Dedicated, which runs it as a host of one under its own ServiceAccount (ADR 0047 decision 7).
 - **AUTH-2.** A client that is answered 401, whatever its code, MUST wait before its next request: from 1 second, doubling to 60 seconds, reset by an answer that is not 401. The place replaces a credential in its own time, and a server that restarted refuses the earlier one until then.
 
 ## Workspaces
