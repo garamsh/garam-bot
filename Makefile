@@ -533,7 +533,8 @@ proto:
 # against PROTO_BASE where it is set. A shallow checkout holds no tag, so the
 # api/ tags are fetched then, and no tag at all fails. The base is unpacked
 # rather than read through buf's git input, which a linked worktree's .git file
-# is not. A base that holds none leaves nothing to compare, and says so.
+# is not. Each side is built to an image in its own tree, since `--path` takes no
+# path of the other. A base that holds none leaves nothing to compare, and says so.
 # buf is pinned at the version ci.yml's buf-action installs.
 BUF = github.com/bufbuild/buf/cmd/buf@v1.72.0
 PROTO_BASE ?=
@@ -553,7 +554,9 @@ proto-breaking:
 	dir=$$(mktemp -d) || exit $$?; trap 'rm -r -- "$${dir:?}"' EXIT; \
 	git archive -o "$$dir/base.tar" "$$base" && mkdir "$$dir/base" && tar -xf "$$dir/base.tar" -C "$$dir/base" || exit $$?; \
 	echo "$@: comparing against the $$protos .proto files under api/ at $$base"; \
-	go run $(BUF) breaking --against "$$dir/base" --path api
+	go run $(BUF) build --path api -o "$$dir/head.binpb" && \
+	(cd "$$dir/base" && go run $(BUF) build --path api -o "$$dir/base.binpb") && \
+	go run $(BUF) breaking "$$dir/head.binpb" --against "$$dir/base.binpb"
 
 # Interface 3's suite over the wire against the provider at ENDPOINT
 # (api/workspace/v1alpha1/conformance.md). `make test` runs it against the
