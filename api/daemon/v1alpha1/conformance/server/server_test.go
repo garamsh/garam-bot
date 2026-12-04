@@ -70,6 +70,15 @@ func TestServer(t *testing.T) {
 	t.Run("server/objects/delete-clears-the-stop-flag", objectsDelete)
 	t.Run("server/stop/stops-and-starts-a-bot", stopStopsAndStarts)
 	t.Run("server/stop/the-flag-outlives-a-put", stopFlagOutlivesPut)
+	t.Run("server/stop/now-ends-the-current-task", since020(stopNowEndsTask))
+	t.Run("server/stop/after-current-waits-for-the-task", since020(stopAfterCurrentWaits))
+	t.Run("server/stop/after-current-is-cancelled-by-start", since020(stopAfterCurrentCancelled))
+	t.Run("server/stop/after-current-completes-at-once-with-no-task", since020(stopAfterCurrentIdle))
+	t.Run("server/stop/refuses-an-unknown-mode", since020(stopRefusesMode))
+	t.Run("server/activity/records-the-current-and-finished-tasks", since020(activityRecords))
+	t.Run("server/activity/keeps-24-hours", since020(activityExpires))
+	t.Run("server/activity/keeps-200", since020(activityBounded))
+	t.Run("server/activity/is-dropped-by-a-restart-which-completes-a-pending-stop", since020(activityRestart))
 	t.Run("server/workspaces/answers-the-places-workspaces", workspacesRead)
 	t.Run("server/bindings/put-creates-then-replaces", bindingsPut)
 	t.Run("server/bindings/a-files-binding-is-read-only", bindingsFileReadOnly)
@@ -969,4 +978,180 @@ func restartExpires(t *testing.T) {
 	assert.Equal(t, http.StatusOK, got.status, got.raw)
 	_, _, err = verify(runCredential(t, "conformance-audience"), set)
 	assert.NoError(t, err)
+}
+
+// since020 skips a test of release 0.2.0 against a daemon that serves an earlier one.
+func since020(test func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		var versions v1alpha1.Versions
+		do(t, socket, http.MethodGet, v1alpha1.VersionsPath, nil).unmarshal(t, &versions)
+		for _, v := range versions.Versions {
+			if v.Version == v1alpha1.Version && strings.HasPrefix(v.SpecRelease, "0.1.") {
+				t.Skipf("the daemon serves %s %s, before 0.2.0", v.Version, v.SpecRelease)
+			}
+		}
+		test(t)
+	}
+}
+
+// busyBot is a new Bot with a current task.
+func busyBot(t *testing.T) string {
+	t.Helper()
+	name := unique("mira")
+	putBot(t, name, "")
+	run(t, "task", "start", name, "a-task")
+	return name
+}
+
+func stop(t *testing.T, name, query string) v1alpha1.Entry {
+	t.Helper()
+	got := api(t, http.MethodPost, "/objects/Bot/"+name+"/stop"+query, nil)
+	require.Equal(t, http.StatusOK, got.status, got.raw)
+	var entry v1alpha1.Entry
+	got.unmarshal(t, &entry)
+	return entry
+}
+
+func activityOf(t *testing.T, name string) v1alpha1.Activity {
+	t.Helper()
+	got := api(t, http.MethodGet, "/objects/Bot/"+name+"/activity", nil)
+	require.Equal(t, http.StatusOK, got.status, got.raw)
+	var activity v1alpha1.Activity
+	got.unmarshal(t, &activity)
+	return activity
+}
+
+func stopNowEndsTask(t *testing.T) {
+	for _, query := range []string{"", "?mode=now"} {
+		name := busyBot(t)
+		stop(t, name, "?mode=after-current")
+		entry := stop(t, name, query)
+		assert.True(t, entry.Stopped, "now stops at once, a pending stop included (STOP-5)")
+		assert.False(t, entry.Stopping, "STOP-5")
+		activity := activityOf(t, name)
+		assert.Nil(t, activity.Current, "ACT-4")
+		require.Len(t, activity.Finished, 1)
+		assert.Equal(t, v1alpha1.OutcomeCancelled, activity.Finished[0].Outcome, "a task a stop cut short (ACT-4)")
+	}
+}
+
+func stopAfterCurrentWaits(t *testing.T) {
+	name := busyBot(t)
+	before := getEntry(t, "Bot", name)
+	for range 2 {
+		entry := stop(t, name, "?mode=after-current")
+		assert.True(t, entry.Stopping, "STOP-6, STOP-9")
+		assert.False(t, entry.Stopped, "STOP-6")
+		assert.NotNil(t, entry.Activity.Current, "the current task runs on (STOP-6)")
+		assert.NotEqual(t, before.Revision, entry.Revision, "stopping changes the revision (ACT-7)")
+	}
+	_, reason, _, _ := available(t, getEntry(t, "Bot", name))
+	assert.NotEqual(t, v1alpha1.ReasonStopped, reason, "Available is left as it was (STOP-6)")
+	replaced := api(t, http.MethodPut, "/objects/Bot/"+name, bot(name, "", "Art Director"))
+	require.Equal(t, http.StatusOK, replaced.status, replaced.raw)
+	assert.True(t, getEntry(t, "Bot", name).Stopping, "a PUT keeps a pending stop (STOP-9)")
+	run(t, "task", "end", name, v1alpha1.OutcomeDone)
+	entry := getEntry(t, "Bot", name)
+	assert.True(t, entry.Stopped, "STOP-7")
+	assert.False(t, entry.Stopping, "STOP-7")
+	_, reason, _, _ = available(t, entry)
+	assert.Equal(t, v1alpha1.ReasonStopped, reason, "STOP-7, STOP-3")
+}
+
+func stopAfterCurrentCancelled(t *testing.T) {
+	name := busyBot(t)
+	stop(t, name, "?mode=after-current")
+	got := api(t, http.MethodPost, "/objects/Bot/"+name+"/start", nil)
+	require.Equal(t, http.StatusOK, got.status, got.raw)
+	run(t, "task", "end", name, v1alpha1.OutcomeDone)
+	entry := getEntry(t, "Bot", name)
+	assert.False(t, entry.Stopping, "STOP-8")
+	assert.False(t, entry.Stopped, "a cancelled stop does not complete (STOP-8)")
+}
+
+func stopAfterCurrentIdle(t *testing.T) {
+	name := unique("mira")
+	putBot(t, name, "")
+	entry := stop(t, name, "?mode=after-current")
+	assert.True(t, entry.Stopped, "STOP-7")
+	assert.False(t, entry.Stopping, "STOP-7")
+	again := stop(t, name, "?mode=after-current")
+	assert.Equal(t, entry.Revision, again.Revision, "a stopped Bot is left as it is (STOP-9)")
+}
+
+func stopRefusesMode(t *testing.T) {
+	name := unique("mira")
+	putBot(t, name, "")
+	got := api(t, http.MethodPost, "/objects/Bot/"+name+"/stop?mode=later", nil)
+	assert.Equal(t, http.StatusBadRequest, got.status, got.raw)
+	assert.Equal(t, v1alpha1.ErrInvalidRequest, got.code, "STOP-5")
+	assert.False(t, getEntry(t, "Bot", name).Stopped, "STOP-5")
+	// Control: a known mode is taken.
+	stop(t, name, "?mode=now")
+}
+
+func activityRecords(t *testing.T) {
+	name := unique("mira")
+	created := putBot(t, name, "")
+	require.NotNil(t, created.Activity, "ACT-2")
+	assert.Empty(t, created.Activity.Finished)
+	cursor := stateOf(t).Cursor
+	run(t, "task", "start", name, "first")
+	c, _ := changes(t, cursor, 0)
+	change, count := changeOf(c, v1alpha1.ChangeObject, v1alpha1.KindBot+"/"+name)
+	require.Equal(t, 1, count, "a task is a change of the object (ACT-7)")
+	var entry v1alpha1.Entry
+	require.NoError(t, json.Unmarshal(change.Value, &entry))
+	require.NotNil(t, entry.Activity.Current, "ACT-2")
+	assert.Equal(t, "first", entry.Activity.Current.Summary)
+	assert.False(t, entry.Activity.Current.StartedAt.IsZero())
+	assert.Equal(t, created.Revision, entry.Revision, "activity leaves the revision (ACT-7)")
+
+	run(t, "task", "start", name, "second")
+	run(t, "task", "end", name, v1alpha1.OutcomeFailed, "--link", "https://example.com/1")
+	activity := activityOf(t, name)
+	assert.Nil(t, activity.Current)
+	require.Len(t, activity.Finished, 2)
+	assert.Equal(t, "second", activity.Finished[0].Summary, "newest first (ACT-2)")
+	assert.Equal(t, v1alpha1.OutcomeFailed, activity.Finished[0].Outcome)
+	assert.Equal(t, []v1alpha1.Link{{URL: "https://example.com/1"}}, activity.Finished[0].Links, "ACT-4")
+	assert.Equal(t, v1alpha1.OutcomeCancelled, activity.Finished[1].Outcome, "a replaced task (ACT-8)")
+
+	missing := api(t, http.MethodGet, "/objects/Bot/"+unique("missing")+"/activity", nil)
+	assert.Equal(t, v1alpha1.ErrNotFound, missing.code, "ACT-2")
+	require.Equal(t, http.StatusNoContent, api(t, http.MethodDelete, "/objects/Bot/"+name, nil).status)
+	assert.Empty(t, putBot(t, name, "").Activity.Finished, "DELETE drops activity (ACT-6)")
+}
+
+func activityExpires(t *testing.T) {
+	name := busyBot(t)
+	run(t, "task", "end", name, v1alpha1.OutcomeDone, "--ago", "25h")
+	run(t, "task", "start", name, "recent")
+	run(t, "task", "end", name, v1alpha1.OutcomeDone, "--ago", "23h")
+	activity := activityOf(t, name)
+	require.Len(t, activity.Finished, 1, "ACT-5")
+	assert.Equal(t, "recent", activity.Finished[0].Summary)
+}
+
+func activityBounded(t *testing.T) {
+	name := unique("mira")
+	putBot(t, name, "")
+	for i := range v1alpha1.MaxFinished + 2 {
+		run(t, "task", "start", name, fmt.Sprintf("task-%d", i))
+	}
+	run(t, "task", "end", name, v1alpha1.OutcomeDone)
+	activity := activityOf(t, name)
+	require.Len(t, activity.Finished, v1alpha1.MaxFinished, "ACT-5")
+	assert.Equal(t, fmt.Sprintf("task-%d", v1alpha1.MaxFinished+1), activity.Finished[0].Summary, "the oldest go first (ACT-5)")
+}
+
+func activityRestart(t *testing.T) {
+	name := busyBot(t)
+	stop(t, name, "?mode=after-current")
+	run(t, "restart")
+	entry := getEntry(t, "Bot", name)
+	assert.True(t, entry.Stopped, "STOP-10")
+	assert.False(t, entry.Stopping, "STOP-10")
+	assert.Nil(t, entry.Activity.Current, "ACT-6")
+	assert.Empty(t, entry.Activity.Finished, "ACT-6")
 }

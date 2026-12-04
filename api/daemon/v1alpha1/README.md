@@ -6,7 +6,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 ## Status and tier
 
-- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.1.0 (VER-1).
+- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.2.0 (VER-1). 0.2.0 adds a Bot's activity (ACT-1 to ACT-8) and stopping after the current task (STOP-5 to STOP-10).
 - **Implementations it must admit from the start:**
 
   | Side | Production | Reference |
@@ -14,7 +14,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
   | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | `ReferenceClient` in `conformance/client/`, the client suite's own control |
 
-  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite; its host child is to build (goal 5.4). No production client is built.
+  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.1.0 and does not serve 0.2.0 yet; its host child is to build (goal 5.4). No production client is built.
 
 - **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
 
@@ -27,6 +27,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **Origin:** where an object came from. `api` means it was applied through this API. `file` means it was read from the daemon's declarations directory.
 - **Owner:** an object's `bot.garam.sh/managed-by` value. It is `cluster` for the place's own object (interface 1 OWN-1) and otherwise the name of a controller binding.
 - **Controller binding:** the place configuration of one controller (ADR 0051 decision 2). It has a name, which is a DNS label and never `cluster`.
+- **Task:** one message a Bot's host handles, from taking it to being done with it.
 - **Host child:** the one `garam-bot run` process that hosts the place's Bots, served interface 9 by the daemon (ADR 0047). An **instance** is one start of it.
 - **Workspace:** one workspace the daemon made through interface 3, for a Workspace object or for a Bot's template. A **Workspace object** is the interface 1 kind.
 
@@ -86,7 +87,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
   | Member | Type | What |
   |---|---|---|
-  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.1.0"}` |
+  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.2.0"}` |
   | `daemon.version` | string | The daemon's own build version, display text |
   | `declaration.versions` | list | Interface 1's versions the daemon reads, each with the `specRelease` it reads |
 
@@ -122,8 +123,10 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | `object` | object | The object in interface 1's file form, with `metadata.namespace` set to the place's namespace, `metadata.generation`, and its `status` as the daemon writes it |
   | `origin` | string | `api` or `file` |
   | `owner` | string | OWN-1's value: `cluster` or a binding's name |
-  | `revision` | string | Opaque. It changes on every change to the entry |
+  | `revision` | string | Opaque. It changes on every change to the entry other than to `activity` (ACT-7) |
   | `stopped` | bool | A Bot only: its stop flag (STOP-1) |
+  | `stopping` | bool | A Bot only: a stop after the current task is pending (STOP-6). Since 0.2.0 |
+  | `activity` | object | A Bot only: its activity (ACT-2). Since 0.2.0 |
 
   A list answers `{"items": [...]}`, sorted by kind and then name.
 - **OBJ-2.** `PUT` takes one object in interface 1's JSON file form as its body. `{kind}` and `{name}` MUST equal its `kind` and `metadata.name`, or the daemon answers 400 `invalid_request`. It answers 201 with the entry when it creates the object, and 200 when it replaces one. The new object takes the place of the old one whole: `PUT` is not a merge.
@@ -136,12 +139,44 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 ## Start and stop
 
-`POST /daemon/v1alpha1/objects/Bot/{name}/stop` and `POST /daemon/v1alpha1/objects/Bot/{name}/start`, with no body.
+`POST /daemon/v1alpha1/objects/Bot/{name}/stop` and `POST /daemon/v1alpha1/objects/Bot/{name}/start`, with no body. `stop` takes the query member `mode`: `now`, the default, or `after-current` (STOP-5).
 
 - **STOP-1.** `stop` sets the Bot's stop flag and `start` clears it. Each answers 200 with the entry, and each is idempotent. Either answers 404 `not_found` for a Bot that does not exist. The flag applies to a Bot of either origin and any owner.
 - **STOP-2.** The flag is the daemon's, not the object's. A `PUT` of the Bot MUST NOT change it, and a `PUT` that replaces the Bot keeps it.
 - **STOP-3.** For a stopped Bot, the daemon MUST remove the Bot from the host child's interface 9 assignment within 5 seconds of setting the flag. It MUST also write the Bot's `Available` condition `False` with reason `Stopped`, and a `message` saying the Bot was stopped through the local API. It MAY stop the Bot's workspace (interface 3 `Stop`). It MUST NOT delete the workspace.
 - **STOP-4.** For a started Bot, the daemon MUST assign the Bot to the host child again, and from then on writes `Available` as DMN-2 says.
+- **STOP-5.** `stop` with `mode=now`, or with no `mode`, sets the flag at once, as STOP-1 says, and ends a pending stop. Any other value but `after-current` MUST be answered 400 `invalid_request`. A daemon of release 0.1.0 ignores `mode` and stops at once, so a client that relies on `after-current` requires release 0.2.0 (VER-3).
+- **STOP-6.** `stop` with `mode=after-current` on a Bot that has a current task (ACT-2) MUST answer 200 with `stopping` true and `stopped` false. While the stop is pending:
+  - the Bot stays assigned to the host child, and the daemon leaves `Available` as it was;
+  - the daemon MUST have the host take no new message for the Bot within 5 seconds;
+  - the current task runs on.
+- **STOP-7.** A pending stop completes when the Bot has no current task, however the task ended, the host child's end included. The daemon then sets the stop flag, `stopping` is false, and STOP-3 applies. On a Bot with no current task, `stop` with `mode=after-current` completes at once.
+- **STOP-8.** `start` cancels a pending stop: `stopping` is false, and the host takes messages again. It is how a client undoes a stop that has not completed.
+- **STOP-9.** `stop` with `mode=after-current` is idempotent, and on a stopped Bot changes nothing. A `PUT` of the Bot keeps a pending stop, as STOP-2 keeps the flag, and `DELETE` ends it.
+- **STOP-10.** A restart of the daemon completes a pending stop: the Bot is stopped afterwards.
+
+A client that pauses every Bot of the place calls `stop` for each. This version has no route for several Bots at once.
+
+## Activity
+
+`GET /daemon/v1alpha1/objects/Bot/{name}/activity`
+
+What each Bot is doing and has lately done, as its host tells the daemon.
+
+- **ACT-1.** The daemon MUST take activity from the Bot's host alone. It MUST NOT take it from a controller or any other service, and no route of this API writes it.
+- **ACT-2.** A Bot's activity has these members. The Bot's entry carries it as `activity` (OBJ-1), and the route above answers it by itself, 200, or 404 `not_found` for a Bot that does not exist.
+
+  | Member | Type | What |
+  |---|---|---|
+  | `current` | object | The task in hand: `summary` and `startedAt`. Absent when there is none |
+  | `finished` | list | The finished tasks held (ACT-5), newest first: `summary`, `finishedAt`, `outcome` and `links` |
+
+- **ACT-3.** `summary` is one line of at most 200 characters that names the task. It MUST NOT hold any part of the message's body, nor a secret value. It is display text, and a client MUST NOT parse it.
+- **ACT-4.** `outcome` is `done`, `failed` or `cancelled`, an open enumeration. A task that a stop or the host child's end cut short is `cancelled`. `links` is optional: at most 10 of `{"url": <URL>, "title": <text>}`, `title` optional, each `url` of scheme `http` or `https` and at most 2048 bytes. It holds what the Bot's agent adapter reports.
+- **ACT-5.** The daemon MUST keep a finished task for 24 hours from `finishedAt`, and then answer it no more. It MUST hold at most 200 for each Bot, dropping the oldest first.
+- **ACT-6.** The daemon MUST keep activity in memory alone: a restart drops it. Deleting a Bot drops its activity.
+- **ACT-7.** A change of `activity`, an expiry included, is a change of the Bot's object in the watch (WATCH-3). It MUST NOT change `revision`, so a writer's `If-Match` outlives it (OBJ-7). A change of `stopping` is a change of the entry and does change `revision`.
+- **ACT-8.** Starting a task while one is current replaces it, and the replaced one is recorded as `cancelled`: a Bot has one task in hand.
 
 ## Workspaces
 
@@ -219,7 +254,7 @@ The daemon issues the place's credentials to the host child (ADR 0047), which pr
   - `iat` and `exp`, with `exp` at most 3600 seconds after `iat`;
   - `jti`: unique.
 - **CRED-3.** The daemon MUST make its signing keys in memory at each start and MUST NOT write them to a disk. A credential issued before a restart therefore stops verifying, as interfaces 6 and 7 require of their servers (their CRED-2). It SHOULD replace its signing key at least every 24 hours.
-- **CRED-4.** A server that verifies a credential through this API MUST check the signature against CRED-1's JWKS, as well as `iss`, `aud` and `exp`. It MUST check that `sub` is the place's current `host.instance`. A Bot that a request names under interface 9's header MUST be one the place assigns to that instance: a Bot that exists, is not stopped, and whose owner is the verifying controller's binding.
+- **CRED-4.** A server that verifies a credential through this API MUST check the signature against CRED-1's JWKS, as well as `iss`, `aud` and `exp`. It MUST check that `sub` is the place's current `host.instance`. A Bot that a request names under interface 9's header MUST be one the place assigns to that instance: a Bot that exists, is not stopped (a pending stop is not yet a stop, STOP-6), and whose owner is the verifying controller's binding.
 
 ## Watching
 
@@ -252,7 +287,7 @@ These are what the client suite tests.
 - **CLI-2.** The client ignores unknown members (T-6). It reads an open enumeration's unknown value as `unknown` (VER-5), and skips a change whose `type` it does not know (WATCH-2).
 - **CLI-3.** On 410 `cursor_expired`, the client reads `state` again and continues from its cursor. It MUST NOT repeat `changes` with the expired cursor.
 - **CLI-4.** The client backs off as T-9 says. It repeats `changes` at once after an answer, with or without changes.
-- **CLI-5.** A controller MUST write only objects whose owner is its own binding, and MUST send `?owner=<its binding>` with each `DELETE`. It MUST NOT write an object of another owner or of origin `file`. It MUST NOT clear a stop flag it did not set.
+- **CLI-5.** A controller MUST write only objects whose owner is its own binding, and MUST send `?owner=<its binding>` with each `DELETE`. It MUST NOT write an object of another owner or of origin `file`. It MUST NOT clear a stop flag, or cancel a pending stop, that it did not set.
 - **CLI-6.** A client MUST NOT repeat a `claim` after any answer, or after no answer. It reports the failure and waits for a new registration. A connector reports every registration it claims, as `Registered` or `Failed` (REG-5).
 - **CLI-7.** A client MUST NOT write a registration's token to a disk or a log. The client that created the registration drops its copy once the daemon answers 201.
 - **CLI-8.** A writer writes no field newer than VER-4 allows.
@@ -267,6 +302,7 @@ What `garam-bot daemon` (goal 5.4) must do beyond serving the routes above. The 
   - `Starting` until the host child first reports the Bot;
   - `Unresponsive` when the last report is more than 60 seconds old;
   - otherwise the reported condition.
+- **DMN-7.** The daemon records a Bot's tasks (ACT-1) from what the host child tells it, and tells the host child of a pending stop (STOP-6). Interface 9 carries both (ADR 0047).
 - **DMN-3.** The daemon writes each Workspace object's `Ready` condition as ADR 0050 derives it, with its reasons (`Running`, `Pending`, `Asleep`, `ClassNotFound`, `ProviderUnavailable`, `Failed`).
 - **DMN-4.** The daemon keeps objects of origin `api`, stop flags and bindings of origin `api` across its restarts. It stores them in a directory that only its account may read, and keeps no secret value in them: interface 1 names a secret only by reference (SEC-1).
 - **DMN-5.** The daemon re-reads its declarations directory on a change to it, and at least every 60 seconds. It applies the same admission to the directory's objects as OBJ-3 does. A file that fails admission is left out, and the daemon logs it by name.
@@ -285,7 +321,7 @@ The API needs no garam and no garam-bot library:
   4. follows `changes` and reads their status;
   5. verifies its Bots' place credentials as CRED-4 says.
 
-  garam's host connector (garam#2134) is one such connector, and the PC app (garam#2128) is a client that creates registrations, reads the state, and starts and stops Bots.
+  garam's host connector (garam#2134) is one such connector, and the PC app (garam#2128) is a client that creates registrations, reads the state, and starts and stops Bots and shows their activity.
 
 ## Open questions
 

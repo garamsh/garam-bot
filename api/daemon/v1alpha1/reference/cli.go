@@ -27,6 +27,8 @@ const usage = `usage: daemon-reference --dir DIR <subcommand> [arguments]
   workspace put FILE
   workspace delete NAME
   restart
+  task start BOT SUMMARY
+  task end BOT OUTCOME [--link URL] [--ago DURATION]
   credential AUDIENCE [--lifetime DURATION]
   denied-socket
 `
@@ -63,6 +65,8 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		answer, err = sendFile(ctx, *dir, rest, http.MethodPost, "/file-binding")
 	case "workspace":
 		answer, err = workspace(ctx, *dir, rest)
+	case "task":
+		answer, err = task(ctx, *dir, rest)
 	case "restart":
 		answer, err = noArguments(ctx, *dir, rest, "restart")
 	case "credential":
@@ -194,6 +198,21 @@ func (s *Server) control() http.Handler {
 		s.DeleteWorkspace(r.PathValue("name"))
 		done(w, nil)
 	})
+	mux.HandleFunc("POST /task/start", func(w http.ResponseWriter, r *http.Request) {
+		done(w, s.StartTask(r.URL.Query().Get("bot"), r.URL.Query().Get("summary")))
+	})
+	mux.HandleFunc("POST /task/end", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var links []v1alpha1.Link
+		for _, link := range q["link"] {
+			links = append(links, v1alpha1.Link{URL: link})
+		}
+		ago, err := time.ParseDuration(q.Get("ago"))
+		if err == nil {
+			err = s.EndTask(q.Get("bot"), q.Get("outcome"), links, ago)
+		}
+		done(w, err)
+	})
 	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, _ *http.Request) {
 		s.Restart()
 		done(w, nil)
@@ -269,6 +288,32 @@ func workspace(ctx context.Context, dir string, args []string) (any, error) {
 		return answer, err
 	}
 	return nil, usageError("workspace takes put FILE or delete NAME")
+}
+
+func task(ctx context.Context, dir string, args []string) (any, error) {
+	const form = "task takes start BOT SUMMARY or end BOT OUTCOME [--link URL] [--ago DURATION]"
+	var answer Done
+	switch {
+	case len(args) == 3 && args[0] == "start":
+		query := url.Values{"bot": {args[1]}, "summary": {args[2]}}
+		err := call(ctx, dir, http.MethodPost, "/task/start?"+query.Encode(), nil, &answer)
+		return answer, err
+	case len(args) >= 3 && args[0] == "end":
+		flags := flag.NewFlagSet("task end", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		link := flags.String("link", "", "")
+		ago := flags.Duration("ago", 0, "")
+		if err := flags.Parse(args[3:]); err != nil || flags.NArg() > 0 {
+			return nil, usageError(form)
+		}
+		query := url.Values{"bot": {args[1]}, "outcome": {args[2]}, "ago": {ago.String()}}
+		if *link != "" {
+			query.Set("link", *link)
+		}
+		err := call(ctx, dir, http.MethodPost, "/task/end?"+query.Encode(), nil, &answer)
+		return answer, err
+	}
+	return nil, usageError(form)
 }
 
 func noArguments(ctx context.Context, dir string, args []string, name string) (any, error) {

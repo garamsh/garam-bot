@@ -85,14 +85,22 @@ The precedents:
    - The daemon removes a stopped Bot from the host child's interface 9 assignment, and writes `Available` `False` with reason `Stopped`.
    - Interface 1 has no field for this. A field would let a controller's next apply undo a person's stop, and would need a new interface 1 release that no other place reads.
 
-6. **Watching is one long poll of the whole place.**
+   - A stop has two modes. `now` is the stop above. `after-current` lets the task in hand finish while the host takes no new message, and `start` cancels it before it completes. It is a mode of `stop`, so an older client's call means what it did. Pausing a whole place is one call per Bot.
+
+6. **A Bot's activity is what its own host says it did, held by the daemon in memory.**
+   - It is the current task and the finished tasks of the last 24 hours, bounded per Bot, each with a one-line summary that holds nothing of the message's body.
+   - It rides the Bot's entry, so the one feed of decision 7 carries it, and leaves `revision` unchanged.
+   - No controller supplies it: a Bot's credentials and work stay where it runs.
+   - It is not stored. A history kept at rest would be a second copy of the Bot's work to guard.
+
+7. **Watching is one long poll of the whole place.**
    - `GET .../state` answers every resource in one snapshot, with a cursor.
    - `GET .../changes?after=<cursor>&wait=<s>` answers as interface 4's DECL-3 does: at once when a change exists, and otherwise after holding the request for up to 50 seconds.
    - The changes are coalesced: each resource appears once, at its value now, or as deleted.
    - A cursor from an earlier start of the daemon is answered 410. The client then reads the state again.
    - The app, the connector and a third party each follow one feed. They do not keep a feed for each Bot. An event stream (SSE or WebSocket) was rejected because a long poll needs no other client machinery and reconnects the same way after every failure.
 
-7. **A registration hands over a one-time token, and the daemon never reads it.**
+8. **A registration hands over a one-time token, and the daemon never reads it.**
    1. A client posts `{controller, token}`.
    2. The daemon keeps the token in memory only, never writes it to a disk or a log, and drops it after one hour if no one claims it.
    3. The watch feed shows the registration's state and never the token.
@@ -101,7 +109,7 @@ The precedents:
 
    The daemon learns no garam: `controller` is a name, and the token is an opaque string.
 
-8. **The place credential is a JWT the daemon signs.**
+9. **The place credential is a JWT the daemon signs.**
    - It is signed ES256, with a key the daemon makes in memory at each start.
    - Its claims:
      - `iss` is `urn:garam-bot:place:<place id>`;
@@ -113,13 +121,14 @@ The precedents:
    - This settles the open question in `bot-system.md`.
    - The daemon keeps no key at rest. The Linux key store that garam-bot#1234 names therefore serves no garam-bot program. The key it would hold is garam's connector's (garam#2134), and the daemon does not need one.
 
-9. **What the daemon must implement, and goal 5.4 builds, is stated in the specification's §Daemon obligations.** It covers:
+10. **What the daemon must implement, and goal 5.4 builds, is stated in the specification's §Daemon obligations.** It covers:
    - `Available` as STA-2 and ADR 0047 derive it, and `Ready` as ADR 0050 derives it;
    - generation and observed generation;
    - persistence of what is applied, the stop flags and the bindings;
-   - the watch's latency.
+   - the watch's latency;
+   - taking each Bot's tasks from the host child, and telling it of a pending stop.
 
-10. **Out of this version:** different rights for different peers, a TCP listener, and a stop flag on a BotPool. They are open questions in the specification.
+11. **Out of this version:** different rights for different peers, a TCP listener, and a stop flag on a BotPool. They are open questions in the specification.
 
 ## Consequences
 
