@@ -20,7 +20,7 @@ The normative specification of garam-bot's interface 3, the workspace provider, 
 
 A workspace is where a bot's agent runs and keeps its files: interface 2's adapter runs inside it, and the bot's process runs outside it (ADR 0031). A workspace provider makes workspaces of one kind. The caller is the program that runs bots at an execution place: the cluster connector, the PC daemon or the naru-host connector (`docs/architecture/bot-system.md`, garam-bot#1208). garam never calls a provider. A WorkspaceClass of interface 1 names its provider by `spec.provider`.
 
-The interface is the Go interface `Provider` in this package, a driver API: an implementation is a Go package that the caller links, and it reaches its backend however that backend is reached. From release 0.6.0 it is also a wire, §The wire: an implementation in any language is a program the caller reaches on a Unix socket, and every requirement below binds it as it binds a linked one (ADR 0052). The wire is decided and not built: `SpecRelease` stays `0.5.0` until garam-bot#1335 builds it. The types in this package are the schema, and `workspace.go` holds the rules every implementation applies (`ParseName`, `Spec.Check`, `SameSpec`).
+The interface is the Go interface `Provider` in this package, a driver API: an implementation is a Go package that the caller links, and it reaches its backend however that backend is reached. From release 0.6.0 it is also a wire, §The wire: an implementation in any language is a program the caller reaches on a Unix socket, and every requirement below binds it as it binds a linked one (ADR 0052). `workspacewire/` holds its `.proto` file, the generated stubs, the caller's adapter and the provider's. The types in this package are the schema, and `workspace.go` holds the rules every implementation applies (`ParseName`, `Spec.Check`, `SameSpec`).
 
 | Implementation | Backend | Places | State |
 |---|---|---|---|
@@ -97,7 +97,7 @@ Every refusal is one of the sentinels in `errors.go`, wrapped with `%w`, read wi
 
 ## The wire
 
-How a caller reaches an implementation that it does not link (ADR 0052, release 0.6.0, not built). Every other section binds an implementation reached this way as written; this section adds only how the calls travel.
+How a caller reaches an implementation that it does not link (ADR 0052, release 0.6.0). Every other section binds an implementation reached this way as written; this section adds only how the calls travel.
 
 - **WIRE-1. The transport.** The wire is the gRPC service `garam.workspace.v1alpha1.Provider`, on a Unix domain socket, in plaintext.
   - **The endpoint** is `unix://<absolute path>`, the path ending in `.sock`. The caller is configured with it and with the provider's name, which a WorkspaceClass's `spec.provider` selects. It is a DNS label and none of the names of the providers the caller links.

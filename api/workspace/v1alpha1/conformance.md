@@ -6,6 +6,8 @@ The tests of `README.md`'s requirements: what each one is, and how a new impleme
 
 - **The suite** is `conformance/`: every case in `Cases()`, each a subtest named `<requirement>/<case>`. An implementation plugs in as a `conformance.Subject` (its `Provider`, the conformance image as it runs it, the resources each workspace gets and the timeout of each wait) and runs `conformance.Run(t, subject)`. The suite drives the implementation through `Provider` alone.
 - **`TestReference`** runs it against `workspacefake`, twice: offering every capability and offering none, so each case a capability gates runs on one side and skips on the other. `make test` runs it.
+- **Over the wire**, `TestConformance` in `workspacewire/` runs the same suite through `workspacewire.Client` against `workspace-provider-reference` (`workspacefake/cmd/`), built and run as a process of its own, offering every capability and offering none. `make test` runs it.
+- **A provider at an endpoint**, in any language, runs the same test with `make conformance-workspace ENDPOINT=unix://<path>.sock`. `WORKSPACE_PROVIDER_IMAGE` names the conformance image as that provider runs it and is required; `WORKSPACE_PROVIDER_CPU`, `WORKSPACE_PROVIDER_MEMORY_BYTES` and `WORKSPACE_PROVIDER_DISK_BYTES` size each workspace, 1, 256 MiB and 1 GiB where unset.
 - **The conformance image** is what a real implementation runs the suite with. It carries `true`, `false` and `cat` on its `PATH`, and its entrypoint echoes every byte it reads on TCP port 7 (`conformance.EchoPort`). `workspacefake` behaves as that image and runs none.
 - **A case a capability gates** skips when the implementation reports the other side, with that reason.
 - **The caller suite** is `CallerCases()` in the same package, run with `conformance.RunCaller(t, caller)`: the case of VER-2, the one requirement that binds the caller. A caller plugs in as a `conformance.Caller` (read a workspace's phase and a snapshot's through a `Provider`), and the suite serves it a provider that answers a phase a later release may add. `TestReferenceCaller` runs it against `conformance.ReferenceCaller`, the smallest caller that keeps VER-2. Interface 3's caller is the connector, which makes the workspace calls for the bot's process (ADR 0043). It is to bind its own code to the same cases, and does not yet.
@@ -40,3 +42,11 @@ The tests of `README.md`'s requirements: what each one is, and how a new impleme
 | SNAP-3 | `SNAP-3/snapshot is refused without the snapshot capability` |
 | VER-1 | `SpecRelease` in this package, read by review: the release is a constant, not behaviour |
 | VER-2 | `VER-2/a caller reads a phase it does not know as unknown`, `VER-2/a caller reads a snapshot phase it does not know as unknown`, in the caller suite |
+| WIRE-1 | `TestListenAndConnect_WIRE1_WIRE2` for the endpoint's form and no TCP; `TestConformance` for the service on a socket. Who starts a provider, and its configured name, are a place's, which takes no endpoint yet |
+| WIRE-2 | `TestListenAndConnect_WIRE1_WIRE2`: the socket's mode and its directory, as `workspacewire.Listen` makes them. One caller per endpoint is the operator's arrangement and is not tested |
+| WIRE-3 | `TestConformance` reads the reference provider's `Info`. That a caller holds a wrongly named provider unavailable is pending a caller that takes an endpoint |
+| WIRE-4 | `TestValues_WIRE4`, `TestValues_WhatTheGoTypeCannotHoldIsInvalid_WIRE4`; names unparsed on the way by NAME-1's case over the wire |
+| WIRE-5 | `TestData_PassesWholeBeyondOneMessage_WIRE5`, `TestData_NoMessageCarriesMoreThanAChunk_WIRE5`, `TestWriteFile_AStreamCutBeforeItsEndWritesNothing_WIRE5` |
+| WIRE-6 | `TestDial_WIRE6`, `TestDial_TheWorkspaceClosingEndsTheConnection_WIRE6`, `TestDial_ARefusalAndACancelledOpeningReturnNoConnection_WIRE6` |
+| WIRE-7 | `TestRefusals_WIRE7`: every reason with its code, both ways. `TestRefusals_AStatusWithNoKnownReasonMatchesNoSentinel_WIRE7` |
+| WIRE-8 | The implementations' own tests: the suite cannot restart a provider, and `workspacefake` keeps its state in memory |
