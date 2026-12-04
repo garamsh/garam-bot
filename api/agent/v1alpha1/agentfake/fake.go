@@ -300,7 +300,7 @@ func (a *Adapter) postTask(w http.ResponseWriter, r *http.Request, id string) {
 // session ended meanwhile.
 func (a *Adapter) work(s *session, task, text string) {
 	var err error
-	if a.model != nil {
+	if a.model != nil && !s.spec.Model.UserLogin {
 		err = a.model.call(s.spec.Model)
 	}
 	for _, tool := range s.spec.Tools {

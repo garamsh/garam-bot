@@ -277,6 +277,9 @@ func sessionInvalid(t *testing.T, s *Subject) {
 	spec := s.spec("invalid")
 	spec.Model.TokenFile = "relative/token"
 	s.call(t, http.MethodPut, "sessions/invalid", spec).want(t, "PUT a relative token file", http.StatusBadRequest, v1alpha1.CodeInvalid)
+	both := s.spec("invalid")
+	both.Model.UserLogin = true
+	s.call(t, http.MethodPut, "sessions/invalid", both).want(t, "PUT the user's login with the gateway", http.StatusBadRequest, v1alpha1.CodeInvalid)
 	s.call(t, http.MethodPut, "sessions/invalid", s.spec("invalid")).want(t, "PUT the spec as given", http.StatusCreated, "") // control
 }
 

@@ -22,10 +22,7 @@ func CheckSession(id string, spec SessionSpec) error {
 	if spec.Bot.Name == "" {
 		return errors.New("bot.name is empty")
 	}
-	if err := checkEndpoint("model", spec.Model.BaseURL, spec.Model.TokenFile); err != nil {
-		return err
-	}
-	if err := checkTrust("model", spec.Model.BaseURL, spec.Model.TrustFile); err != nil {
+	if err := checkModel(spec.Model); err != nil {
 		return err
 	}
 	names := map[string]bool{}
@@ -58,6 +55,23 @@ func (t TaskRequest) Check() error {
 	}
 
 	return nil
+}
+
+// checkModel holds a model to the gateway's endpoint, or to none of it with the user's login
+// (MODEL-1).
+func checkModel(m Model) error {
+	if m.UserLogin {
+		if m.BaseURL != "" || m.TokenFile != "" || m.TrustFile != "" {
+			return errors.New("model.userLogin is given with the gateway's baseUrl, tokenFile or trustFile")
+		}
+
+		return nil
+	}
+	if err := checkEndpoint("model", m.BaseURL, m.TokenFile); err != nil {
+		return err
+	}
+
+	return checkTrust("model", m.BaseURL, m.TrustFile)
 }
 
 func checkEndpoint(what, rawURL, tokenFile string) error {

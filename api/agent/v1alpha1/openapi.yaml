@@ -188,12 +188,13 @@ components:
         grn: { type: string, description: "The bot's garam GRN, empty for a bot that runs without garam." }
     Model:
       type: object
-      required: [baseUrl, tokenFile]
+      description: "Where the harness sends its model requests (MODEL-1). baseUrl and tokenFile are required unless userLogin is true, and with it baseUrl, tokenFile and trustFile are absent."
       properties:
         baseUrl: { type: string, description: "The model gateway's base URL, interface 5's." }
         tokenFile: { type: string, description: "The workspace file holding the short-lived token the gateway takes." }
         trustFile: { type: string, description: "The workspace file holding the PEM roots the gateway's certificate is verified against (MODEL-2). Added in release 0.2.0." }
         name: { type: string, description: "The model the harness asks for, the harness's default when empty." }
+        userLogin: { type: boolean, description: "The harness uses the user's own login instead of the model gateway, at a PC alone (MODEL-1). Added in release 0.4.0." }
     Tool:
       type: object
       required: [name, url, tokenFile]
