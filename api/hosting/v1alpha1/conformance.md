@@ -37,7 +37,7 @@ Each case is a subtest of `TestServer`.
 |---|---|
 | T-1 | `T-1/the server serves TLS 1.3 and refuses an older handshake` |
 | T-2 | `T-2/a request member or query parameter the server does not know is refused` |
-| T-3 | Every case: a refusal must be `ErrorBody` with a code of `Codes`. A panic answered 503 is the reference's `TestRecovering_AnswersAPanicWith503` |
+| T-3 | `T-3/a call the protocol does not name is not_found`. Every case: a refusal must be `ErrorBody` with a code of `Codes`. A panic answered 503 is the reference's `TestRecovering_AnswersAPanicWith503` |
 | CRED-1, CRED-2 | `CRED-2/a missing, expired, foreign, two-audience, long, pre-start or iat-less credential is refused`, `CRED-2/a credential of an instance that ended is refused`, `CRED-2/a credential is reused while it lives` |
 | PROOF-1 | `PROOF-1/a proof that is missing, repeated, unverified, of another typ, or for another method, URL, origin or credential is refused`, `PROOF-1/a proof within 60 seconds of the clock is taken and one past it is refused`, `PROOF-1/a seen jti is refused`, `PROOF-1/a jti seen 90 seconds ago is refused while its proof is within the window`. Every case reads each 401's challenge, its code and `algs` |
 | PIN-1 | `PIN-1/a second key for one instance is refused with invalid_key`, `PIN-1/a restarted instance pins its new key` |

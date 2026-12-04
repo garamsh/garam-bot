@@ -33,6 +33,7 @@ func TestServer(t *testing.T) {
 	}{
 		{"T-1/the server serves TLS 1.3 and refuses an older handshake", transportTLS13},
 		{"T-2/a request member or query parameter the server does not know is refused", unknownMember},
+		{"T-3/a call the protocol does not name is not_found", unnamedCall},
 		{"CRED-2/a missing, expired, foreign, two-audience, long, pre-start or iat-less credential is refused", credentialRefused},
 		{"CRED-2/a credential of an instance that ended is refused", credentialOfEndedInstance},
 		{"CRED-2/a credential is reused while it lives", credentialReused},
@@ -91,17 +92,32 @@ func unknownMember(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, h.report(t, "mira", available()).status)
 }
 
+func unnamedCall(t *testing.T) {
+	h := newHost(t)
+	for label, c := range map[string]struct{ method, path string }{
+		"another path":             {http.MethodGet, v1alpha1.AssignmentPath + "/absent"},
+		"another method on a call": {http.MethodPost, v1alpha1.AssignmentPath},
+	} {
+		refused := h.call(t, c.method, c.path, nil)
+		assert.Equal(t, http.StatusNotFound, refused.status, "%s: %s", label, refused.raw)
+		assert.Equal(t, v1alpha1.CodeNotFound, refused.code, label)
+	}
+	// Control: the call the protocol names is answered.
+	assert.Equal(t, http.StatusOK, h.assignment(t).status)
+}
+
 func credentialRefused(t *testing.T) {
 	h := newHost(t)
 	for label, c := range map[string]string{
-		"not a credential":     "garbage",
-		"for another audience": credential(t, h.instance, "--audience", "another-audience"),
-		"for both audiences":   credential(t, h.instance, "--audience", ownAudience(t, h)+",another-audience"),
-		"for both, its last":   credential(t, h.instance, "--audience", "another-audience,"+ownAudience(t, h)),
-		"expired":              credential(t, h.instance, "--expired"),
-		"living over an hour":  credential(t, h.instance, "--lifetime", "61m"),
-		"issued before start":  credential(t, h.instance, "--before-start"),
-		"carrying no iat":      credential(t, h.instance, "--no-iat"),
+		"not a credential":      "garbage",
+		"signed by another key": forged(t, h.credential),
+		"for another audience":  credential(t, h.instance, "--audience", "another-audience"),
+		"for both audiences":    credential(t, h.instance, "--audience", ownAudience(t, h)+",another-audience"),
+		"for both, its last":    credential(t, h.instance, "--audience", "another-audience,"+ownAudience(t, h)),
+		"expired":               credential(t, h.instance, "--expired"),
+		"living over an hour":   credential(t, h.instance, "--lifetime", "61m"),
+		"issued before start":   credential(t, h.instance, "--before-start"),
+		"carrying no iat":       credential(t, h.instance, "--no-iat"),
 	} {
 		refused := h.process.call(t, c, http.MethodGet, v1alpha1.AssignmentPath, nil, proofOptions{})
 		assert.Equal(t, http.StatusUnauthorized, refused.status, label)
@@ -111,6 +127,21 @@ func credentialRefused(t *testing.T) {
 	assert.Equal(t, v1alpha1.CodeInvalidCredential, missing.code, "missing")
 	// Control: the instance's credential as the place issues it is taken.
 	assert.Equal(t, http.StatusOK, h.assignment(t).status)
+}
+
+// forged is the credential's claims and header signed again by a key the place does not hold.
+func forged(t *testing.T, credential string) string {
+	t.Helper()
+	token, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256, jose.RS256})
+	require.NoError(t, err)
+	var claims map[string]any
+	require.NoError(t, token.UnsafeClaimsWithoutVerification(&claims))
+	options := new(jose.SignerOptions).WithHeader("kid", token.Headers[0].KeyID)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: newProcess(t).key}, options)
+	require.NoError(t, err)
+	signed, err := jwt.Signed(signer).Claims(claims).Serialize()
+	require.NoError(t, err)
+	return signed
 }
 
 // ownAudience is the audience the place's credentials name for the server.
