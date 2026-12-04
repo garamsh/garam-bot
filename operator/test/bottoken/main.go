@@ -63,6 +63,9 @@ const (
 	// startedBefore is how long before it really started the service takes itself to have, so that a
 	// credential can be expired, or issued before the start, and be refused for that alone.
 	startedBefore = 30 * time.Minute
+	// The member of garam's refusals and of the fixture's bot answer the harness writes often.
+	errorKey = "error"
+	nameKey  = "name"
 	// credentialLife is the life of a credential the fixture issues unasked.
 	credentialLife = 10 * time.Minute
 )
@@ -248,7 +251,7 @@ func (p *place) add(args []string) (any, error) {
 	} else {
 		delete(p.applied, bot)
 	}
-	return map[string]string{"namespace": bot.Namespace, "name": bot.Name, "owner": owner}, nil
+	return map[string]string{"namespace": bot.Namespace, nameKey: bot.Name, "owner": owner}, nil
 }
 
 // garam stands in for garam's token endpoint: it asks for its nonce and binds each token it answers to
@@ -261,16 +264,16 @@ type garam struct {
 
 func (g *garam) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("actor_token") != actor {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{errorKey: "invalid_client"})
 		return
 	}
 	w.Header().Set("DPoP-Nonce", nonce)
 	thumbprint, signed, err := readProof(r.Header.Get("DPoP"))
 	switch {
 	case err != nil:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_dpop_proof"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{errorKey: "invalid_dpop_proof"})
 	case signed != nonce:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "use_dpop_nonce"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{errorKey: "use_dpop_nonce"})
 	default:
 		token := "harness_bot_" + rand.Text()
 		g.mu.Lock()
