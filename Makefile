@@ -519,7 +519,7 @@ conformance-daemon-reference conformance-daemon-production: conformance-daemon-%
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
 
-ci: lint format generate proto-breaking test buildconformance-bot-token conformance-workspace-access conformance-model-gateway conformance-daemon
+ci: lint format generate proto-breaking test build conformance-bot-token conformance-workspace-access conformance-model-gateway conformance-daemon
 
 proto:
 	buf lint
