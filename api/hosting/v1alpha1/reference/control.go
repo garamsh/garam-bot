@@ -54,7 +54,7 @@ func (p *place) control() http.Handler {
 // controlled are the subcommands control serves.
 var controlled = map[string]bool{
 	"host": true, "restart": true, "end": true, "assign": true, "unassign": true, "availability": true,
-	"clock": true, "limits": true,
+	"clock": true, "limits": true, "activity": true, "stop-after-current": true, "start": true,
 }
 
 // InstanceAnswer is what host, restart and end print.
@@ -87,14 +87,18 @@ func (p *place) run(name string, args []string) (any, error) {
 	switch name {
 	case "host":
 		inst := &instance{id: newID(), container: newID(), running: true, changed: make(chan struct{})}
+		if len(args) == 2 && args[1] == "--pc" {
+			inst.pc, args = true, args[:1]
+		}
 		switch {
 		case len(args) == 1 && args[0] == "--none":
 		case len(args) == 1 && args[0] != "":
 			inst.namespace = args[0]
 		default:
-			return nil, errors.New("host takes NAMESPACE, or --none")
+			return nil, errors.New("host takes NAMESPACE and --pc, or --none")
 		}
 		inst.bots, inst.reports = map[string]assigned{}, map[string]report{}
+		inst.activity, inst.draining = map[string]*activity{}, map[string]bool{}
 		p.instances[inst.id] = inst
 		return InstanceAnswer{Instance: inst.id}, nil
 	case "restart", "end":
@@ -105,6 +109,7 @@ func (p *place) run(name string, args []string) (any, error) {
 		if !ok {
 			return nil, errors.New("no such instance")
 		}
+		inst.stopped(p.clock())
 		if name == "end" {
 			inst.running = false
 			delete(p.instLimits, inst.id)
@@ -121,9 +126,28 @@ func (p *place) run(name string, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := inst.bots[args[1]]; ok {
-			delete(inst.bots, args[1])
-			delete(inst.reports, args[1])
+		inst.remove(args[1], p.clock())
+		return done{}, nil
+	case "activity":
+		inst, err := p.host(name, args)
+		if err != nil {
+			return nil, err
+		}
+		return inst.activityOf(args[1]).tasks, nil
+	case "stop-after-current", "start":
+		inst, err := p.host(name, args)
+		if err != nil {
+			return nil, err
+		}
+		bot := args[1]
+		if _, ok := inst.bots[bot]; !ok {
+			return nil, errors.New("the instance is assigned no such bot")
+		}
+		switch draining := name == "stop-after-current"; {
+		case draining && inst.activityOf(bot).current == "":
+			inst.remove(bot, p.clock())
+		case draining != inst.draining[bot]:
+			inst.draining[bot] = draining
 			inst.change()
 		}
 		return done{}, nil

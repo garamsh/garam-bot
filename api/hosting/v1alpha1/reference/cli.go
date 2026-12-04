@@ -48,12 +48,15 @@ const usage = `usage: hosting-reference --dir DIR <subcommand> [arguments]
 
   serve [--listen ADDR]
   credential INSTANCE [--audience AUDIENCE] [--expired] [--lifetime DURATION] [--before-start] [--no-iat]
-  host NAMESPACE | host --none
+  host NAMESPACE [--pc] | host --none
   restart INSTANCE
   end INSTANCE
   assign INSTANCE NAME [--generation N] [--binding NAME]
   unassign INSTANCE NAME
   availability INSTANCE NAME
+  activity INSTANCE NAME
+  stop-after-current INSTANCE NAME
+  start INSTANCE NAME
   clock --advance DURATION
   limits
 `

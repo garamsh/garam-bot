@@ -68,7 +68,7 @@ Options considered:
    - **Readiness** no longer means available.
 
 5. **Interface 9, hosting, is `api/hosting/v1alpha1/`.** It is the protocol between a host and the place that assigns it Bots. Its client is the host process, and its server is the place's connector: the cluster connector, and the daemon for its children. It carries:
-   - **the assignment:** a long poll with a cursor, answered at once on a change and held up to 50 seconds as DECL-3 holds. It answers the Bots the place assigned to the calling host instance, each in interface 1's file form, with what the place gives for each: its controller binding, for a Bot a controller declared;
+   - **the assignment:** a long poll with a cursor, answered at once on a change and held up to 50 seconds as DECL-3 holds. It answers the Bots the place assigned to the calling host instance, each in interface 1's file form, with what the place gives for each: its controller binding, for a Bot a controller declared. It also says whether the place is a PC, where alone the host has a harness use the user's own login;
    - **availability:** a part's report of its bot's `availability`, as decision 4 sends it;
    - **tasks:** a part's report that a task began, with its one-line summary, and that it ended, with its outcome, which a place keeps as the Bot's activity (ADR 0053);
    - **drain:** in the assignment, that a Bot is to take no new message and finish the one in hand (ADR 0053).

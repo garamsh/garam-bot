@@ -29,6 +29,8 @@ const (
 	issuer = "hosting-reference"
 	// maxReportBytes bounds a report's body: a message of MaxMessageBytes and the members around it.
 	maxReportBytes = 4 << 10
+	// maxTaskBytes bounds a task's body: MaxLinks links of MaxLinkURL, their titles and the summary.
+	maxTaskBytes = 64 << 10
 )
 
 // server answers interface 9 from its place.
@@ -54,6 +56,7 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+v1alpha1.AssignmentPath, s.authenticated(s.assignment))
 	mux.HandleFunc("PUT "+v1alpha1.BotsPath+"{name}"+v1alpha1.AvailabilitySuffix, s.authenticated(s.report))
+	mux.HandleFunc("PUT "+v1alpha1.BotsPath+"{name}"+v1alpha1.TasksSegment+"{task}", s.authenticated(s.task))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		refuse(w, http.StatusNotFound, v1alpha1.CodeNotFound, "no such call")
 	})
@@ -312,6 +315,36 @@ func (s *server) report(w http.ResponseWriter, r *http.Request, inst *instance) 
 	// The bot may have been unassigned while the body was read.
 	if _, assigned := inst.bots[name]; assigned {
 		inst.reports[name] = report{body: body, taken: p.clock()}
+	}
+	p.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// task takes one report of a bot's task (TASK-1, TASK-4), completing a pending stop where it ends
+// the task in hand (DRAIN-2).
+func (s *server) task(w http.ResponseWriter, r *http.Request, inst *instance) {
+	name, id := r.PathValue("name"), r.PathValue("task")
+	p := s.place
+	p.mu.Lock()
+	_, assigned := inst.bots[name]
+	p.mu.Unlock()
+	if !assigned {
+		refuse(w, http.StatusForbidden, v1alpha1.CodeUnknownBot, "the place assigned the instance no such bot")
+		return
+	}
+	var body v1alpha1.Task
+	err := decodeWhole(http.MaxBytesReader(w, r.Body, maxTaskBytes), &body)
+	if err == nil {
+		err = v1alpha1.CheckTask(id, body)
+	}
+	if err != nil {
+		refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "the body is not a task: "+err.Error())
+		return
+	}
+	p.mu.Lock()
+	// The bot may have been unassigned while the body was read.
+	if _, assigned := inst.bots[name]; assigned {
+		inst.take(name, id, body, p.clock())
 	}
 	p.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)

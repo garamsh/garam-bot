@@ -4,7 +4,7 @@ openapi: 3.1.0
 info:
   title: hosting
   version: v1alpha1
-  description: The place's server from which a host of Bots takes the Bots assigned to it and to which it reports each one's availability.
+  description: The place's server from which a host of Bots takes the Bots assigned to it and to which it reports each one's availability and tasks.
 servers:
   - url: "{base}"
     variables:
@@ -65,6 +65,36 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Retry" }
         "503": { $ref: "#/components/responses/Retry" }
+  /hosting/v1alpha1/bots/{name}/tasks/{task}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of a Bot assigned to the host instance.
+        schema: { type: string, minLength: 1 }
+      - name: task
+        in: path
+        required: true
+        description: The identifier the host gave the task, a DNS label, new for each task.
+        schema: { type: string, pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }
+      - $ref: "#/components/parameters/Proof"
+    put:
+      operationId: reportTask
+      summary: Report that one bot's task began, or that it ended (TASK-1).
+      security: [{ credential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Task" }
+      responses:
+        "204":
+          description: The task is taken.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Retry" }
+        "503": { $ref: "#/components/responses/Retry" }
 components:
   securitySchemes:
     credential:
@@ -109,6 +139,7 @@ components:
       properties:
         cursor: { type: string, description: "Names this assignment. An answer whose cursor is the one asked after carries the same Bots." }
         namespace: { type: string, description: "The one namespace of the host instance's Bots." }
+        pc: { type: boolean, description: "True where the place is a PC, so the host sets interface 2's model.userLogin. Absent elsewhere." }
         bots:
           type: array
           items: { $ref: "#/components/schemas/AssignedBot" }
@@ -119,6 +150,7 @@ components:
       properties:
         bot: { description: "The Bot in interface 1's file form, as a JSON object." }
         binding: { description: "The controller binding the Bot's owner names, in the schema of interface 12's BIND-1, present only for a Bot a controller declared." }
+        drain: { type: boolean, description: "True while the bot is to take no new message and finish the one in hand. Absent otherwise." }
     Report:
       type: object
       required: [available, reason, since]
@@ -128,6 +160,23 @@ components:
         since: { type: string, format: date-time, description: "When the availability last changed." }
         observedGeneration: { type: integer, minimum: 0, description: "The generation of the Bot the part runs." }
         message: { type: string, maxLength: 1024, description: "Display text." }
+    Task:
+      type: object
+      required: [summary]
+      properties:
+        summary: { type: string, minLength: 1, maxLength: 200, description: "One line that names the task, with no part of the message's body and no secret value." }
+        outcome: { type: string, pattern: "^[a-z][a-z0-9_-]{0,31}$", description: "How the task ended, done, failed or cancelled, an open enumeration. Absent while the task is in hand." }
+        links:
+          type: array
+          maxItems: 10
+          items: { $ref: "#/components/schemas/Link" }
+          description: What the bot's agent adapter reported of an ended task.
+    Link:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri, maxLength: 2048, description: "Of scheme http or https." }
+        title: { type: string }
     Code:
       type: string
       enum: [invalid, invalid_credential, invalid_dpop_proof, invalid_key, unknown_host, unknown_bot, not_found, temporarily_unavailable]

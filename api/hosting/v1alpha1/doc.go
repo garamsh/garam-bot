@@ -1,6 +1,6 @@
 // Package v1alpha1 is version v1alpha1 of garam-bot's hosting interface, interface 9: the protocol by
 // which a host of Bots, garam-bot run, takes the Bots its place assigns it and reports each one's
-// availability. These are its names, bounds and bodies. README.md beside this file is the normative
+// availability and tasks. These are its names, bounds and bodies. README.md beside this file is the normative
 // specification, and openapi.yaml its wire form.
 package v1alpha1
 
@@ -8,12 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	daemon "github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 )
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).
-const SpecRelease = "0.1.0"
+const SpecRelease = "0.2.0"
 
 // Version is the version of the protocol these names speak.
 const Version = "hosting/v1alpha1"
@@ -25,9 +30,11 @@ const PathPrefix = "/" + Version + "/"
 const (
 	// AssignmentPath is the assignment's long poll (ASSIGN-1).
 	AssignmentPath = PathPrefix + "assignment"
-	// BotsPath is followed by a bot's name and AvailabilitySuffix (REP-1).
+	// BotsPath is followed by a bot's name and AvailabilitySuffix (REP-1), or by its name, TasksSegment
+	// and a task's identifier (TASK-1).
 	BotsPath           = PathPrefix + "bots/"
 	AvailabilitySuffix = "/availability"
+	TasksSegment       = "/tasks/"
 )
 
 // The query parameters of the assignment (ASSIGN-2).
@@ -64,6 +71,11 @@ const (
 	MaxCredentialLife = time.Hour
 	// MaxMessageBytes is the most a report's message holds (REP-1).
 	MaxMessageBytes = 1 << 10
+	// MaxSummary is the most characters a task's summary holds (TASK-1).
+	MaxSummary = daemon.MaxSummary
+	// MaxLinks is the most links a task holds, and MaxLinkURL the most bytes of a link's URL (TASK-1).
+	MaxLinks   = daemon.MaxLinks
+	MaxLinkURL = daemon.MaxLinkURL
 )
 
 // Code names a refusal (T-3).
@@ -80,7 +92,7 @@ const (
 	CodeInvalidKey Code = "invalid_key"
 	// CodeUnknownHost is a credential naming no host instance the place runs (HOST-1).
 	CodeUnknownHost Code = "unknown_host"
-	// CodeUnknownBot is a report of a bot the place has not assigned to the host instance (REP-1).
+	// CodeUnknownBot is a report or a task of a bot the place has not assigned to the host instance (REP-1, TASK-1).
 	CodeUnknownBot Code = "unknown_bot"
 	// CodeNotFound is a call the protocol does not name.
 	CodeNotFound Code = "not_found"
@@ -106,6 +118,8 @@ type Assignment struct {
 	Cursor string `json:"cursor"`
 	// Namespace is the one namespace the host instance's Bots are of.
 	Namespace string `json:"namespace"`
+	// PC is true where the place is a PC, so the host sets interface 2's model.userLogin (PLACE-1).
+	PC bool `json:"pc,omitempty"`
 	// Bots is every Bot assigned, empty where none is, in name order.
 	Bots []AssignedBot `json:"bots"`
 }
@@ -117,6 +131,8 @@ type AssignedBot struct {
 	// Binding is the controller binding the Bot's owner names, in the schema of interface 12's BIND-1,
 	// present only for a Bot a controller declared.
 	Binding json.RawMessage `json:"binding,omitempty"`
+	// Drain is true while the bot is to take no new message and finish the one in hand (DRAIN-1).
+	Drain bool `json:"drain,omitempty"`
 }
 
 // Report is one bot's availability, as its part reports it (REP-1).
@@ -155,6 +171,46 @@ func CheckReport(r Report) error {
 		return errors.New("observedGeneration is negative")
 	case len(r.Message) > MaxMessageBytes:
 		return fmt.Errorf("the message holds more than %d bytes", MaxMessageBytes)
+	}
+	return nil
+}
+
+// Task is one task of a bot as its part reports it (TASK-1): in hand where Outcome is empty, and
+// otherwise ended.
+type Task struct {
+	// Summary is one line of at most MaxSummary characters that names the task (TASK-2).
+	Summary string `json:"summary"`
+	// Outcome is how the task ended: done, failed or cancelled, an open enumeration.
+	Outcome string `json:"outcome,omitempty"`
+	// Links are what the bot's agent adapter reported of an ended task.
+	Links []daemon.Link `json:"links,omitempty"`
+}
+
+var (
+	// taskIDForm is a DNS label.
+	taskIDForm  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	outcomeForm = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+)
+
+// CheckTask refuses a task, under its identifier, that TASK-1 does not take.
+func CheckTask(id string, t Task) error {
+	switch {
+	case !taskIDForm.MatchString(id):
+		return fmt.Errorf("the task's identifier %q is not a DNS label", id)
+	case t.Summary == "" || strings.ContainsAny(t.Summary, "\r\n") || utf8.RuneCountInString(t.Summary) > MaxSummary:
+		return fmt.Errorf("a summary is one line of 1 to %d characters", MaxSummary)
+	case t.Outcome != "" && !outcomeForm.MatchString(t.Outcome):
+		return fmt.Errorf("outcome %q is not an outcome", t.Outcome)
+	case t.Outcome == "" && len(t.Links) > 0:
+		return errors.New("a task in hand has no links")
+	case len(t.Links) > MaxLinks:
+		return fmt.Errorf("a task holds at most %d links", MaxLinks)
+	}
+	for _, link := range t.Links {
+		u, err := url.Parse(link.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || len(link.URL) > MaxLinkURL {
+			return fmt.Errorf("a link is an http or https URL of at most %d bytes", MaxLinkURL)
+		}
 	}
 	return nil
 }

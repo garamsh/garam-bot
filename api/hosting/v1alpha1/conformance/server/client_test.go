@@ -27,6 +27,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/stretchr/testify/require"
 
+	daemon "github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	v1alpha1 "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
 )
 
@@ -312,6 +313,20 @@ func assignmentOf(t *testing.T, a answered) v1alpha1.Assignment {
 func (h *host) report(t *testing.T, name string, body any) answered {
 	t.Helper()
 	return h.call(t, http.MethodPut, v1alpha1.BotsPath+name+v1alpha1.AvailabilitySuffix, body)
+}
+
+// task reports one task of the bot as the host.
+func (h *host) task(t *testing.T, name, id string, body any) answered {
+	t.Helper()
+	return h.call(t, http.MethodPut, v1alpha1.BotsPath+name+v1alpha1.TasksSegment+id, body)
+}
+
+// activity is the bot's activity as the place keeps it (TASK-4).
+func (h *host) activity(t *testing.T, name string) daemon.Activity {
+	t.Helper()
+	var a daemon.Activity
+	fixtureJSON(t, &a, "activity", h.instance, name)
+	return a
 }
 
 // assign has the place assign the bot to the host, with the fixture's arguments args.
