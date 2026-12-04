@@ -5,7 +5,7 @@
 # under the same tag, rewriting tag and digest together (`.github/dependabot.yml`);
 # `kubebuilder alpha update` brings a newer scaffold's tag as a conflict here.
 # go.mod's go directive is 1.27.4 (the api module it requires is), so the builder is that release.
-FROM mirror.gcr.io/library/golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS builder
+FROM mirror.gcr.io/library/golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -33,7 +33,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o ma
 # target platform still selects the base.
 # Dependabot moves it (`.github/dependabot.yml`): the tag carries no version, so every
 # move is a republished digest under `nonroot`. A newer scaffold leaves this line alone.
-FROM gcr.io/distroless/static:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 # The Makefile's docker targets pass the commit checked out; nothing checks it against the tree.
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="garam-bot-operator" \
