@@ -22,7 +22,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 - **Server:** whatever serves this protocol for garam. Where garam serves it is garam's to decide.
 - **Client:** a connector. One client is one cluster record of one organization.
-- **Cluster record:** the garam resource `grn:<org>/iam/cluster/<id>` that the client authenticates as.
+- **Cluster record:** the garam resource `grn:<org>/iam/<type>/<id>` that the client authenticates as. garam's is `grn:<org>/iam/instance/<id>`. A client reads nothing of the GRN but its organization.
 - **Declaration:** one object of a declared kind, written in garam and placed on one cluster record. It has an identifier and a generation.
 - **Declared kinds:** the kinds of garam-bot's interface 1 at its `v1alpha1`, Bot, Workspace, WorkspaceClass and BotPool, and no others.
 - **Owner:** `garam` or `cluster`, carried on every object by interface 1's managed-by marker. A garam-owned object's marker also names the cluster record that applied it, by GRN, beside the declaration's identifier and generation.
@@ -122,6 +122,10 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 - **REP-9.** The server MUST treat a cluster-owned object's `spec` and every `status` and `message` as display data. It never acts on them as a declaration, and it renders them only as text. REP-10 is the one exception.
 
 REP-10 and REP-11 are the requirements of release 0.2.0 (garam-bot ADR 0046).
+
+Release 0.4.0 (garam-bot#1217):
+
+- **REG-6, a correction (see Compatibility).** The record's GRN is of any `iam` type, where it was `iam/cluster` alone: garam answers `grn:<org>/iam/instance/<id>`, which the earlier pattern refused. A client of 0.3.0 or earlier that holds to `iam/cluster` cannot work with such a record. The marker such a client writes is interface 1's, which takes the GRN from its release 0.5.0.
 
 Release 0.3.0 (garam-bot#1248, #1249, #1250):
 

@@ -54,6 +54,18 @@ func TestManagementOf_OWN2_AGaramOwnedObjectNamesItsDeclaration(t *testing.T) {
 	assert.Equal(t, v1alpha1.GaramDeclaration{Cluster: clusterGRN, ID: "decl-42", Generation: 3}, d)
 }
 
+func TestManagementOf_OWN2_ARecordOfAnyIAMTypeIsAccepted(t *testing.T) {
+	labels, annotations := garamMarker()
+	annotations[v1alpha1.AnnotationCluster] = "grn:acme/iam/instance/i-1"
+
+	m, err := v1alpha1.ManagementOf(object(labels, annotations))
+
+	require.NoError(t, err)
+	d, garam := m.Garam()
+	require.True(t, garam)
+	assert.Equal(t, "grn:acme/iam/instance/i-1", d.Cluster)
+}
+
 func TestManagementOf_OWN2_AGaramOwnedObjectWithAMalformedDeclarationIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, value string
@@ -64,6 +76,8 @@ func TestManagementOf_OWN2_AGaramOwnedObjectWithAMalformedDeclarationIsRefused(t
 		{name: "no generation", key: v1alpha1.AnnotationDeclarationGeneration, drop: true},
 		{name: "a GRN of another resource", key: v1alpha1.AnnotationCluster, value: "grn:acme/platform/bot/mira"},
 		{name: "a GRN without an organization", key: v1alpha1.AnnotationCluster, value: "grn:/iam/cluster/c-1"},
+		{name: "a record without a type", key: v1alpha1.AnnotationCluster, value: "grn:acme/iam//i-1"},
+		{name: "a record without an id", key: v1alpha1.AnnotationCluster, value: "grn:acme/iam/instance/"},
 		{name: "not a GRN", key: v1alpha1.AnnotationCluster, value: "c-1"},
 		{name: "an empty declaration", key: v1alpha1.AnnotationDeclaration, value: ""},
 		{name: "a declaration with a space", key: v1alpha1.AnnotationDeclaration, value: "decl 42"},
