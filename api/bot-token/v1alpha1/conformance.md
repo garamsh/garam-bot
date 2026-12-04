@@ -15,8 +15,9 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 
 | Subcommand | Does | Prints |
 |---|---|---|
-| `credential <namespace> <name> [--audience <audience>] [--expired] [--lifetime <duration>] [--before-start]` | Issues the place's credential naming the bot `<namespace>/<name>`, as the place issues it to that bot's process. `--audience` names another audience than the server's; `--also-audience` names a second audience beside the first; `--expired` issues one already expired; `--lifetime` issues one whose `exp` - `iat` is that Go duration; `--before-start` issues one whose `iat` is before the server started, alive for 10 minutes from now. | `credential` |
+| `credential <namespace> <name>`, `credential --host <host>`, each `[--audience <audience>] [--also-audience <audience>] [--expired] [--lifetime <duration>] [--before-start]` | Issues the place's credential naming the bot `<namespace>/<name>`, as the place issues it to that bot's process, or with `--host` naming the host instance `<host>`, as the place issues it to a host's process (BOT-3). `--audience` names another audience than the server's; `--also-audience` names a second audience beside the first; `--expired` issues one already expired; `--lifetime` issues one whose `exp` - `iat` is that Go duration; `--before-start` issues one whose `iat` is before the server started, alive for 10 minutes from now. | `credential` |
 | `bot <namespace> <name> --owner garam\|cluster` | Places the bot at the place, declared in garam (`garam`, and placed on the place's record by a live declaration) or declared at the place (`cluster`). | `namespace`, `name`, `owner` |
+| `host <host> <namespace> [--bot <name>]...` | Makes `<host>` a host instance whose Bots are of `<namespace>`, assigned the bots each `--bot` names and no other. A host made again is assigned the bots it names now, and no longer those it does not. | `host`, `namespace`, `bots` |
 | `binding <access-token>` | Reads garam's record of a token the server answered. | `jkt`, the RFC 7638 thumbprint of the key it is bound to |
 
 ## Server suite
@@ -30,6 +31,10 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `server/credential/spent-whatever-key` | CRED-3 |
 | `server/credential/one-token-at-once` | CRED-3 |
 | `server/bot/refuses-a-bot-not-garams` | BOT-1 |
+| `server/bot/a-hosts-assigned-bot-obtains-a-token` | BOT-3, CRED-1: each part's token bound to its own key |
+| `server/bot/a-hosts-request-naming-no-assigned-bot-is-unknown-bot` | BOT-3: no header, a bot never assigned, one unassigned, one the place holds none of, another namespace's, and the header given twice |
+| `server/bot/a-single-bots-request-naming-another-is-unknown-bot` | BOT-3 |
+| `server/credential/a-hosts-spent-for-each-bot` | CRED-3 for a host's credential |
 | `server/limit/each-bot-alone` | LIMIT-1 |
 | `server/secrets/no-token-in-a-refusal` | SEC-1 |
 

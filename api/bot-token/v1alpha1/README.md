@@ -19,13 +19,14 @@ The normative specification of garam-bot's interface 6, the bot token, at versio
 - **The client is a bot's process, and the server is its place's connector** (ADR 0042). Every token garam issues to a bot is bound to a key the bot's process makes and holds (garam ADR-0191, `docs/architecture/bot-system.md` §Authentication). The connector holds the place's garam identity and makes the RFC 8693 exchange. The process holds the key and signs the exchange's DPoP proof. This protocol carries the proof from the process to the connector, and the token back.
 - **The server never holds the client's key, and the client never holds the place's.** The proof passes through the server unchanged, and the place's own token never reaches the client.
 - **What the protocol carries:** one call, which answers garam's bot token for the bot the place's credential names, bound to the key that signed the proof.
+- **A host of Bots.** A host, interface 9's client, runs a part for each Bot its place assigns it (ADR 0047 decision 6). Each part makes this call for its bot under the host's credential, naming its bot in the `Garam-Bot` header (BOT-3).
 
-The package's constants are the schema's names: the path, the headers and the error codes.
+The package's constants are the schema's names: the path, the headers, `Garam-Bot` among them, and the error codes.
 
 | Implementation | Place | State |
 |---|---|---|
 | `reference` | none: it issues its own place credentials, holds its bots in memory and mints its own tokens | the reference implementation, built, passing the server suite |
-| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite is checked by `garam-bot#1252` |
+| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite is checked by `garam-bot#1252`; it serves no host of Bots (BOT-3) until `garam-bot#1357` |
 | the daemon | a PC or a naru host (ADR 0039) | second production implementation; to build |
 
 ## Transport
@@ -40,18 +41,18 @@ The package's constants are the schema's names: the path, the headers and the er
 | 400 | `use_dpop_nonce` | Sign the proof again with the nonce in `DPoP-Nonce`, for the URL in `htu` (NONCE-1) |
 | 400 | `invalid_dpop_proof` | garam refused the proof |
 | 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience or more than one, lives longer than an hour, is not bound to the bot's running workload, was issued before the server started, or was spent (CRED-2, CRED-3) |
-| 403 | `unknown_bot` | The credential names no bot the place runs under a garam identity (BOT-1) |
+| 403 | `unknown_bot` | The credential names no bot the place runs under a garam identity, or a host's request names in `Garam-Bot` no bot the place assigned the host (BOT-1, BOT-3) |
 | 403 | `refused` | garam refused the exchange for this bot (BOT-2) |
 | 429 | `temporarily_unavailable` | The bot's limit, or garam's, is reached: try again after `Retry-After` (LIMIT-1, REN-3) |
 | 503 | `temporarily_unavailable` | garam or the server cannot answer now: try again after `Retry-After` where it is given (BOT-2, REN-3) |
 
 ## The place's credential
 
-- **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, where the credential is one the place issues to the bot's process and that names the bot. An `Authorization` header without the `Bearer ` scheme carries no credential. The client MUST read it again for each request, because the place replaces it. At a cluster it is a projected ServiceAccount token (`operator/docs/architecture/connector.md`).
+- **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, where the credential is one the place issues to the bot's process and that names the bot, or one it issues to a host instance and that names the host (BOT-3). An `Authorization` header without the `Bearer ` scheme carries no credential. The client MUST read it again for each request, because the place replaces it. At a cluster it is a projected ServiceAccount token (`operator/docs/architecture/connector.md`).
 - **CRED-2.** The server MUST verify the credential before it reads anything else of the request, and answer one that is missing or does not verify, has expired, or names another audience than the server's or the server's with any other, with 401 `invalid_credential`. A credential's `aud` is exactly the server's one audience.
   - **Its life.** A credential whose life, `exp` - `iat`, is more than one hour, or that carries no `iat`, MUST be answered the same. The place issues credentials far shorter, so a long one was issued outside the place's course.
   - **Its workload.** Where the place's credential names the workload instance it was issued to, the server MUST answer it the same unless that instance exists as named, runs the bot, and runs under the bot's identity at the place. At a cluster the instance is a Pod, by name and UID, in the bot's namespace: the Pod of the StatefulSet the bot controls, under the bot's ServiceAccount.
-- **CRED-3.** A credential that obtained a token is spent: the server MUST answer every later request carrying it with 401 `invalid_credential`, whatever key signed its proof. A credential is spent only by a 200, and of requests carrying the same credential at once, at most one is answered 200. So a credential read in transit or from a log after its use obtains nothing. A credential taken before its use obtains one token, bound to the taker's key, and its rightful process's next request is refused, which shows the theft.
+- **CRED-3.** A credential that obtained a token is spent: the server MUST answer every later request carrying it with 401 `invalid_credential`, whatever key signed its proof. A host's credential is spent for each bot apart: once it obtained a token for a bot, every later request carrying it for that bot is answered so, and it obtains a token once for each other bot of the host. A credential is spent only by a 200, and of requests carrying the same credential at once, at most one is answered 200. So a credential read in transit or from a log after its use obtains nothing. A credential taken before its use obtains one token, bound to the taker's key, and its rightful process's next request is refused, which shows the theft.
   - **Across a restart.** A server that holds its spent credentials in memory MUST answer a credential issued before it started with 401 `invalid_credential`, because a credential spent before the restart is no longer held. The place MUST run one such server at a time, so no two hold different spent credentials.
 
 ## The proof
@@ -65,6 +66,10 @@ The package's constants are the schema's names: the path, the headers and the er
 
 - **BOT-1.** The server MUST answer 403 `unknown_bot`, without asking garam, a credential that names no bot the place runs under a garam identity: a bot the place does not hold, one declared at the place rather than in garam, or one another place's record applied.
   - **What the server trusts.** It MUST resolve the bot, and its declaration, from what the place itself applied, and MUST NOT take them from a mark on the bot that another writer at the place can set. So a bot marked as garam's by hand, one a moved declaration left behind, one whose declaration was deleted, and one made in place of the bot the place applied are each unknown.
+- **BOT-3.** A host's request MUST name its bot in one `Garam-Bot` header, the bot's name in the host's namespace.
+  - **A host's request.** The server MUST resolve the host, its namespace and the Bots the place assigned it from the credential and what the place runs, as interface 9's HOST-1 does, never from the request. It MUST answer 403 `unknown_bot`, without asking garam, a request that names no bot, names one the place did not assign the host, or gives the header more than once. A bot it names is then held to BOT-1 as a single bot's credential is.
+  - **A single bot's request.** A request under a single bot's credential MAY carry the header, and the server MUST answer it 403 `unknown_bot` where the header names another bot than the credential's or is given more than once. The header never widens what a credential reaches.
+  - **A host is one trust boundary.** Bots hosted in one instance share a trust boundary, since every part of a host holds the host's credential, so Shared Bots of one pool can act for each other through their host. A user who wants a bot isolated declares it Dedicated, which runs it as a host of one under its own ServiceAccount (ADR 0047 decision 7).
 - **EXCH-1.** For a bot it runs under a garam identity, the server MUST make garam's bot token exchange (RFC 8693): its own access token as `actor_token`, the bot's GRN `grn:<org>/iam/bot/<declaration id>` as `subject_token`, no `scope` while garam defines none, and the client's proof as `DPoP`.
 - **BOT-2.** garam's answers are mapped so:
   - garam's refusal of the bot, 400 `invalid_request` or `invalid_grant` (no live declaration places it on the place's record), MUST be answered 403 `refused`.
@@ -76,7 +81,7 @@ The package's constants are the schema's names: the path, the headers and the er
 
 ## The limit
 
-- **LIMIT-1.** The server MUST limit, for each bot, the exchanges it makes with garam, and answer a request past the limit 429 `temporarily_unavailable` with `Retry-After`, without asking garam. A request answered without asking garam takes nothing from a limit, and no bot's requests take from another bot's. The limit is the server's to choose, and MUST leave a process room for its renewals, each of which makes up to three exchanges.
+- **LIMIT-1.** The server MUST limit, for each bot, a host's each bot among them, the exchanges it makes with garam, and answer a request past the limit 429 `temporarily_unavailable` with `Retry-After`, without asking garam. A request answered without asking garam takes nothing from a limit, and no bot's requests take from another bot's. The limit is the server's to choose, and MUST leave a process room for its renewals, each of which makes up to three exchanges.
 
 ## Renewal
 
@@ -92,7 +97,7 @@ The package's constants are the schema's names: the path, the headers and the er
 
 - **A release of `v1alpha1` may add** a member of an answer, an error code, or a header the server reads where it is optional. A client ignores an answer member it does not know (T-2), and acts on the status of a code it does not know (T-3).
 - **A new version is required** to remove or rename anything, change the path, make a request header required, or change what a status means or when a credential is spent. A new version is served at a new path, beside the earlier one while clients move.
-- **A new requirement of the server** that no conforming client relies on, a tightening, is a release. Release 0.2.0 is one: CRED-2 refuses a credential whose `aud` names the server's own audience with another. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
+- **A new requirement of the server** that no conforming client relies on, a tightening, is a release. Release 0.2.0 is one: CRED-2 refuses a credential whose `aud` names the server's own audience with another. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several. Release 0.3.0 adds `Garam-Bot` (BOT-3): the header is required only with a host's credential, which no earlier client holds, and a single bot's request without it is answered as before.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite: the cluster connector and the daemon.

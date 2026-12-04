@@ -47,10 +47,48 @@ type instance struct {
 	// is another bot, and the instance is not its (BOT-1).
 	botUID  string
 	running bool
+	// hosts is set for a host of Bots (interface 9), whose bots are of namespace: assigned maps each
+	// bot the place assigned it by name to the uid it was assigned at (BOT-2).
+	hosts     bool
+	namespace string
+	assigned  map[string]string
 }
 
 // key names the instance with its container, so a restart is a new instance (PIN-1).
 func (i *instance) key() string { return i.id + "/" + i.container }
+
+// partKey names one bot of the instance: the instance itself for a single bot's, and the instance and
+// the bot for a host's, so pins and dials are each bot's (BOT-2).
+func (i *instance) partKey(name string) string {
+	if !i.hosts {
+		return i.key()
+	}
+	return i.key() + "#" + name
+}
+
+// limitKey is the key of the request limit a request of the instance naming header in Garam-Bot takes:
+// a host's each assigned bot's own, and one for every request naming none of them, so the limits of an
+// instance stay bounded (LIMIT-2, BOT-2).
+func (i *instance) limitKey(header string) string {
+	if _, ok := i.assigned[header]; i.hosts && ok {
+		return i.id + "#" + header
+	}
+	return i.id
+}
+
+// runs reports whether the instance runs b: as its single bot, or as a bot the place assigned the host
+// (BOT-1, BOT-2).
+func (i *instance) runs(b *bot) bool {
+	if i.hosts {
+		return i.namespace == b.namespace && i.assigned[b.name] == b.uid
+	}
+	return i.bot == b.key() && i.botUID == b.uid
+}
+
+// partOf reports whether key names the instance whose key is instance, or one of its parts.
+func partOf(key, instance string) bool {
+	return key == instance || strings.HasPrefix(key, instance+"#")
+}
 
 // entry is one path of a workspace: a file, or a link to another path.
 type entry struct {
@@ -130,11 +168,12 @@ func (p *place) removeBot(b *bot) {
 	p.closeDials(func(d *dial) bool { return d.botUID == b.uid })
 }
 
-// dropInstance ends the instance's pin and dials (PIN-1, DIAL-4). The caller holds mu.
+// dropInstance ends the instance's pins and dials, each of its bots' among them (PIN-1, DIAL-4). The
+// caller holds mu.
 func (p *place) dropInstance(i *instance) {
 	key := i.key()
-	delete(p.pins, key)
-	p.closeDials(func(d *dial) bool { return d.instance == key })
+	maps.DeleteFunc(p.pins, func(pinned, _ string) bool { return partOf(pinned, key) })
+	p.closeDials(func(d *dial) bool { return partOf(d.instance, key) })
 }
 
 // setPhase moves a workspace behind the server, closing its dials when it stops running (DIAL-4).

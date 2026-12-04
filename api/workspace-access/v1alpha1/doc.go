@@ -5,7 +5,7 @@
 package v1alpha1
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).
-const SpecRelease = "0.5.0"
+const SpecRelease = "0.6.0"
 
 // Version is the version of the protocol these names speak.
 const Version = "workspace-access/v1alpha1"
@@ -25,6 +25,8 @@ const (
 	HeaderProof = "DPoP"
 	// HeaderRetryAfter carries how long to wait, in seconds (WS-3, REN-1).
 	HeaderRetryAfter = "Retry-After"
+	// HeaderBot names the bot a host's request is for, among those its place assigned it (BOT-2).
+	HeaderBot = "Garam-Bot"
 )
 
 // Code names a refusal (T-3).
@@ -39,7 +41,8 @@ const (
 	CodeInvalidDPoPProof Code = "invalid_dpop_proof"
 	// CodeInvalidKey is a proof signed by another key than the one pinned to the instance (PIN-1).
 	CodeInvalidKey Code = "invalid_key"
-	// CodeUnknownBot is a credential naming no bot the place runs (BOT-1).
+	// CodeUnknownBot is a credential naming no bot the place runs (BOT-1), or a Garam-Bot header naming
+	// none the credential reaches (BOT-2).
 	CodeUnknownBot Code = "unknown_bot"
 	// CodeNotFound is an attachment the bot does not declare, or a workspace not acquired yet.
 	CodeNotFound Code = "not_found"

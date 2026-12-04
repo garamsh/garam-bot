@@ -4,8 +4,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// BotPool is the set of pods the Shared bots that name it run in, one garam-bot per pod and a
-// process per bot.
+// BotPool is the set of pods the Shared bots that name it run in, one garam-bot per pod: a host of
+// Bots that runs a part for each bot its place assigns it (interface 9).
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories=garam

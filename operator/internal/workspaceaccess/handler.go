@@ -62,9 +62,18 @@ func (s *service) serve(name string, run call) http.Handler {
 	})
 }
 
+// headerBot is interface 7's Garam-Bot header, which the pinned api module does not name yet.
+const headerBot = "Garam-Bot"
+
+// namesOnly reports whether the Garam-Bot values leave the credential's bot selected: none, or its name
+// once (BOT-2). The connector serves no host of Bots, so the header never selects another.
+func namesOnly(values []string, bot Bot) bool {
+	return len(values) == 0 || (len(values) == 1 && values[0] == bot.Name)
+}
+
 // authenticate resolves the request's caller: the credential, the instance's limit right after it, the
-// Bot it names, the instance it is bound to, the proof and the pin, then the attachment (CRED-2,
-// LIMIT-2, BOT-1, PROOF-1, PIN-1).
+// Bot it names, the instance it is bound to, the Garam-Bot header, the proof and the pin, then the
+// attachment (CRED-2, LIMIT-2, BOT-1, BOT-2, PROOF-1, PIN-1).
 func (s *service) authenticate(r *http.Request) (caller, error) {
 	ctx := r.Context()
 	credential, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -87,6 +96,9 @@ func (s *service) authenticate(r *http.Request) (caller, error) {
 	pod, err := s.instanceOf(ctx, held, declared, false)
 	if err != nil {
 		return c, err
+	}
+	if !namesOnly(r.Header.Values(headerBot), held.bot) {
+		return c, fmt.Errorf("%w: Garam-Bot names another bot than the credential's", errUnknownBot)
 	}
 	thumbprint, err := s.proofs.verify(r, credential)
 	if err != nil {

@@ -94,6 +94,24 @@ func TestHandler_RefusesACredentialNotBoundToARunningPodOfTheBot(t *testing.T) {
 	}
 }
 
+func TestHandler_RefusesAGaramBotHeaderThatNamesAnotherBot(t *testing.T) {
+	h := newHarness(t, options{})
+	p := h.instance(h.bot())
+	// Control: no header, and the header naming the credential's own bot, are served.
+	require.Equal(t, http.StatusOK, p.acquire().status)
+	p.botHeader = []string{mira}
+	require.Equal(t, http.StatusOK, p.acquire().status)
+
+	for _, values := range [][]string{{"another"}, {""}, {mira, mira}} {
+		p.botHeader = values
+
+		refused := p.acquire()
+
+		assert.Equal(t, http.StatusForbidden, refused.status, "%q: %s", values, refused.raw)
+		assert.Equal(t, access.CodeUnknownBot, refused.code, "%q", values)
+	}
+}
+
 func TestHandler_RefusesACredentialWhosePodEnded(t *testing.T) {
 	h := newHarness(t, options{bindingFresh: time.Nanosecond})
 	p := h.instance(h.bot())

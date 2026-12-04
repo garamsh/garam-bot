@@ -22,6 +22,11 @@ paths:
           required: true
           description: "A DPoP proof (RFC 9449) signed with the bot's key for garam's token endpoint, the URL htu names, with the nonce DPoP-Nonce gave (PROOF-1, NONCE-1)."
           schema: { type: string }
+        - name: Garam-Bot
+          in: header
+          required: false
+          description: The bot a host's request is for, among those its place assigned the host instance. Required with a host's credential; with a single bot's, absent or that bot's name (BOT-3).
+          schema: { type: string, minLength: 1 }
       responses:
         "200":
           description: "garam's token, bound to the proof's key."

@@ -71,6 +71,10 @@ func TestServer(t *testing.T) {
 	t.Run("server/credential/spent-whatever-key", credentialSpentWhateverKey)
 	t.Run("server/credential/one-token-at-once", credentialOneTokenAtOnce)
 	t.Run("server/bot/refuses-a-bot-not-garams", botRefusesNotGarams)
+	t.Run("server/bot/a-hosts-assigned-bot-obtains-a-token", botHostAssigned)
+	t.Run("server/bot/a-hosts-request-naming-no-assigned-bot-is-unknown-bot", botHostUnassigned)
+	t.Run("server/bot/a-single-bots-request-naming-another-is-unknown-bot", botHeaderDisagrees)
+	t.Run("server/credential/a-hosts-spent-for-each-bot", credentialHostSpentPerBot)
 	t.Run("server/limit/each-bot-alone", limitEachBotAlone)
 	t.Run("server/secrets/no-token-in-a-refusal", secretsNoTokenInARefusal)
 }
@@ -140,7 +144,7 @@ func credentialRefusesUnverifiable(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, refused.status, label)
 		assert.Equal(t, v1alpha1.CodeInvalidCredential, refused.code, label)
 	}
-	unschemed := callWith(t, runCredential(t, namespace, name), "")
+	unschemed := callWith(t, runCredential(t, namespace, name), "", "")
 	assert.Equal(t, http.StatusUnauthorized, unschemed.status, "a credential without the Bearer scheme")
 	assert.Equal(t, v1alpha1.CodeInvalidCredential, unschemed.code)
 	// Control: the bot's credential as the place issues it is taken.
@@ -226,6 +230,102 @@ func botRefusesNotGarams(t *testing.T) {
 	assert.Equal(t, http.StatusOK, newProcess(t).obtain(t, credential(t, namespace, name)).status)
 }
 
+var hosts atomic.Int32
+
+// garamHost places garam-owned bots of the names in a namespace of their own and makes a host instance
+// assigned them. It answers the host, its namespace, its credential, and a part for each bot, each with
+// a key of its own and naming its bot in Garam-Bot (BOT-3).
+func garamHost(t *testing.T, names ...string) (string, string, string, []process) {
+	t.Helper()
+	n := hosts.Add(1)
+	id, namespace := fmt.Sprintf("host-%d", n), fmt.Sprintf("conformance-host-%d", n)
+	args := []string{"host", id, namespace}
+	parts := make([]process, len(names))
+	for i, name := range names {
+		run(t, "bot", namespace, name, "--owner", "garam")
+		args = append(args, "--bot", name)
+		parts[i] = newProcess(t)
+		parts[i].as = name
+	}
+	run(t, args...)
+	return id, namespace, runCredential(t, "--host", id), parts
+}
+
+func botHostAssigned(t *testing.T) {
+	_, _, credential, parts := garamHost(t, "mira", "zora")
+
+	for _, part := range parts {
+		answered := part.obtain(t, credential)
+		require.Equal(t, http.StatusOK, answered.status, "%s: %s", part.as, answered.raw)
+		var token v1alpha1.Token
+		require.NoError(t, json.Unmarshal([]byte(answered.raw), &token))
+		assert.Equal(t, part.thumbprint(t), binding(t, token.AccessToken), "%s's token is bound to its part's key", part.as)
+	}
+}
+
+func botHostUnassigned(t *testing.T) {
+	id, namespace, credential, _ := garamHost(t, "mira", "zora")
+	run(t, "bot", namespace, "ines", "--owner", "garam")
+	// The place takes zora from the host.
+	run(t, "host", id, namespace, "--bot", "mira")
+	other, otherName := garamBot(t)
+	for label, as := range map[string]string{
+		"no bot": "",
+		"a bot of its namespace never assigned it": "ines",
+		"a bot unassigned from it":                 "zora",
+		"a bot the place holds none of":            "absent",
+		"another namespace's bot":                  other + "/" + otherName,
+	} {
+		p := newProcess(t)
+		p.as = as
+		refused := p.obtain(t, credential)
+		assert.Equal(t, http.StatusForbidden, refused.status, label)
+		assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code, label)
+	}
+	request, err := http.NewRequest(http.MethodPost, baseURL+v1alpha1.TokenPath, nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer "+credential)
+	request.Header.Add(v1alpha1.HeaderBot, "mira")
+	request.Header.Add(v1alpha1.HeaderBot, "mira")
+	twice := answer(t, request)
+	assert.Equal(t, http.StatusForbidden, twice.status, "Garam-Bot given twice")
+	assert.Equal(t, v1alpha1.CodeUnknownBot, twice.code, "Garam-Bot given twice")
+	// Control: the bot still assigned obtains a token with the same credential.
+	p := newProcess(t)
+	p.as = "mira"
+	assert.Equal(t, http.StatusOK, p.obtain(t, credential).status)
+}
+
+func botHeaderDisagrees(t *testing.T) {
+	namespace, name := garamBot(t)
+	run(t, "bot", namespace, "zora", "--owner", "garam")
+	credential := credential(t, namespace, name)
+
+	p := newProcess(t)
+	p.as = "zora"
+	refused := p.obtain(t, credential)
+	assert.Equal(t, http.StatusForbidden, refused.status, "a single bot's credential naming another bot")
+	assert.Equal(t, v1alpha1.CodeUnknownBot, refused.code)
+
+	// Control: the same credential naming its own bot obtains a token.
+	p.as = name
+	assert.Equal(t, http.StatusOK, p.obtain(t, credential).status)
+}
+
+func credentialHostSpentPerBot(t *testing.T) {
+	_, _, credential, parts := garamHost(t, "mira", "zora")
+	require.Equal(t, http.StatusOK, parts[0].obtain(t, credential).status)
+
+	again := newProcess(t)
+	again.as = parts[0].as
+	refused := again.obtain(t, credential)
+	assert.Equal(t, http.StatusUnauthorized, refused.status, "a host's credential spent for a bot obtains nothing more for it (CRED-3)")
+	assert.Equal(t, v1alpha1.CodeInvalidCredential, refused.code)
+
+	// The same credential obtains a token once for each other bot of the host.
+	assert.Equal(t, http.StatusOK, parts[1].obtain(t, credential).status, "a host's credential serves each of its bots once")
+}
+
 func secretsNoTokenInARefusal(t *testing.T) {
 	namespace, name := garamBot(t)
 	credential := credential(t, namespace, name)
@@ -254,14 +354,21 @@ type answered struct {
 
 func call(t *testing.T, credential, proof string) answered {
 	t.Helper()
-	if credential == "" {
-		return callWith(t, "", proof)
-	}
-	return callWith(t, "Bearer "+credential, proof)
+	return callAs(t, credential, proof, "")
 }
 
-// callWith makes the one call with authorization as its Authorization header, where it is not empty.
-func callWith(t *testing.T, authorization, proof string) answered {
+// callAs makes the one call naming bot in Garam-Bot, where it is not empty (BOT-3).
+func callAs(t *testing.T, credential, proof, bot string) answered {
+	t.Helper()
+	if credential == "" {
+		return callWith(t, "", proof, bot)
+	}
+	return callWith(t, "Bearer "+credential, proof, bot)
+}
+
+// callWith makes the one call with authorization as its Authorization header, where it is not empty,
+// and bot in Garam-Bot, where it is not empty.
+func callWith(t *testing.T, authorization, proof, bot string) answered {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, baseURL+v1alpha1.TokenPath, nil)
 	require.NoError(t, err)
@@ -271,6 +378,15 @@ func callWith(t *testing.T, authorization, proof string) answered {
 	if proof != "" {
 		request.Header.Set(v1alpha1.HeaderProof, proof)
 	}
+	if bot != "" {
+		request.Header.Set(v1alpha1.HeaderBot, bot)
+	}
+	return answer(t, request)
+}
+
+// answer makes the request, and reads its answer.
+func answer(t *testing.T, request *http.Request) answered {
+	t.Helper()
 	response, err := client.Do(request)
 	require.NoError(t, err)
 	defer response.Body.Close()
@@ -285,9 +401,17 @@ func callWith(t *testing.T, authorization, proof string) answered {
 	return a
 }
 
-// process stands in for a bot's process: it holds its key and signs proofs with it.
+// process stands in for a bot's process: it holds its key and signs proofs with it. As a part of a host
+// of Bots, it names its bot, as, in Garam-Bot (BOT-3).
 type process struct {
 	key *ecdsa.PrivateKey
+	as  string
+}
+
+// call makes the one call as the process, naming its bot where it is a host's part.
+func (p process) call(t *testing.T, credential, proof string) answered {
+	t.Helper()
+	return callAs(t, credential, proof, p.as)
 }
 
 func newProcess(t *testing.T) process {
@@ -326,11 +450,11 @@ type asked struct {
 // ask makes the calls a process makes before its proof can carry the nonce, and answers what to sign.
 func (p process) ask(t *testing.T, credential string) asked {
 	t.Helper()
-	first := call(t, credential, "")
+	first := p.call(t, credential, "")
 	require.Equal(t, v1alpha1.CodeUseDPoPNonce, first.code, first.raw)
 	a := asked{htu: first.body.HTU, nonce: first.nonce}
 	if a.nonce == "" {
-		relayed := call(t, credential, p.proof(t, a.htu, ""))
+		relayed := p.call(t, credential, p.proof(t, a.htu, ""))
 		require.Equal(t, v1alpha1.CodeUseDPoPNonce, relayed.code, relayed.raw)
 		a.nonce = relayed.nonce
 	}
@@ -340,19 +464,19 @@ func (p process) ask(t *testing.T, credential string) asked {
 // obtain makes the calls a process makes for a token, and answers the last.
 func (p process) obtain(t *testing.T, credential string) answered {
 	t.Helper()
-	first := call(t, credential, "")
+	first := p.call(t, credential, "")
 	if first.code != v1alpha1.CodeUseDPoPNonce {
 		return first
 	}
 	nonce := first.nonce
 	if nonce == "" {
-		relayed := call(t, credential, p.proof(t, first.body.HTU, ""))
+		relayed := p.call(t, credential, p.proof(t, first.body.HTU, ""))
 		if relayed.code != v1alpha1.CodeUseDPoPNonce {
 			return relayed
 		}
 		nonce = relayed.nonce
 	}
-	return call(t, credential, p.proof(t, first.body.HTU, nonce))
+	return p.call(t, credential, p.proof(t, first.body.HTU, nonce))
 }
 
 // run runs one fixture subcommand, and answers what it printed.

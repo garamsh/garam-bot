@@ -1,7 +1,7 @@
 package v1alpha1
 
 // SpecRelease is the release of v1alpha1's specification this package states (VER-1).
-const SpecRelease = "0.2.0"
+const SpecRelease = "0.3.0"
 
 // Version is the version of the protocol these names speak.
 const Version = "bot-token/v1alpha1"
@@ -17,6 +17,8 @@ const (
 	HeaderNonce = "DPoP-Nonce"
 	// HeaderRetryAfter carries how long to wait, in seconds, with a 429 or a 503 (REN-3).
 	HeaderRetryAfter = "Retry-After"
+	// HeaderBot names the bot a host's request is for, among those its place assigned it (BOT-3).
+	HeaderBot = "Garam-Bot"
 )
 
 // TokenTypeDPoP is the token_type of every token answered: it is bound to the proof's key.
@@ -41,7 +43,8 @@ const (
 	// CodeInvalidCredential is a place credential that is missing, does not verify, has expired, names
 	// another audience, or was spent (CRED-2, CRED-3).
 	CodeInvalidCredential Code = "invalid_credential"
-	// CodeUnknownBot is a credential naming no bot the place runs under a garam identity (BOT-1).
+	// CodeUnknownBot is a credential naming no bot the place runs under a garam identity (BOT-1), or a
+	// Garam-Bot header naming none the credential reaches (BOT-3).
 	CodeUnknownBot Code = "unknown_bot"
 	// CodeRefused is an exchange garam refused for the bot (BOT-2).
 	CodeRefused Code = "refused"

@@ -28,6 +28,7 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
   - the session's short-lived model and tool tokens.
 
   It carries nothing else of interface 3: no exec, no read of a file, no snapshot and no delete. REACH-1 keeps it so.
+- **A host of Bots** (interface 9, ADR 0047) is a client too: one process for several bots, whose credential names the host instance, and each of whose parts names its bot in `Garam-Bot` (BOT-2).
 - **The server serves every bot the place runs,** whether garam declared it or the place did. Interface 7 needs no garam identity, so a bot declared at its place has a workspace too.
 - **The package is the schema:** its constants name `SpecRelease`, the paths, the token directory, the dial's upgrade token, the error codes and the bounds (`doc.go`, `access.go`), its types are the bodies, and `CheckTokenPath` is FILE-1's path rule.
 
@@ -63,8 +64,8 @@ The normative specification of garam-bot's interface 7, workspace access, at ver
 | 400 | `invalid` | A body, member, path or header the specification refuses, a path that passes through a link, or a subject TOK-1 does not take (T-2, FILE-1, DIAL-1, TOK-1) |
 | 401 | `invalid_credential` | The place's credential is missing, does not verify, has expired, names another audience or more than one, lives longer than an hour, was issued before the server started, or is not bound to a running instance of the bot (CRED-2) |
 | 401 | `invalid_dpop_proof` | The proof is missing, does not verify, names another method, URL or credential, is outside the clock window, or replays a `jti` (PROOF-1) |
-| 401 | `invalid_key` | The proof's key is not the key pinned to the instance (PIN-1) |
-| 403 | `unknown_bot` | The credential names no bot the place runs: a workload that is not a bot's, or a bot in a namespace the place does not serve (BOT-1) |
+| 401 | `invalid_key` | The proof's key is not the key pinned to the instance, or to the host's bot (PIN-1) |
+| 403 | `unknown_bot` | The credential names no bot the place runs: a workload that is not a bot's, or a bot in a namespace the place does not serve (BOT-1). Or `Garam-Bot` names no bot the credential reaches: a host's request naming none, or one the place did not assign it, and a single bot's naming another (BOT-2) |
 | 404 | `not_found` | An attachment the bot does not declare, or the bot's workspace for it does not exist yet (BOT-1, WS-2) |
 | 409 | `not_running` | The workspace is not running (FILE-1, DIAL-1) |
 | 409 | `deleting` | The workspace's earlier incarnation is still being deleted; acquire again after `Retry-After` (WS-1) |
@@ -89,7 +90,7 @@ Interface 3's errors reach the client so:
 
 ## Authentication
 
-- **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, a place credential naming the bot, of this interface's own audience. The client MUST read it again for each request. At a cluster it is a projected ServiceAccount token of the audience `garam-workspace`.
+- **CRED-1.** Every request MUST carry `Authorization: Bearer <credential>`, a place credential naming the bot's workload instance, or its host's (BOT-2), of this interface's own audience. The client MUST read it again for each request. At a cluster it is a projected ServiceAccount token of the audience `garam-workspace`.
 - **CRED-2.** The server MUST answer 401 `invalid_credential` to a credential that:
   - is missing or does not verify;
   - has expired, names another audience, or names the server's own with any other: its `aud` is exactly the server's one audience;
@@ -110,15 +111,20 @@ Interface 3's errors reach the client so:
     - carries an `iat` more than 60 seconds from the server's clock;
     - carries a `jti` the server has seen in the last 120 seconds.
   - **The challenge.** Every 401 carries `WWW-Authenticate: DPoP error="<code>", algs="ES256"`.
-- **PIN-1.** The server MUST pin the first key whose proof verifies for a workload instance, and MUST answer every later request of that instance under another key with 401 `invalid_key`, the one answer for that case.
+- **PIN-1.** The server MUST pin the first key whose proof verifies for a workload instance, and MUST answer every later request of that instance under another key with 401 `invalid_key`, the one answer for that case. For a host the pin is each bot's: the first key whose proof verifies for a request naming the bot, so each part of the host signs with its own key (BOT-2).
   - **Why the first key is the right one.** A credential is projected into its instance alone, so the first key presented is the instance's process's. A credential read later, from transit or a log, obtains nothing without that key.
   - **A restarted container** is a new instance, so its new process pins its own key. Before it answers `invalid_key`, the server MUST read the instance again from its source, not from a cache, so a restart it has not yet seen is not refused.
   - **One server.** The place MUST run one such server at a time, so no two hold different pins.
   - **Pins are lost to a restart of the server.** Because CRED-2 refuses credentials issued before it started, a credential leaked before the restart cannot pin a foreign key after it.
-  - **Dropping pins.** The server MUST drop the pin of an instance that no longer exists.
+  - **Dropping pins.** The server MUST drop the pin of an instance that no longer exists, and a host's pin for a bot no longer assigned to it.
 - **BOT-1.** The server MUST resolve the bot, and its attachments, from the credential and what the place runs, never from the request.
   - **A workload that is not a bot's,** or a bot in a namespace the place does not serve, is answered 403 `unknown_bot`.
   - **An attachment the bot does not declare** is answered 404 `not_found`, the same answer as an attachment of another bot.
+- **BOT-2.** A request MAY carry `Garam-Bot: <name>`, the bot it is for, and MUST carry it with a host's credential: one naming a host instance of interface 9.
+  - **A host's request.** The server MUST resolve the bot from the header against what the place assigned the host instance (interface 9's ASSIGN-1), and MUST answer a request naming none, naming one more than once, or naming one the place did not assign the instance, 403 `unknown_bot`. A bot unassigned is no longer reached, nor is a bot made again under its name since it was assigned, which is another bot (BOT-1).
+  - **A single bot's request.** A header naming another bot than the credential's is answered 403 `unknown_bot`. The header selects a bot and never widens what the credential reaches.
+  - **Each bot's own.** For a host, PIN-1's pin, LIMIT-2's limit and DIAL-3's bound on an instance's dials are each bot's, so one part of the host neither steals nor starves another's.
+  - **A host is one trust boundary.** Bots hosted in one instance share a trust boundary, since every part of a host holds the host's credential, so Shared Bots of one pool can act for each other through their host. A user who wants a bot isolated declares it Dedicated, which runs it as a host of one under its own ServiceAccount (ADR 0047 decision 7).
 - **AUTH-2.** A client that is answered 401, whatever its code, MUST wait before its next request: from 1 second, doubling to 60 seconds, reset by an answer that is not 401. The place replaces a credential in its own time, and a server that restarted refuses the earlier one until then.
 
 ## Workspaces
@@ -178,10 +184,10 @@ Interface 3's errors reach the client so:
 - **Authentication inside.** The connection authenticates nothing. The adapter's own token, interface 2's AUTH-1, is what the adapter takes.
 - **DIAL-2.** A connection broken by the server, a restart among them, MUST be dialled again by the client after a back-off from 1 second, doubling to 60, reset by a 101. The adapter keeps its session and events, so the client reads on from the last event it read.
 - **DIAL-3.** The server MUST bound its dials:
-  - at most 4 open at once for a workload instance, a dial past it answered 429 `temporarily_unavailable`;
+  - at most 4 open at once for a workload instance, or for each bot of a host instance (BOT-2), a dial past it answered 429 `temporarily_unavailable`;
   - at most the place's configured number open in all, a dial past it answered 503 `temporarily_unavailable`;
   - a dial idle for 120 seconds closed. That is above interface 2's `MaxWait` of 50 seconds, so a long poll never idles a dial out.
-- **DIAL-4.** The server MUST close an instance's open dials when the instance ends, when its bot is gone, and when the workspace stops or is deleted. A dial never outlives the authority it was opened under.
+- **DIAL-4.** The server MUST close an instance's open dials when the instance ends, when its bot is gone or is unassigned from its host (BOT-2), and when the workspace stops or is deleted. A dial never outlives the authority it was opened under.
 
 ## Session tokens
 
@@ -225,7 +231,7 @@ Interface 3's errors reach the client so:
 - **LIMIT-1.** The server MUST limit, for each bot, the calls that reach a provider or an issuer: acquire, a write of files, a dial, and session tokens. A call past the limit MUST be answered 429 `temporarily_unavailable` with `Retry-After`, to that bot alone.
   - **What takes from it.** A call refused before a provider or an issuer is asked takes nothing, and no bot's calls take from another bot's. A read of the workspace (WS-2) takes nothing from it.
   - **Its size.** The limit is the server's to choose, and MUST leave room for a client's course: a renewal is one session tokens call and one write of files, and a reconnect one dial.
-- **LIMIT-2.** The server MUST limit, for each workload instance, every request it takes. The check comes right after the credential verifies against keys the server holds, and before anything else is read for it. A request past the limit is answered 429 `temporarily_unavailable` with `Retry-After`, refused, 404 and 401 requests among them. So a process that sends refused requests costs no one but itself.
+- **LIMIT-2.** The server MUST limit, for each workload instance, every request it takes; for a host instance, for each bot assigned to it, and once more for every request naming none of them, so the limits of one instance stay bounded (BOT-2). The check comes right after the credential verifies against keys the server holds, and before anything else is read for it. A request past the limit is answered 429 `temporarily_unavailable` with `Retry-After`, refused, 404 and 401 requests among them. So a process that sends refused requests costs no one but itself.
 - **LIMIT-3.** DIAL-3's bounds are limits too.
 - **REN-1.** A 429 or 503 carrying `Retry-After` MUST be waited at least that long, at most 60 seconds.
 
@@ -255,6 +261,7 @@ Interface 3's errors reach the client so:
 - **A request body that an added answer member asks for** is a release, as TOK-1's `TokensRequest` is (release 0.4.0).
   - **No earlier server is sent one.** A client sends it only to a server whose answer names that member.
   - **No earlier client loses a tool it had.** A tool answers `federated` only where its declaration names a `federated` credential, which no declaration before interface 1's release 0.2.0 does. A bot whose declaration names one waits, the model's token with its tools', until its client sends the subject, as TOK-1 states.
+- **`Garam-Bot`** is a release, 0.6.0, though BOT-2 requires it of some requests: it is required only with a host's credential, which a place issues only to a host of interface 9, so no client of an earlier release holds one. A single bot's request that carries no header is answered as before.
 - **CRED-2's single audience** is a tightening of release 0.4.0: a credential whose `aud` names the server's own audience with another is refused. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several.
 - **The wait for a view of the bot's tools** of WS-1, WS-2 and TOK-1 is a tightening of release 0.5.0: a server that answered such a bot no tools and its model token alone answers 503 `waiting_for_gateway` with `Retry-After`, which every client of an earlier release already waits on (REN-1).
 - **A new requirement of the server** that no conforming client relies on, a tightening, is a release, as FILE-1's refusal of a link at any component is (release 0.2.0). One a client must act on is a new version.

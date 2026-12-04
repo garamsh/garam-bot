@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ const (
 	CredentialKeyFile = "credential-key.pem"
 	// BotsFile holds the bots the place runs, which the server reads at each request.
 	BotsFile = "bots.json"
+	// HostsFile holds the host instances of interface 9 the place runs, each with the bots assigned it,
+	// which the server reads at each request (BOT-3).
+	HostsFile = "hosts.json"
 	// BindingsDir holds, for each token answered, the thumbprint of the key it is bound to.
 	BindingsDir = "bindings"
 	// StartedFile holds when the server started, in Unix seconds, for the fixture to issue a
@@ -71,6 +75,18 @@ const (
 
 // Bots are the bots the place runs, keyed by "<namespace>/<name>".
 type Bots map[string]Owner
+
+// Host is a host instance of interface 9: the namespace of its Bots, and those the place assigned it.
+type Host struct {
+	Namespace string   `json:"namespace"`
+	Bots      []string `json:"bots"`
+}
+
+// Hosts are the host instances the place runs, by their id.
+type Hosts map[string]Host
+
+// hostSubject prefixes the subject of a host instance's credential, before its id.
+const hostSubject = "host:"
 
 // server answers interface 6 from memory and from the files of its directory. It stands in for the
 // connector and for garam at once: it issues the place's credentials, holds its bots, and mints the
@@ -110,22 +126,25 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	if !bearer {
 		credential = ""
 	}
-	bot, err := s.verify(credential)
+	subject, err := s.verify(credential)
 	if err != nil {
 		refuse(w, http.StatusUnauthorized, v1alpha1.ErrorBody{Error: v1alpha1.CodeInvalidCredential})
 		return
 	}
-	bots, err := readBots(s.dir)
-	if err != nil {
+	bot, err := s.botOf(subject, r.Header.Values(v1alpha1.HeaderBot))
+	var unknown unknownBot
+	switch {
+	case errors.As(err, &unknown):
+		refuse(w, http.StatusForbidden, v1alpha1.ErrorBody{Error: v1alpha1.CodeUnknownBot, Description: string(unknown)})
+		return
+	case err != nil:
 		refuse(w, http.StatusServiceUnavailable, v1alpha1.ErrorBody{Error: v1alpha1.CodeTemporarilyUnavailable})
 		return
 	}
-	if bots[bot] != OwnerGaram {
-		refuse(w, http.StatusForbidden, v1alpha1.ErrorBody{Error: v1alpha1.CodeUnknownBot})
-		return
-	}
+	// A credential is spent for the bot it obtained a token for: a host's serves each of its bots once
+	// (CRED-3, BOT-3).
 	digest := sha256.Sum256([]byte(credential))
-	spentKey := hex.EncodeToString(digest[:])
+	spentKey := hex.EncodeToString(digest[:]) + "/" + bot
 	w.Header().Set(v1alpha1.HeaderNonce, s.nonce)
 	proofs := r.Header.Values(v1alpha1.HeaderProof)
 	if len(proofs) == 0 {
@@ -171,11 +190,48 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// unknownBot is why a request names no bot the place runs under a garam identity (BOT-1, BOT-3).
+type unknownBot string
+
+func (u unknownBot) Error() string { return string(u) }
+
+// botOf resolves the bot, "<namespace>/<name>", a request is for, from the credential's subject, what
+// the place runs and the Garam-Bot header named: a single bot's credential names its bot, and the
+// header, where given, names it; a host's request names one bot the place assigned it (BOT-1, BOT-3).
+func (s *server) botOf(subject string, named []string) (string, error) {
+	if len(named) > 1 {
+		return "", unknownBot("Garam-Bot is given more than once")
+	}
+	header := strings.Join(named, "")
+	bot := subject
+	if id, ok := strings.CutPrefix(subject, hostSubject); ok {
+		hosts, err := readHosts(s.dir)
+		if err != nil {
+			return "", err
+		}
+		h, ok := hosts[id]
+		if !ok || !slices.Contains(h.Bots, header) {
+			return "", unknownBot("a host's request names in Garam-Bot no bot the place assigned it")
+		}
+		bot = h.Namespace + "/" + header
+	} else if _, name, _ := strings.Cut(subject, "/"); len(named) == 1 && header != name {
+		return "", unknownBot("Garam-Bot names another bot than the credential's")
+	}
+	bots, err := readBots(s.dir)
+	if err != nil {
+		return "", err
+	}
+	if bots[bot] != OwnerGaram {
+		return "", unknownBot("the place runs no such bot under a garam identity")
+	}
+	return bot, nil
+}
+
 func (s *server) askNonce(w http.ResponseWriter) {
 	refuse(w, http.StatusBadRequest, v1alpha1.ErrorBody{Error: v1alpha1.CodeUseDPoPNonce, HTU: s.baseURL + TokenEndpoint})
 }
 
-// verify answers the bot a credential names, "<namespace>/<name>", where it is one the server signed
+// verify answers the bot a credential names, "<namespace>/<name>", or the host, "host:<id>", where it is one the server signed
 // for its audience since it started, lives an hour at most, and has not expired.
 func (s *server) verify(credential string) (string, error) {
 	token, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256})
@@ -192,7 +248,7 @@ func (s *server) verify(credential string) (string, error) {
 	switch {
 	case len(claims.Audience) != 1:
 		return "", errors.New("the credential names more than one audience")
-	case claims.Expiry == nil || claims.IssuedAt == nil || !strings.Contains(claims.Subject, "/"):
+	case claims.Expiry == nil || claims.IssuedAt == nil || !strings.Contains(claims.Subject, "/") && !strings.HasPrefix(claims.Subject, hostSubject):
 		return "", errors.New("the credential names no bot, or no exp or iat")
 	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > maxCredentialLife:
 		return "", errors.New("the credential lives longer than an hour")
@@ -282,6 +338,21 @@ func readBots(dir string) (Bots, error) {
 		return nil, fmt.Errorf("%s: %w", BotsFile, err)
 	}
 	return bots, nil
+}
+
+func readHosts(dir string) (Hosts, error) {
+	read, err := os.ReadFile(filepath.Join(dir, HostsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return Hosts{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	hosts := Hosts{}
+	if err := json.Unmarshal(read, &hosts); err != nil {
+		return nil, fmt.Errorf("%s: %w", HostsFile, err)
+	}
+	return hosts, nil
 }
 
 func refuse(w http.ResponseWriter, status int, body v1alpha1.ErrorBody) {

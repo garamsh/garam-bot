@@ -51,7 +51,9 @@ const usage = `usage: workspace-access-reference --dir DIR <subcommand> [argumen
   bot NAMESPACE NAME [--attachment A]... [--unsupported A]... [--tool T]... [--federated-tool T=AUDIENCE]... [--unavailable-tool T]...
   remake NAMESPACE NAME
   remove NAMESPACE NAME
-  instance NAMESPACE NAME | instance --no-bot
+  instance NAMESPACE NAME | instance --no-bot | instance --host NAMESPACE
+  assign INSTANCE NAME
+  unassign INSTANCE NAME
   restart INSTANCE
   end INSTANCE
   workspace UID ATTACHMENT --stopped|--failed|--pending|--deleting|--running
