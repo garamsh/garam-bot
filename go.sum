@@ -32,8 +32,8 @@ github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S
 github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
 github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
 github.com/fxamacker/cbor/v2 v2.9.0/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/garamsh/garam-bot/api v0.10.0 h1:JuEmptmHfN1Y+aCR6IJBt5F/tJkoGBUrgoyezRkjV24=
-github.com/garamsh/garam-bot/api v0.10.0/go.mod h1:Ggk2Oar0k14cNbPLi3ER6n/TULK/4rKfEAyFTiP4WX8=
+github.com/garamsh/garam-bot/api v0.11.0 h1:xUnZk00Fa/8bYbUkxahZ4HnnvbnhMJNA6FPR0tgQX+M=
+github.com/garamsh/garam-bot/api v0.11.0/go.mod h1:t4Jb1KTh56MwZWr48m52HtvasRx2Z6NjOnxaxl4Yors=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a h1:6xlR0aek8OYE6mEWO8CtbRWfssbOjZuDQxVnTVd34WE=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a/go.mod h1:weQo9k6m2qn5apvT7JKHyWnZmTzvjJh3DJmQur7C4sM=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=

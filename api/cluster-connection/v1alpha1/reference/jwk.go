@@ -71,7 +71,7 @@ func parsePublicJWK(raw json.RawMessage) (publicKey, error) {
 	return publicKey{id: id, key: key}, nil
 }
 
-func thumbprint(key *rsa.PublicKey) (keyID, error) {
+func thumbprint(key crypto.PublicKey) (keyID, error) {
 	sum, err := (&jose.JSONWebKey{Key: key}).Thumbprint(crypto.SHA256)
 	if err != nil {
 		return "", fmt.Errorf("compute a thumbprint: %w", err)

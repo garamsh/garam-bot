@@ -325,7 +325,7 @@ func TestRun_DeletesAnOrphanOnATombstoneItReadsAfterTheFullSet(t *testing.T) {
 		if served.CompareAndSwap(false, true) {
 			<-reported
 			writeJSON(t, w, map[string]any{"cursor": "c.after-tombstone", "changes": []any{
-				map[string]any{"op": "delete", "id": "pool-deleted", "generation": 3},
+				map[string]any{"op": "delete", "id": "pool-deleted", memberGeneration: 3},
 			}})
 			return true
 		}
@@ -500,7 +500,7 @@ func injectChange(t *testing.T, id string, generation int64, object map[string]a
 		encoded, err := json.Marshal(object)
 		require.NoError(t, err)
 		got["changes"] = append(got["changes"].([]any),
-			map[string]any{"op": "apply", "id": id, "generation": generation, "object": json.RawMessage(encoded)})
+			map[string]any{"op": "apply", "id": id, memberGeneration: generation, "object": json.RawMessage(encoded)})
 		writeJSON(t, w, got)
 		return true
 	}

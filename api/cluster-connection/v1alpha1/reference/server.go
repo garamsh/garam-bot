@@ -57,6 +57,7 @@ type Server struct {
 	declarations       map[string]*declaration
 	// seenJTI holds each verified jti, by audience, until its exp.
 	seenJTI  map[string]time.Time
+	nonces   nonces
 	throttle map[string]window
 }
 
@@ -190,20 +191,30 @@ func (s *Server) authenticate(r *http.Request) (*cluster, error) {
 	if !ok || bearer == "" {
 		return nil, unauthorized
 	}
-	now := s.cfg.Now()
-	token, ok := s.accessTokens[digestOf(bearer)]
-	if !ok || !now.Before(token.expires) {
-		return nil, unauthorized
-	}
-	c, ok := s.clusters[token.cluster]
+	c, ok := s.holderOf(bearer)
 	if !ok {
 		return nil, unauthorized
 	}
-	if _, ok := c.liveKeys(now)[token.key]; !ok {
-		return nil, unauthorized
-	}
-	c.lastContactAt = now
+	c.lastContactAt = s.cfg.Now()
 	return c, nil
+}
+
+// holderOf answers the record value is a live access token of: the token, the record and the key it
+// was exchanged under are all live (AUTH-2). The caller holds s.mu.
+func (s *Server) holderOf(value string) (*cluster, bool) {
+	now := s.cfg.Now()
+	token, ok := s.accessTokens[digestOf(value)]
+	if !ok || !now.Before(token.expires) {
+		return nil, false
+	}
+	c, ok := s.clusters[token.cluster]
+	if !ok {
+		return nil, false
+	}
+	if _, ok := c.liveKeys(now)[token.key]; !ok {
+		return nil, false
+	}
+	return c, true
 }
 
 // authenticateFirst refuses a request with no live token before anything else of it is read, so every
@@ -217,16 +228,21 @@ func (s *Server) authenticateFirst(r *http.Request) error {
 
 // replayed records a verified jti for audience, answering whether it was seen before. The caller holds s.mu.
 func (s *Server) replayed(audience string, claims signedClaims) bool {
+	return s.spent(audience+" "+claims.ID, claims.Expiry.Time())
+}
+
+// spent records key until the given time, answering whether it was recorded before. The caller holds
+// s.mu.
+func (s *Server) spent(key string, until time.Time) bool {
 	now := s.cfg.Now()
 	for k, exp := range s.seenJTI {
 		if now.After(exp) {
 			delete(s.seenJTI, k)
 		}
 	}
-	key := audience + " " + claims.ID
 	if _, ok := s.seenJTI[key]; ok {
 		return true
 	}
-	s.seenJTI[key] = claims.Expiry.Time()
+	s.seenJTI[key] = until
 	return false
 }
