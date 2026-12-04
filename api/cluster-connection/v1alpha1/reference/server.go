@@ -43,7 +43,7 @@ type Config struct {
 	Log    *slog.Logger
 }
 
-// GRN names a cluster record, grn:<org>/iam/cluster/<id>.
+// GRN names a cluster record, grn:<org>/iam/instance/<id> as garam names it.
 type GRN string
 
 // Server holds every cluster record in memory, behind one lock.
@@ -157,7 +157,7 @@ func (s *Server) newCluster() (*cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	grn := GRN(fmt.Sprintf("grn:%s/iam/cluster/%s", org, id))
+	grn := GRN(fmt.Sprintf("grn:%s/iam/instance/%s", org, id))
 	c := &cluster{
 		grn: grn, keys: map[keyID]*recordKey{}, held: map[keyID]bool{}, purgedThrough: -1, wake: make(chan struct{}),
 	}

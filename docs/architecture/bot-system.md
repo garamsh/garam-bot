@@ -410,7 +410,6 @@ A key made in code from a template that names it in no document or script is out
 
 ## Open questions
 
-- **The place record's GRN.** Whether garam widens `grn:<org>/iam/cluster/<id>` with a kind or takes a new type for every place is garam's, in 5.1.
 - **A place-declared bot's identity.** Whether a bot declared at its place gets a garam identity is open with garam: garam#2049 leaves it out of scope, and garam-bot-operator `connector.md` keeps it open. Until garam decides, such a bot has no garam token, no messages from garam and no `garam` tool mode.
 - **Who presents garam's bound tool tokens.** The bot's process itself, or the place's tool proxy asking it to sign each proof, is settled with B6. G6's proxy answers the `garam` mode `unsupported` and holds no garam key (ADR 0045). The key does not leave the bot's process either way. A place's model gateway presents none: it issues its own token (ADR 0044).
 - **The bot's memory.** Whether the memory store ADR 0040 keeps becomes the bot-memory interface, and where it lives at each place, is not decided.

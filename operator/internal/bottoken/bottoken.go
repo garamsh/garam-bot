@@ -20,12 +20,13 @@ func (b Bot) String() string { return b.Namespace + "/" + b.Name }
 // GRN is a bot's garam GRN, grn:<org>/iam/bot/<declaration id>.
 type GRN string
 
-// BotGRN is the GRN of the bot declared by id in the organization of the cluster record.
+// BotGRN is the GRN of the bot declared by id in the organization of the cluster record, whose GRN is
+// grn:<org>/iam/<type>/<id> and is read for its organization alone.
 func BotGRN(record, id string) (GRN, error) {
 	rest, ok := strings.CutPrefix(record, "grn:")
-	org, kind, found := strings.Cut(rest, "/")
-	if !ok || !found || org == "" || !strings.HasPrefix(kind, "iam/cluster/") {
-		return "", fmt.Errorf("the record %q is not a cluster GRN", record)
+	org, resource, found := strings.Cut(rest, "/")
+	if !ok || !found || org == "" || !strings.HasPrefix(resource, "iam/") {
+		return "", fmt.Errorf("the record %q is not a record GRN", record)
 	}
 	return GRN("grn:" + org + "/iam/bot/" + id), nil
 }

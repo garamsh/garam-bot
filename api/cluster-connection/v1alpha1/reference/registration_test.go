@@ -26,7 +26,7 @@ func TestRegister_AcceptsFreshToken(t *testing.T) {
 	assert.Equal(t, string(grn), body["cluster"])
 	assert.Equal(t, string(grn), body["clientId"])
 	assert.Equal(t, h.base+"/oauth/token", body["tokenUrl"])
-	assert.Regexp(t, `^grn:[^/]+/iam/cluster/[^/]+$`, body["cluster"])
+	assert.Regexp(t, `^grn:[^/]+/iam/instance/[^/]+$`, body["cluster"])
 	// The bound key is live: an exchange under it succeeds and its token reaches a route.
 	bearer := h.exchange(grn, key)
 	assert.Equal(t, http.StatusOK, h.poll(bearer, "", 0).status)

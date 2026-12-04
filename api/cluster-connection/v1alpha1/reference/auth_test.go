@@ -176,7 +176,7 @@ func TestExchange_RefusesAssertionThatDoesNotHold(t *testing.T) {
 		"another audience": func() string { return signed(t, key, key, "JWT", h.claims(grn, h.base+"/elsewhere")) },
 		"another issuer": func() string {
 			c := h.claims(grn, tokenURL)
-			c["iss"] = "grn:reference/iam/cluster/other"
+			c["iss"] = "grn:reference/iam/instance/other"
 			return signed(t, key, key, "JWT", c)
 		},
 		"expired": func() string {
