@@ -43,14 +43,22 @@ type fleet struct {
 	gate   *gate
 	roots  *x509.CertPool
 	proxy  *proxyDouble
+	// orchLeaf is the certificate the fake presents.
+	orchLeaf *x509.Certificate
 }
 
 func newFleet(t *testing.T) *fleet {
 	t.Helper()
-	server := machineapifake.Start(t, machineapifake.Options{Zone: zone, Latency: 50 * time.Millisecond, Exec: conformanceImage})
+	server := machineapifake.Start(t, machineapifake.Options{
+		Zone: zone, Latency: 50 * time.Millisecond, Exec: conformanceImage,
+		AliasDomains: map[string][]string{callerName: {"alias.test"}},
+	})
 	u, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	f := &fleet{t: t, server: server, gate: newGate(t, u.Host), roots: serverRoots(t, u.Host)}
+	orchLeaf := serverCertificate(t, u.Host)
+	roots := x509.NewCertPool()
+	roots.AddCert(orchLeaf)
+	f := &fleet{t: t, server: server, gate: newGate(t, u.Host), roots: roots, orchLeaf: orchLeaf}
 	f.proxy = newProxyDouble(t, server.Client(callerName))
 
 	return f
@@ -157,16 +165,14 @@ func (s *memoryStore) stored() naruworkspace.Credential {
 	return s.cred
 }
 
-// serverRoots trusts the certificate the server at addr presents, read once: the fake's own.
-func serverRoots(t *testing.T, addr string) *x509.CertPool {
+// serverCertificate is the certificate the server at addr presents, read once: the fake's own.
+func serverCertificate(t *testing.T, addr string) *x509.Certificate {
 	t.Helper()
 	conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // reads the test server's certificate to trust it
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
-	roots := x509.NewCertPool()
-	roots.AddCert(conn.ConnectionState().PeerCertificates[0])
 
-	return roots
+	return conn.ConnectionState().PeerCertificates[0]
 }
 
 // gate forwards TCP to the fake, and while closed drops every connection and takes none, so a test
@@ -236,13 +242,26 @@ func (g *gate) open() {
 	g.closed = false
 }
 
-// proxyDouble stands in for naru-proxy: it terminates TLS with a certificate for *.<zone> and, for
-// an SNI that is the stable name of the tcp service of a running Machine of the caller, echoes what it is sent, as the
-// conformance image does on its port. Any other SNI is closed.
+// proxyDouble stands in for naru-proxy: it terminates TLS with a certificate for *.<zone>, or the
+// alias's own, and, for an SNI that is the stable name of the tcp service of a running Machine of
+// the caller or an alias of one, echoes what it is sent, as the conformance image does on its port.
+// Any other SNI is closed.
 type proxyDouble struct {
 	addr   string
 	roots  *x509.CertPool
 	caller *machineapi.Client
+	leaf   *x509.Certificate
+
+	mu        sync.Mutex
+	aliasName string
+	aliasPair *tls.Certificate
+}
+
+// serveAlias gives the double the pair it serves hostname with.
+func (p *proxyDouble) serveAlias(hostname string, pair *tls.Certificate) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.aliasName, p.aliasPair = hostname, pair
 }
 
 func newProxyDouble(t *testing.T, caller *machineapi.Client) *proxyDouble {
@@ -261,13 +280,22 @@ func newProxyDouble(t *testing.T, caller *machineapi.Client) *proxyDouble {
 	require.NoError(t, err)
 	roots := x509.NewCertPool()
 	roots.AddCert(leaf)
+	p := &proxyDouble{roots: roots, caller: caller, leaf: leaf}
+	zonePair := &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
 	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}},
-		MinVersion:   tls.VersionTLS12,
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.aliasPair != nil && hello.ServerName == p.aliasName {
+				return p.aliasPair, nil
+			}
+			return zonePair, nil
+		},
+		MinVersion: tls.VersionTLS12,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
-	p := &proxyDouble{addr: l.Addr().String(), roots: roots, caller: caller}
+	p.addr = l.Addr().String()
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -293,15 +321,20 @@ func (p *proxyDouble) serve(c net.Conn) {
 	_, _ = io.Copy(conn, conn)
 }
 
-// routes reports whether sni is m-<service>--<id>.<zone> of a running Machine's tcp service.
+// routes reports whether sni is m-<service>--<id>.<zone> of a running Machine's tcp service, or an
+// alias of a running Machine.
 func (p *proxyDouble) routes(sni string) bool {
 	list, err := p.caller.Machines(context.Background())
 	if err != nil {
 		return false
 	}
+	alias, aliasErr := p.caller.Alias(context.Background(), sni)
 	for _, m := range list.Machines {
 		if m.Status.Phase != machineapi.PhaseRunning {
 			continue
+		}
+		if aliasErr == nil && alias.Machine == m.Name {
+			return true
 		}
 		if slices.ContainsFunc(m.Spec.Services, func(s machineapi.Service) bool {
 			return s.Protocol == machineapi.ServiceTCP && sni == machineapi.StableName(m.ID, s.Name, zone)

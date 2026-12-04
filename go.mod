@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/garamsh/garam-bot/api v0.11.0
-	github.com/garamsh/naru/lib/machineapi v0.0.0-20261128043113-fd356f26c62a
+	github.com/garamsh/naru/lib/machineapi v0.0.0-20261204231715-2307b7df5640
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/moby/moby/api v1.57.0

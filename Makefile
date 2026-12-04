@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-hosting conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production
+.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-hosting conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -587,6 +587,18 @@ proto-breaking:
 conformance-workspace:
 	@test -n "$(ENDPOINT)" || { echo "$@: set ENDPOINT=unix://<absolute path>.sock"; exit 1; }
 	cd api && WORKSPACE_PROVIDER_ENDPOINT="$(ENDPOINT)" go test ./workspace/v1alpha1/workspacewire -run '^TestConformance$$' -v -count=1
+
+# The naru Machine provider against a real naru fleet: its lifecycle check and
+# interface 3's suite, from the NARU_LIVE_* environment that
+# pkg/naruworkspace/README.md names. Without it the run skips and says so. It is
+# not one of `make ci`'s checks, since it needs a fleet.
+conformance-naru-live:
+	@dir=$$(mktemp -d) || exit $$?; trap 'rm -r -- "$${dir:?}"' EXIT; \
+	{ go test ./pkg/naruworkspace/ -run '^TestLive$$' -v -count=1 -timeout 90m 2>&1; echo $$? >"$$dir/status"; } | tee "$$dir/log"; \
+	echo "$@: the cases of go test -run '^TestLive$$' ./pkg/naruworkspace/:" \
+		"$$(grep -c '^ *--- PASS' "$$dir/log") passed, $$(grep -c '^ *--- FAIL' "$$dir/log") failed," \
+		"$$(grep -c '^ *--- SKIP' "$$dir/log") skipped"; \
+	exit $$(cat "$$dir/status")
 
 # Regenerates the interface packages' deep-copy methods and
 # CustomResourceDefinitions from their Go types, then fails where that moved a
