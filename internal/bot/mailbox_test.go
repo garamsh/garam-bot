@@ -769,8 +769,11 @@ func TestMailbox_ReachesGaramThroughTheProxyTheEnvironmentNames(t *testing.T) {
 		mu.Unlock()
 		upstream, err := net.Dial("tcp", g.server.Listener.Addr().String())
 		require.NoError(t, err)
-		w.WriteHeader(http.StatusOK)
 		client, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err)
+		// Answered after the hijack: before it, the server's own read of the connection can take the
+		// first byte of the TLS handshake the answer invites.
+		_, err = io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n")
 		require.NoError(t, err)
 		go func() { _, _ = io.Copy(upstream, client); _ = upstream.Close() }()
 		go func() { _, _ = io.Copy(client, upstream); _ = client.Close() }()
