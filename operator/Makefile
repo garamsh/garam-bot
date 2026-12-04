@@ -209,6 +209,29 @@ conformance-model-gateway-place conformance-model-gateway-model conformance-mode
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
 
+# Interface 6's server suite (api/bot-token/v1alpha1/conformance.md) against the connector's
+# internal/bottoken, served by test/bottoken over stand-ins for the API server's keys and Pods, the
+# applied Bots and garam. The harness is built under the e2e tag, and no release carries it. The skips
+# are the cases its fixture answers cannotModel.
+BOT_TOKEN_HARNESS ?= $(LOCALBIN)/bottoken-harness
+.PHONY: conformance-bot-token
+conformance-bot-token: ## Run interface 6's server suite against the connector's bot token service.
+	go build -tags e2e -o "$(BOT_TOKEN_HARNESS)" ./test/bottoken
+	@dir=$$(mktemp -d); status=0; \
+	"$(BOT_TOKEN_HARNESS)" --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
+	trap 'kill $$pid 2>/dev/null; rm -r -- "$${dir:?}"' EXIT; \
+	for _ in $$(seq 100); do [ -s "$$dir/ready" ] && break; sleep 0.1; done; \
+	[ -s "$$dir/ready" ] || { cat "$$dir/server.log" >&2; exit 1; }; \
+	cd $(CONFORMANCE_MODULE) || exit 1; \
+	CONFORMANCE_BASE_URL="$$(cat "$$dir/url")" CONFORMANCE_TRUST_FILE="$$dir/ca.pem" \
+	CONFORMANCE_FIXTURE="$(BOT_TOKEN_HARNESS) --dir $$dir" \
+		go test -tags=conformance ./bot-token/v1alpha1/conformance/server/ -v -count=1 2>&1 | tee "$$dir/log" || status=$$?; \
+	passed=$$(grep -c '^    --- PASS' "$$dir/log"); \
+	echo "conformance-bot-token: interface 6's server suite, against internal/bottoken:" \
+		"$$passed passed, $$(grep -c '^    --- FAIL' "$$dir/log") failed, $$(grep -c '^    --- SKIP' "$$dir/log") skipped"; \
+	test "$$passed" -gt 0 || exit 1; \
+	exit $$status
+
 # How long `go test` may run the Kind suite, every phase included. Without it
 # go test's default of 10 minutes applies, and AfterSuite was killed past it
 # with all nine specs passed (#276). Sized from the slowest phases measured on
@@ -397,7 +420,7 @@ verify-build-context: ## Fail when .dockerignore leaves out a file Go source emb
 # it is the one step that needs the network, and a contributor who cannot reach
 # github.com cannot push what the rest of the set just cleared either.
 .PHONY: ci
-ci: verify-tidy lint-config lint fmt test build verify-build-context chart-check conformance-workspace-access conformance-model-gateway verify-pins ## Run the whole check set — module tidiness, lint, format, test, build, the image build context, the connector chart, interface 7's server suite against the connector, interface 5's against the model gateway, the action pins.
+ci: verify-tidy lint-config lint fmt test build verify-build-context chart-check conformance-bot-token conformance-workspace-access conformance-model-gateway verify-pins ## Run the whole check set — module tidiness, lint, format, test, build, the image build context, the connector chart, interface 6's and 7's server suites against the connector, interface 5's against the model gateway, the action pins.
 
 # The connector chart. Its crds/ are interface 1's CRDs, copied from the api module go.mod pins, so
 # `helm install --skip-crds` leaves them out; chart-check fails where the copies differ.

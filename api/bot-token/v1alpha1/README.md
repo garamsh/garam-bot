@@ -26,7 +26,7 @@ The package's constants are the schema's names: the path, the headers, `Garam-Bo
 | Implementation | Place | State |
 |---|---|---|
 | `reference` | none: it issues its own place credentials, holds its bots in memory and mints its own tokens | the reference implementation, built, passing the server suite |
-| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite is not checked yet (`garam-bot#1409`); it serves no host of Bots (BOT-3) until `garam-bot#1357` |
+| `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite, checked by `make -C operator conformance-bot-token`, which skips the cases of a host; it serves no host of Bots (BOT-3) until `garam-bot#1357` |
 | the daemon | a PC or a naru host (ADR 0039) | second production implementation; to build |
 
 ## Transport
@@ -97,7 +97,7 @@ The package's constants are the schema's names: the path, the headers, `Garam-Bo
 
 - **A release of `v1alpha1` may add** a member of an answer, an error code, or a header the server reads where it is optional. A client ignores an answer member it does not know (T-2), and acts on the status of a code it does not know (T-3).
 - **A new version is required** to remove or rename anything, change the path, make a request header required, or change what a status means or when a credential is spent. A new version is served at a new path, beside the earlier one while clients move.
-- **A new requirement of the server** that no conforming client relies on, a tightening, is a release. Release 0.2.0 is one: CRED-2 refuses a credential whose `aud` names the server's own audience with another. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several. Release 0.3.0 adds `Garam-Bot` (BOT-3): the header is required only with a host's credential, which no earlier client holds, and a single bot's request without it is answered as before.
+- **A new requirement of the server** that no conforming client relies on, a tightening, is a release. Release 0.2.0 is one: CRED-2 refuses a credential whose `aud` names the server's own audience with another. A Kubernetes TokenRequest asked for the server's audience alone gives exactly that, so no conforming client relies on a credential of several. Release 0.3.0 adds `Garam-Bot` (BOT-3): the header is required only with a host's credential, which no earlier client holds, and a single bot's request without it is answered as before. Release 0.4.0 changes the conformance suite alone: a fixture may answer `cannotModel` to a subcommand it cannot do at its place, and the case that asked skips (`conformance.md` §The fixture).
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, and the `api/` module's tag moves with every release.
 - **A deprecated element** is marked so here and in its Go doc comment, stays in its version, and is removed only by a new version.
 - **The first stable version, `v1`,** needs two production implementations passing the suite: the cluster connector and the daemon.

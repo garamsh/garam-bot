@@ -479,7 +479,8 @@ func (p process) obtain(t *testing.T, credential string) answered {
 	return p.call(t, credential, p.proof(t, first.body.HTU, nonce))
 }
 
-// run runs one fixture subcommand, and answers what it printed.
+// run runs one fixture subcommand, and answers what it printed. A fixture that cannot model the
+// subcommand at its place prints {"cannotModel": <why>}, and the case skips with that reason.
 func run(t *testing.T, args ...string) []byte {
 	t.Helper()
 	command := exec.Command(fixture[0], append(append([]string(nil), fixture[1:]...), args...)...) //nolint:gosec
@@ -487,6 +488,12 @@ func run(t *testing.T, args ...string) []byte {
 	command.Stderr = &stderr
 	out, err := command.Output()
 	require.NoError(t, err, "fixture %v: %s", args, stderr.String())
+	var cannot struct {
+		CannotModel string `json:"cannotModel"`
+	}
+	if json.Unmarshal(out, &cannot) == nil && cannot.CannotModel != "" {
+		t.Skipf("the fixture cannot model %v: %s", args, cannot.CannotModel)
+	}
 	return out
 }
 
