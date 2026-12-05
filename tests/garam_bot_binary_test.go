@@ -144,7 +144,7 @@ func TestGaramBot_AFailedStartWritesItsReasonAsTheTerminationMessage(t *testing.
 		{name: "the control: a Bot starts and writes no message", bot: garamBotMira, botFlag: true},
 		{name: "a file that is not a Bot", bot: strings.Replace(garamBotMira, "Bot\n", "Agent\n", 1), botFlag: true,
 			want: "BotInvalid: "},
-		{name: "neither --bot-file nor --bots-dir", want: "BotInvalid: bot file invalid: neither --bot-file nor --bots-dir given"},
+		{name: "no source of Bots", want: "BotInvalid: bot file invalid: none of --bot-file, --bots-dir and --hosting-url given"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			directory := t.TempDir()
