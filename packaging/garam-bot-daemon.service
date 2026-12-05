@@ -1,0 +1,50 @@
+[Unit]
+Description=garam-bot daemon
+Documentation=https://github.com/garamsh/garam-bot/blob/dev/docs/operations/daemon-linux.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=garam-bot
+# The socket's directory and the socket are this group's, which admits a person to the daemon.
+Group=garam-bot-users
+# The engine's socket. A member of docker can act as root on the machine.
+SupplementaryGroups=docker
+# Set empty so that a line daemon.env leaves commented is no warning.
+Environment=DAEMON_WORKSPACE_FLAGS= DAEMON_EXTRA_FLAGS=
+EnvironmentFile=/etc/garam-bot/daemon.env
+ExecStart=/usr/lib/garam-bot/daemon-start --declarations-dir=/etc/garam-bot/declarations --bindings-dir=/etc/garam-bot/bindings $DAEMON_WORKSPACE_FLAGS $DAEMON_EXTRA_FLAGS
+Restart=on-failure
+RestartSec=5
+
+StateDirectory=garam-bot-daemon
+StateDirectoryMode=0700
+RuntimeDirectory=garam-bot-daemon
+RuntimeDirectoryMode=0710
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

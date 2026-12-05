@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-workspace-access-reference conformance-workspace-access-production conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
+.PHONY: packages test-packages local-images lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-workspace-access-reference conformance-workspace-access-production conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -644,3 +644,60 @@ generate:
 
 hooks:
 	@lefthook install
+
+# The .deb and .rpm of `garam-bot daemon` (packaging/nfpm.yaml), built into
+# dist/packages/ and uploaded nowhere (docs/operations/daemon-linux.md). The
+# version counts the commits behind HEAD, so a later build upgrades an earlier
+# one. The PM moves the nfpm pin and the two test images' digests; nothing
+# proposes their bumps.
+PACKAGE_VERSION ?= 0.0.0+$(shell git rev-list --count HEAD).$(shell git rev-parse --short=12 HEAD)
+PACKAGE_DIR = dist/packages
+NFPM = go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+
+packages:
+	rm -rf $(PACKAGE_DIR)
+	mkdir -p $(PACKAGE_DIR)
+	CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath -ldflags="-s -w" -o $(PACKAGE_DIR)/garam-bot ./cmd/garam-bot
+	@arch=$$(go env GOARCH) && for format in deb rpm; do \
+		VERSION='$(PACKAGE_VERSION)' ARCH=$$arch $(NFPM) package --config packaging/nfpm.yaml --packager $$format --target $(PACKAGE_DIR)/ || exit $$?; \
+	done
+	@ls -l $(PACKAGE_DIR)/*.deb $(PACKAGE_DIR)/*.rpm
+
+# Installs each package in a container booted with systemd and runs
+# packaging/test/install.sh there. The container is privileged, which systemd
+# needs, and is removed afterwards. It is not part of `make ci`: it pulls two
+# images and their packages.
+DEBIAN_TEST_IMAGE = debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FEDORA_TEST_IMAGE = fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+DEBIAN_TEST_SETUP = apt-get update -q && apt-get install -y -q --no-install-recommends systemd curl && exec /lib/systemd/systemd
+FEDORA_TEST_SETUP = dnf install -y -q systemd curl util-linux && exec /usr/lib/systemd/systemd
+
+# install_test <image> <setup> <package suffix>
+install_test = set -e; \
+	package=$$(cd $(PACKAGE_DIR) && ls *.$(3)); \
+	container=$$(docker run -d --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -e container=docker \
+		-v '$(CURDIR)/$(PACKAGE_DIR):/packages:ro' -v '$(CURDIR)/packaging/test:/test:ro' $(1) sh -c '$(2)'); \
+	trap 'docker rm -f -v $$container >/dev/null' EXIT; \
+	for _ in $$(seq 180); do \
+		state=$$(docker exec $$container systemctl is-system-running 2>/dev/null || true); \
+		case $$state in running|degraded) break ;; esac; \
+		test "$$(docker inspect --format '{{.State.Running}}' $$container)" = true || { docker logs $$container; exit 1; }; \
+		sleep 2; \
+	done; \
+	docker exec $$container /test/install.sh "/packages/$$package"
+
+test-packages: packages
+	@$(call install_test,$(DEBIAN_TEST_IMAGE),$(DEBIAN_TEST_SETUP),deb)
+	@$(call install_test,$(FEDORA_TEST_IMAGE),$(FEDORA_TEST_SETUP),rpm)
+
+# Builds the images on this machine's engine (build-images) and prints the line
+# of /etc/garam-bot/daemon.env that names them. Both are named by digest, as
+# interface 3 requires, which an image that was never pushed has only on
+# Docker's containerd image store.
+local-images: build-images
+	@digest() { ref=$$(docker image inspect --format '{{join .RepoDigests "\n"}}' $$1:$(REVISION) | head -n 1); \
+		test -n "$$ref" || { echo "local-images: $$1:$(REVISION) has no digest; Docker needs its containerd image store (docs/operations/daemon-linux.md)" >&2; return 1; }; \
+		echo "$$ref"; }; \
+	helper=$$(digest garam-bot-workspacefile) && harness=$$(digest garam-bot-claude-code) && \
+	echo "Put this line in /etc/garam-bot/daemon.env:" && \
+	echo "DAEMON_WORKSPACE_FLAGS=\"--container-host=unix:///run/docker.sock --workspace-helper-image=$$helper --workspace-image=claude-code=$$harness\""
