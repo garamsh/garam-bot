@@ -51,7 +51,27 @@ func Cases() []Case {
 			Requirement: "TOOL-2", Name: "tool requests verify each server against its trust file's roots alone, read again when it changes",
 			run: toolTrust,
 		},
+		{Requirement: "SVC-2", Name: "a session names only services info presents", run: servicesPresented},
 	}
+}
+
+func servicesPresented(t *testing.T, s *Subject) {
+	t.Cleanup(func() { _, _ = s.send(context.Background(), s.Token, http.MethodDelete, "sessions/services", nil) })
+	var i v1alpha1.Info
+	r := s.call(t, http.MethodGet, "info", nil)
+	r.want(t, "GET info", http.StatusOK, "")
+	r.decode(t, "GET info", &i)
+	spec := s.spec("services")
+	spec.Services = []v1alpha1.Service{{
+		Name: v1alpha1.ServiceCodehub, URL: "https://codehub.conformance.invalid",
+		TokenFile: v1alpha1.ServiceTokenDir + v1alpha1.ServiceCodehub + "/token",
+	}}
+	if slices.Contains(i.Services, v1alpha1.ServiceCodehub) {
+		s.call(t, http.MethodPut, "sessions/services", spec).want(t, "PUT codehub, which info presents", http.StatusCreated, "")
+		return
+	}
+	s.call(t, http.MethodPut, "sessions/services", spec).want(t, "PUT codehub, which info does not present", http.StatusBadRequest, v1alpha1.CodeInvalid)
+	s.call(t, http.MethodPut, "sessions/services", s.spec("services")).want(t, "PUT no service", http.StatusCreated, "") // control
 }
 
 // modelCalls runs two tasks, the token file rewritten between them with a token for another bot, so

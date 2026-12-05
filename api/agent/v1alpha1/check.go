@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 )
 
 var (
@@ -38,8 +39,43 @@ func CheckSession(id string, spec SessionSpec) error {
 			return err
 		}
 	}
+	if err := checkServices(spec.Services); err != nil {
+		return err
+	}
 	if spec.WorkingDir != "" && !absolute(spec.WorkingDir) {
 		return fmt.Errorf("workingDir %q is not an absolute, clean path", spec.WorkingDir)
+	}
+
+	return nil
+}
+
+// CheckPresented returns an error naming the first service of spec that is not among presented, the
+// services an adapter answers in Info.Services (SVC-2), nil when every one is.
+func CheckPresented(spec SessionSpec, presented []string) error {
+	for _, s := range spec.Services {
+		if !slices.Contains(presented, s.Name) {
+			return fmt.Errorf("service %q is not one this adapter presents", s.Name)
+		}
+	}
+
+	return nil
+}
+
+// checkServices holds each service to a name of the release, named once, an https URL and an
+// absolute token file (SES-1).
+func checkServices(services []Service) error {
+	names := map[string]bool{}
+	for _, s := range services {
+		if !slices.Contains(ServiceNames, s.Name) || names[s.Name] {
+			return fmt.Errorf("service name %q is not one of %v, or is repeated", s.Name, ServiceNames)
+		}
+		names[s.Name] = true
+		if u, err := url.Parse(s.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("service %s URL %q is not an absolute https URL", s.Name, s.URL)
+		}
+		if !absolute(s.TokenFile) {
+			return fmt.Errorf("service %s tokenFile %q is not an absolute, clean path", s.Name, s.TokenFile)
+		}
 	}
 
 	return nil

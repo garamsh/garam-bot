@@ -168,6 +168,10 @@ components:
         harness: { type: string, description: "The name a Bot's spec.agent.harness names, such as claude-code or codex." }
         version: { type: string, description: "The harness's own version." }
         specRelease: { type: string, description: "The release of this version the adapter implements." }
+        services:
+          type: array
+          items: { type: string }
+          description: The services the adapter presents to its harness, and the only ones a session may name (SVC-2). Added in release 0.5.0.
     SessionSpec:
       type: object
       required: [bot, model]
@@ -180,6 +184,10 @@ components:
           items: { $ref: "#/components/schemas/Tool" }
           description: The MCP servers the harness reaches, and the only ones (TOOL-1).
         workingDir: { type: string, description: "Where the harness works, the workspace's data volume when empty." }
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/Service" }
+          description: The services the harness reaches with its own client and a token file (SVC-1). Added in release 0.5.0.
     Bot:
       type: object
       required: [name]
@@ -203,6 +211,14 @@ components:
         url: { type: string }
         tokenFile: { type: string, description: "The workspace file holding the short-lived bearer token the server takes." }
         trustFile: { type: string, description: "The workspace file holding the PEM roots the server's certificate is verified against (TOOL-2). Added in release 0.3.0." }
+    Service:
+      type: object
+      required: [name, url, tokenFile]
+      description: A service the harness reaches directly with its own client, not as an MCP server (SVC-1). Added in release 0.5.0.
+      properties:
+        name: { type: string, enum: [codehub], description: "The service, which says how the adapter presents it (SVC-1)." }
+        url: { type: string, description: "The service's https base URL." }
+        tokenFile: { type: string, description: "The workspace file holding the short-lived bearer token the service takes (CRED-1)." }
     SessionState:
       type: string
       enum: [idle, working, unknown]

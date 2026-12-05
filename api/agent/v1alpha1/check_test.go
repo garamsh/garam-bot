@@ -17,8 +17,26 @@ func valid() v1alpha1.SessionSpec {
 	}
 }
 
+func codehub() v1alpha1.Service {
+	return v1alpha1.Service{
+		Name: v1alpha1.ServiceCodehub, URL: "https://codehub.example",
+		TokenFile: v1alpha1.ServiceTokenDir + v1alpha1.ServiceCodehub + "/token",
+	}
+}
+
+func TestCheckPresented_SVC2(t *testing.T) {
+	spec := valid()
+	spec.Services = []v1alpha1.Service{codehub()}
+	require.NoError(t, v1alpha1.CheckPresented(spec, []string{v1alpha1.ServiceCodehub}), "control: a presented service")
+	require.NoError(t, v1alpha1.CheckPresented(valid(), nil), "control: no service named")
+	assert.Error(t, v1alpha1.CheckPresented(spec, nil), "a service the adapter does not present")
+}
+
 func TestCheckSession_SES1(t *testing.T) {
 	require.NoError(t, v1alpha1.CheckSession("s", valid())) // control
+	served := valid()
+	served.Services = []v1alpha1.Service{codehub()}
+	require.NoError(t, v1alpha1.CheckSession("s", served), "control: codehub")
 	trusted := valid()
 	trusted.Model.TrustFile = "/run/garam-bot/model/trust.pem"
 	trusted.Tools[0].URL, trusted.Tools[0].TrustFile = "https://tools.example/memory", "/run/garam-bot/tools/memory/trust.pem"
@@ -55,6 +73,19 @@ func TestCheckSession_SES1(t *testing.T) {
 		"a tool without a name":      func(s *v1alpha1.SessionSpec) { s.Tools[0].Name = "" },
 		"a tool repeated":            func(s *v1alpha1.SessionSpec) { s.Tools = append(s.Tools, s.Tools[0]) },
 		"a relative working dir":     func(s *v1alpha1.SessionSpec) { s.WorkingDir = "work" },
+		"a service of no name in the release": func(s *v1alpha1.SessionSpec) {
+			s.Services = []v1alpha1.Service{codehub()}
+			s.Services[0].Name = "gitea"
+		},
+		"a service repeated": func(s *v1alpha1.SessionSpec) { s.Services = []v1alpha1.Service{codehub(), codehub()} },
+		"a service URL of http": func(s *v1alpha1.SessionSpec) {
+			s.Services = []v1alpha1.Service{codehub()}
+			s.Services[0].URL = "http://codehub.example"
+		},
+		"a relative service token file": func(s *v1alpha1.SessionSpec) {
+			s.Services = []v1alpha1.Service{codehub()}
+			s.Services[0].TokenFile = "token"
+		},
 	} {
 		spec := valid()
 		change(&spec)

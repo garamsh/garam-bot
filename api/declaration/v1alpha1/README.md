@@ -9,6 +9,7 @@ The normative specification of garam-bot's interface 1, the declaration spec, at
 - Ownership marker
 - Secret references
 - Tools
+- Services
 - Images
 - Status
 - File form
@@ -104,6 +105,21 @@ A tool is an MCP server outside the workspace. The place adds the tool's own cre
       Otherwise a Bot could name one of them and have the place hand its own credential, or a token the API server takes, to the tool's issuer.
   - **The `garam` mode.** A reader that does not serve it MUST hold the tool unavailable, and MUST NOT reach the server with any other credential.
 
+## Services
+
+A service is reached by the bot's workspace directly, with the service's own client, not as an MCP tool, under the bot's own identity (ADR 0054). Release 0.6.0.
+
+- **SVC-1.** A `services` entry names three fields, all required, and no two entries share a `name`:
+  - **`name`**: the service, one of `codehub`, which says how the workspace presents it (`api/agent/v1alpha1/` SVC-1);
+  - **`server`**: the service's deployment, an `https` URL in the form of a tool's `server` (TOOL-1), its host rules included;
+  - **`audience`**: the audience the deployment accepts, of 1 to 253 visible ASCII characters.
+
+  An implementation MUST refuse an entry that breaks any of these.
+- **SVC-2.** A reader that serves a service obtains, at the place, a token of the entry's `audience` alone under the bot's own identity, by an RFC 8693 exchange of the bot's controller token at the controller binding's token endpoint, and writes it into the bot's workspace as `api/agent/v1alpha1/`'s CRED-1 allows.
+  - **A reader MUST hold the service unavailable**, obtaining nothing, where the Bot is not run under a controller binding, or where `audience` is one of the place's own audiences that TOOL-2 lists for `federated`.
+  - **A reader MUST NOT write any other credential for the service** into a workspace, nor send the token anywhere but into the bot's workspace.
+  - **The controller decides what it issues.** Whether the controller issues a token for `audience`, and what the deployment allows the bot, is the controller's and the deployment's, not this declaration's.
+
 ## Images
 
 - **IMG-1.** No field of any kind names a container image, and an implementation MUST refuse an object that carries one (SCH-3 refuses it as an unknown field). Which images run is the configuration of what runs the objects, not of the declaration (`garamsh/garam-bot-operator` ADR 0091).
@@ -137,7 +153,7 @@ The file form is one object in one file, as YAML or JSON, with the same schema a
 
 ## Versioning and compatibility
 
-- **A release of `v1alpha1` may add** an optional field, a kind, a value to an enum, or a reader obligation that every conforming reader already meets. Each leaves every object admitted before admitted, with the same meaning. A `tools` entry's `server`, `secretRef` and `federated` are such fields (release 0.2.0): TOOL-1's rules bind only an entry that names them.
+- **A release of `v1alpha1` may add** an optional field, a kind, a value to an enum, or a reader obligation that every conforming reader already meets. Each leaves every object admitted before admitted, with the same meaning. A `tools` entry's `server`, `secretRef` and `federated` are such fields (release 0.2.0): TOOL-1's rules bind only an entry that names them. So is `permissions.services` (release 0.6.0): SVC-1's rules bind only an entry of it.
 - **A new version is required** to remove or rename a field or a kind, make an optional field required, tighten a constraint, change a default, or change what a field means.
 - **VER-1. Releases are numbered per version and visible.** Each release of `v1alpha1` has a number, `SpecRelease` in this package, from `0.1.0`. Each CustomResourceDefinition MUST carry it under a key of this version's own, `bot.garam.sh/spec-release.v1alpha1`, so a definition that also serves a later version carries that version's release under its own key beside it. The `api/` module's tag, `api/vX.Y.Z`, is the module's own semver: every release of any version package in it moves the tag, and the tag equals no one version's release.
 - **Skew between a writer and what a cluster installed.** The group and version string is the same across releases, so it does not tell a writer which release a cluster serves:

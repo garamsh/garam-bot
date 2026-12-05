@@ -40,6 +40,11 @@ func tool(entry string) string {
 	return bot("  permissions: {secrets: [deploy-key/token], tools: [{name: deploy, " + entry + "}]}\n")
 }
 
+// service returns a Bot whose permissions name the one service entry, a YAML flow-mapping body.
+func service(entry string) string {
+	return bot("  permissions: {services: [{" + entry + "}]}\n")
+}
+
 // federated is a federated credential every TOOL-1 case that changes another field starts from.
 const federated = "federated: {tokenURL: \"https://sts.example.com/v1/token\", audience: sts.example.com, scope: \"repo:read deploy\"}"
 
@@ -225,6 +230,23 @@ func Cases() []Case {
 			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: \"a b\"}")},
 		{Requirement: "TOOL-1", Name: "a scope with a quote is refused",
 			Manifest: tool("server: \"https://mcp.example.com\", federated: {tokenURL: \"https://sts.example.com/token\", audience: a, scope: \"repo\\\"\"}")},
+
+		{Requirement: "SVC-1", Name: "a codehub service is admitted", Admit: true,
+			Manifest: service("name: codehub, server: \"https://codehub.example.com\", audience: codehub.example.com")},
+		{Requirement: "SVC-1", Name: "a service of no name in the release is refused",
+			Manifest: service("name: gitea, server: \"https://codehub.example.com\", audience: codehub.example.com")},
+		{Requirement: "SVC-1", Name: "a service with no server is refused", Manifest: service("name: codehub, audience: codehub.example.com")},
+		{Requirement: "SVC-1", Name: "a service with no audience is refused", Manifest: service("name: codehub, server: \"https://codehub.example.com\"")},
+		{Requirement: "SVC-1", Name: "a service server that is not https is refused",
+			Manifest: service("name: codehub, server: \"http://codehub.example.com\", audience: codehub.example.com")},
+		{Requirement: "SVC-1", Name: "a service server at a cluster Service is refused",
+			Manifest: service("name: codehub, server: \"https://codehub.tools.svc\", audience: codehub.example.com")},
+		{Requirement: "SVC-1", Name: "a service named twice is refused",
+			Manifest: bot("  permissions:\n    services:\n" +
+				"    - {name: codehub, server: \"https://codehub.example.com\", audience: codehub.example.com}\n" +
+				"    - {name: codehub, server: \"https://other.example.com\", audience: other.example.com}\n")},
+		{Requirement: "SVC-1", Name: "an audience with a space is refused",
+			Manifest: service("name: codehub, server: \"https://codehub.example.com\", audience: \"a b\"")},
 
 		{Requirement: "OWN-4", Name: "a malformed ownership marker does not refuse the object", Admit: true,
 			Manifest: strings.Replace(bot(""), "{name: mira}", "{name: mira, labels: {bot.garam.sh/managed-by: garam}}", 1)},
