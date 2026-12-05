@@ -1,5 +1,6 @@
 # The build context is an allow-list: everything is excluded, and only what
-# `go build ./cmd/garam-bot` reads is admitted. A deny-list admits every new
+# the images' `go build` reads is admitted: the root module's packages, and the
+# api module for build/mcp-reference.Dockerfile. A deny-list admits every new
 # file at the root until someone remembers to exclude it, which is how a
 # credential reached the build stage in #594 and how the compiled tool
 # binaries reached it in #597.
@@ -11,6 +12,7 @@
 !go.sum
 !cmd
 !internal
+!api
 
 # Final deny, placed after the re-includes because the last matching pattern
 # wins: a credential stays out of the context whatever a later re-include
