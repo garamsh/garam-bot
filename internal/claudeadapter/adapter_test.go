@@ -186,7 +186,7 @@ func TestAdapter_AnswersInfo(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	var info v1alpha1.Info
 	require.NoError(t, json.Unmarshal(body, &info))
-	assert.Equal(t, v1alpha1.Info{Harness: "claude-code", Version: "9.9.9", SpecRelease: v1alpha1.SpecRelease}, info)
+	assert.Equal(t, v1alpha1.Info{Harness: "claude-code", Version: "9.9.9", SpecRelease: v1alpha1.SpecRelease, Services: []string{"codehub"}}, info)
 }
 
 func TestAdapter_ReadsItsTokenAtEachRequest(t *testing.T) {
@@ -567,4 +567,40 @@ func TestAdapter_VerifiesAToolAgainstItsTrustFilesRootsAlone(t *testing.T) {
 	require.NoError(t, os.WriteFile(trust, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tool.Certificate().Raw}), 0o600))
 	said(t, r.run("s", "trusted", askTool))
 	assert.Len(t, r.tool.Seen(), 1)
+}
+
+func codehub() v1alpha1.Service {
+	return v1alpha1.Service{
+		Name: v1alpha1.ServiceCodehub, URL: "https://codehub.place.test",
+		TokenFile: v1alpha1.ServiceTokenDir + v1alpha1.ServiceCodehub + "/token",
+	}
+}
+
+func TestAdapter_PresentsCodehubToTheHarnessAsChReadsIt(t *testing.T) {
+	r := newRig(t)
+	_, body := r.do(http.MethodGet, "info", nil)
+	var info v1alpha1.Info
+	require.NoError(t, json.Unmarshal(body, &info))
+	assert.Equal(t, []string{"codehub"}, info.Services)
+	r.spec.Services = []v1alpha1.Service{codehub()}
+
+	env := r.seenBy(t)
+
+	assert.Equal(t, "https://codehub.place.test", env["CH_SERVER"])
+	assert.Equal(t, "/run/garam-bot/services/codehub/token", env["CH_TOKEN_FILE"])
+	for name := range env {
+		assert.False(t, strings.HasPrefix(name, "CH_EXCHANGE_"), "the harness is given an exchange setting of ch's: %s", name)
+	}
+}
+
+func TestAdapter_RefusesASessionNamingAServiceItDoesNotPresent(t *testing.T) {
+	r := newRig(t)
+	unknown := codehub()
+	unknown.Name, unknown.TokenFile = "elsewhere", v1alpha1.ServiceTokenDir+"elsewhere/token"
+	r.spec.Services = []v1alpha1.Service{unknown}
+
+	status, body := r.do(http.MethodPut, "sessions/s", r.spec)
+
+	assert.Equal(t, http.StatusBadRequest, status, string(body))
+	assert.Contains(t, string(body), v1alpha1.CodeInvalid)
 }

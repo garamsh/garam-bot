@@ -127,7 +127,7 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		refuse(w, http.StatusNotFound, v1alpha1.CodeNotFound, "no operation at "+r.Method+" "+r.URL.Path)
 	case len(p) == 1 && p[0] == "info" && r.Method == http.MethodGet:
-		answer(w, http.StatusOK, v1alpha1.Info{Harness: Harness, Version: a.cfg.Version, SpecRelease: v1alpha1.SpecRelease})
+		answer(w, http.StatusOK, v1alpha1.Info{Harness: Harness, Version: a.cfg.Version, SpecRelease: v1alpha1.SpecRelease, Services: v1alpha1.ServiceNames})
 	case len(p) == 2 && p[0] == "sessions":
 		a.serveSession(w, r, p[1])
 	case len(p) == 3 && p[0] == "sessions" && p[2] == "tasks" && r.Method == http.MethodPost:
@@ -160,7 +160,7 @@ func (a *Adapter) serveSession(w http.ResponseWriter, r *http.Request, id string
 		if !decode(w, r, &spec) {
 			return
 		}
-		if err := v1alpha1.CheckSession(id, spec); err != nil {
+		if err := errors.Join(v1alpha1.CheckSession(id, spec), v1alpha1.CheckPresented(spec, v1alpha1.ServiceNames)); err != nil {
 			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, err.Error())
 			return
 		}
@@ -444,6 +444,14 @@ func (a *Adapter) harnessEnv(s *session) []string {
 			"ANTHROPIC_BASE_URL="+s.model.URL(),
 			"ANTHROPIC_AUTH_TOKEN="+placeholderToken,
 		)
+	}
+
+	// ch reads its token file on each call and talks to codehub itself (SVC-1). It is given no
+	// exchange setting of its own.
+	for _, service := range s.spec.Services {
+		if service.Name == v1alpha1.ServiceCodehub {
+			env = append(env, "CH_SERVER="+service.URL, "CH_TOKEN_FILE="+service.TokenFile)
+		}
 	}
 
 	return append(env, a.cfg.Env...)

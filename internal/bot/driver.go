@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,7 +221,7 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 		d.setReason(ReasonWaitingForWorkspace)
 		return errNotReady
 	}
-	if err := d.open(ctx, d.spec(space, info.SpecRelease)); err != nil {
+	if err := d.open(ctx, d.spec(space, info)); err != nil {
 		d.setReason(ReasonAdapterUnavailable)
 		return err
 	}
@@ -239,14 +240,16 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 // each with the token file the workspace's tokens are written to. Where the place gives the model's
 // trust, the trust file is named to an adapter of release 0.2.0 or later, which knows the member
 // (MODEL-2, WIRE-1); an earlier one verifies the gateway against its system's roots.
-func (d *Driver) spec(space access.Workspace, release string) agent.SessionSpec {
+// A service the place does not hold unavailable is named to an adapter that answers it, with its
+// token file (SVC-2 of interfaces 1 and 2).
+func (d *Driver) spec(space access.Workspace, info agent.Info) agent.SessionSpec {
 	bot := d.cfg.Bot
 	spec := agent.SessionSpec{
 		Bot:          agent.Bot{Name: bot.Name},
 		Instructions: bot.Spec.Persona.Instructions,
 		Model:        agent.Model{BaseURL: space.Model.BaseURL, TokenFile: ModelTokenPath},
 	}
-	if space.Model.Trust != "" && releaseAtLeast(release, 0, 2) {
+	if space.Model.Trust != "" && releaseAtLeast(info.SpecRelease, 0, 2) {
 		spec.Model.TrustFile = ModelTrustPath
 	}
 	if d.cfg.UserLogin {
@@ -254,6 +257,13 @@ func (d *Driver) spec(space access.Workspace, release string) agent.SessionSpec 
 	}
 	for _, tool := range space.Tools {
 		spec.Tools = append(spec.Tools, agent.Tool{Name: tool.Name, URL: tool.URL, TokenFile: ToolTokenPath(tool.Name)})
+	}
+	if releaseAtLeast(info.SpecRelease, 0, 5) {
+		for _, s := range d.cfg.Place.Services() {
+			if slices.Contains(info.Services, s.Name) {
+				spec.Services = append(spec.Services, agent.Service{Name: s.Name, URL: s.Server, TokenFile: ServiceTokenPath(s.Name)})
+			}
+		}
 	}
 	return spec
 }

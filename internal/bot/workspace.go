@@ -29,6 +29,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 
 	agent "github.com/garamsh/garam-bot/api/agent/v1alpha1"
+	"github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 )
@@ -42,6 +43,9 @@ const ModelTrustPath = access.TokenDir + "model/trust.pem"
 
 // ToolTokenPath is the workspace's token file of the tool named tool (interface 2's TOOL-1).
 func ToolTokenPath(tool string) string { return access.TokenDir + "tools/" + tool + "/token" }
+
+// ServiceTokenPath is the workspace's token file of the service named service (interface 2's SVC-1).
+func ServiceTokenPath(service string) string { return agent.ServiceTokenDir + service + "/token" }
 
 // renewEvery bounds how long the token files the process wrote stand before it writes them again, so
 // none is more than an hour old (interface 2's CRED-1, ADR 0043 decision 7).
@@ -65,7 +69,12 @@ type WorkspaceConfig struct {
 	Attachment string
 	// Key is the process's key, which every proof is signed with (KEY-1).
 	Key *ecdsa.PrivateKey
-	Now func() time.Time
+	// Services are the services the Bot's declaration names in permissions.services.
+	Services []v1alpha1.ServicePermission
+	// Identity exchanges the bot's controller token for each service's token. Nil, the Bot runs under
+	// no controller binding, and every service is held unavailable.
+	Identity ServiceExchanger
+	Now      func() time.Time
 	// Sleep waits d, or until ctx ends, and answers ctx's error then. Time's own where nil.
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -102,6 +111,11 @@ type Workspace struct {
 	// ready is set once the session's tokens are written after the latest acquire.
 	ready  bool
 	status WorkspaceStatus
+	// held names, for each service no session presents, the reason (interface 1's SVC-2).
+	held map[string]string
+
+	// serviceRetry is the wait before a failed exchange is made again. Run's goroutine alone holds it.
+	serviceRetry backoff
 }
 
 // WorkspaceStatus is what the status file says of the workspace: its phase and reason as the connector
@@ -114,6 +128,7 @@ type WorkspaceStatus struct {
 	WaitingForGateway bool            `json:"waitingForGateway,omitempty"`
 	TokensWrittenAt   time.Time       `json:"tokensWrittenAt,omitzero"`
 	Refusal           string          `json:"refusal,omitempty"`
+	Services          []ServiceStatus `json:"services,omitempty"`
 }
 
 // NewWorkspace returns a Workspace reaching the connector under cfg.
@@ -127,12 +142,15 @@ func NewWorkspace(cfg WorkspaceConfig) (*Workspace, error) {
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleep
 	}
-	return &Workspace{
+	w := &Workspace{
 		cfg: cfg, base: strings.TrimRight(cfg.URL, "/") + access.WorkspacesPath + url.PathEscape(cfg.Attachment),
 		trust: placeTrust{file: cfg.TrustFile}, reacquire: make(chan struct{}, 1),
 		rewrite: make(chan struct{}, 1),
 		status:  WorkspaceStatus{Attachment: cfg.Attachment},
-	}, nil
+		held:    map[string]string{},
+	}
+	w.holdServices()
+	return w, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -150,7 +168,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 func (w *Workspace) Status() WorkspaceStatus {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.status
+	status := w.status
+	status.Services = slices.Clone(status.Services)
+	return status
 }
 
 // Session answers the model gateway and the tools the workspace reaches, as acquire last answered them,
@@ -185,7 +205,7 @@ func (w *Workspace) Run(ctx context.Context, report func(error)) {
 	retry := backoff{}
 	acquired := false
 	for ctx.Err() == nil {
-		renewIn, err := w.pass(ctx, &acquired)
+		renewIn, err := w.pass(ctx, &acquired, report)
 		var refused *refusal7
 		isRefusal := errors.As(err, &refused)
 		switch {
@@ -217,7 +237,7 @@ func (w *Workspace) Run(ctx context.Context, report func(error)) {
 // acquire, since one that started or recovered the workspace left no token in it (WS-1), and after a
 // Rewrite, whether or not the session's tokens can be issued. It then writes the session's tokens, and
 // answers how long they stand.
-func (w *Workspace) pass(ctx context.Context, acquired *bool) (time.Duration, error) {
+func (w *Workspace) pass(ctx context.Context, acquired *bool, report func(error)) (time.Duration, error) {
 	if rewrite := w.rewriteAsked(); !*acquired || rewrite {
 		if !*acquired {
 			// A call that found the workspace not running before this acquire asks for nothing more.
@@ -239,7 +259,7 @@ func (w *Workspace) pass(ctx context.Context, acquired *bool) (time.Duration, er
 		}
 		*acquired = true
 	}
-	stand, err := w.writeTokens(ctx)
+	stand, err := w.writeTokens(ctx, report)
 	if err == nil {
 		w.setReady(true)
 	}
@@ -371,7 +391,9 @@ func knownPhase(phase workspace.Phase) workspace.Phase {
 // token and the model's trust as that read answered it, in one write (TOK-2, TRUST-2). So a root the
 // gateway takes on reaches the workspace within one renewal. It answers how long they stand before
 // they are written again: 40 minutes, or two thirds of the shortest token's life where that is sooner.
-func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
+// The service tokens are written with them. A failed exchange writes no file for its service, is
+// reported, and brings the next write forward by a back-off; it holds no other token back.
+func (w *Workspace) writeTokens(ctx context.Context, report func(error)) (time.Duration, error) {
 	read, _, err := w.call(ctx, http.MethodGet, "", nil)
 	if err != nil {
 		return 0, err
@@ -407,10 +429,28 @@ func (w *Workspace) writeTokens(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := w.write(ctx, adapter, files); err != nil {
+	serviceFiles, serviceStand, serviceErr := w.exchangeServices(ctx)
+	if err := w.write(ctx, adapter, append(files, serviceFiles...)); err != nil {
 		return 0, err
 	}
-	return stand, nil
+	if serviceStand > 0 {
+		stand = min(stand, serviceStand)
+	}
+	if serviceErr == nil {
+		w.serviceRetry.reset()
+		return stand, nil
+	}
+	report(serviceErr)
+	// Nothing a retry changes: the endpoint is asked again with the next write.
+	if errors.Is(serviceErr, ErrEndpointRefused) {
+		return stand, nil
+	}
+	retry := w.serviceRetry.next(serviceErr)
+	var asked waitError
+	if errors.As(serviceErr, &asked) {
+		retry = min(max(retry, asked.after), lastWait)
+	}
+	return min(stand, retry), nil
 }
 
 // subjects are the session tokens call's body: for each tool the workspace names federated, the bot's

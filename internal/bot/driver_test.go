@@ -38,6 +38,9 @@ const adapterToken = "adapter-token-0123456789abcdef0123456789"
 
 // adapterPlace serves agentfake and dials it, counting the dials.
 type adapterPlace struct {
+	services []v1alpha1.ServicePermission
+	// serves are the services the adapter's info answers, where release stands in for it.
+	serves []string
 	t      *testing.T
 	server *httptest.Server
 	dials  atomic.Int32
@@ -93,7 +96,7 @@ func startAdapter(t *testing.T) *adapterPlace {
 		}
 		if release := p.release.Load(); release != nil && strings.HasSuffix(r.URL.Path, "/info") {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(agent.Info{Harness: agentfake.Harness, SpecRelease: *release})
+			_ = json.NewEncoder(w).Encode(agent.Info{Harness: agentfake.Harness, SpecRelease: *release, Services: p.serves})
 			return
 		}
 		if p.refuseInfo.Load() && strings.HasSuffix(r.URL.Path, "/info") {
@@ -181,6 +184,8 @@ func (p *adapterPlace) AdapterTokens() (string, string) {
 }
 
 func (p *adapterPlace) Session() (access.Workspace, bool) { return p.space, p.ready.Load() }
+
+func (p *adapterPlace) Services() []v1alpha1.ServicePermission { return p.services }
 
 // Rewrite writes the token the restarted adapter takes, as the workspace would.
 func (p *adapterPlace) Rewrite() {
@@ -836,6 +841,32 @@ func TestDriver_AsksForTheUsersOwnLoginOfAnAdapterThatKnowsItAlone(t *testing.T)
 			require.Eventually(t, opened, 5*time.Second, time.Millisecond)
 			session, _ := p.session()
 			assert.Equal(t, agent.Model{UserLogin: true}, session.Spec.Model)
+		})
+	}
+}
+
+func TestDriver_NamesEachPresentedServiceToAnAdapterThatAnswersIt(t *testing.T) {
+	declared := v1alpha1.ServicePermission{Name: "codehub", Server: "https://codehub.place.test", Audience: "codehub"}
+	named := []agent.Service{{Name: "codehub", URL: declared.Server, TokenFile: "/run/garam-bot/services/codehub/token"}}
+	for name, c := range map[string]struct {
+		release   string
+		serves    []string
+		presented []v1alpha1.ServicePermission
+		want      []agent.Service
+	}{
+		"an adapter of 0.5.0 answering it":     {"0.5.0", []string{"codehub"}, []v1alpha1.ServicePermission{declared}, named},
+		"an adapter of 0.4.0":                  {"0.4.0", []string{"codehub"}, []v1alpha1.ServicePermission{declared}, nil},
+		"an adapter that does not answer it":   {"0.5.0", nil, []v1alpha1.ServicePermission{declared}, nil},
+		"a service the place does not present": {"0.5.0", []string{"codehub"}, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := startAdapter(t)
+			p.release.Store(&c.release)
+			p.serves, p.services = c.serves, c.presented
+			runDriver(t, p, driverBot(agentfake.Harness), t.TempDir(), &sleeps{}, &logs{})
+			require.Eventually(t, func() bool { _, opened := p.session(); return opened }, 5*time.Second, time.Millisecond)
+			session, _ := p.session()
+			assert.Equal(t, c.want, session.Spec.Services)
 		})
 	}
 }
