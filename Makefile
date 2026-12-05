@@ -432,16 +432,17 @@ conformance-bot-token:
 # served and counted as interface 6's is above. It runs once against the
 # reference server and once against garam-bot's daemon, which cmd/garam-bot's
 # test binary serves as `access-fixture` over the daemon's own service and
-# workspace server. The daemon's run leaves out the case of a Bot made again
-# under its name and the case of a gone Bot's workspace, which require that
-# workspace deleted: the daemon deletes no gone Bot's workspaces yet.
+# workspace server. The daemon's run leaves out the check that a Bot made
+# again under its name no longer has its old workspace, and the case of a gone
+# Bot's workspace: the daemon deletes no gone Bot's workspaces yet
+# (garam-bot#1439).
 WORKSPACE_ACCESS_REFERENCE = $(CURDIR)/.cache/workspace-access-reference
 WORKSPACE_ACCESS_FIXTURE = $(CURDIR)/.cache/workspace-access-fixture
 workspace_access_build_reference = cd api && go build -o "$(WORKSPACE_ACCESS_REFERENCE)" ./workspace-access/v1alpha1/reference/cmd/workspace-access-reference
 workspace_access_build_production = go test -c -o "$(WORKSPACE_ACCESS_FIXTURE)" ./cmd/garam-bot
 workspace_access_command_reference = $(WORKSPACE_ACCESS_REFERENCE)
 workspace_access_command_production = $(WORKSPACE_ACCESS_FIXTURE) access-fixture
-workspace_access_skip_production = -skip 'TestServer/BOT-1/a_bot_made_again_under_its_name|TestServer/WS-1/a_workspace_whose_bot_is_gone'
+workspace_access_skip_production = -skip 'TestServer/BOT-1/a_bot_made_again_under_its_name/the_old_bot|TestServer/WS-1/a_workspace_whose_bot_is_gone'
 workspace_access_served_reference = the reference server
 workspace_access_served_production = garam-bot's daemon
 

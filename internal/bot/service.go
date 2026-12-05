@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -91,6 +92,8 @@ type service struct {
 	// availability the part computes.
 	botHeader string
 	userLogin bool
+	// newKey makes the Bot's key; NewKey where nil, which a host of one leaves it.
+	newKey    func() (*ecdsa.PrivateKey, error)
 	available func(a Availability, generation int64)
 }
 
@@ -242,7 +245,11 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 	if o.ConnectorTrustFile == "" || (o.CredentialFile == "" && o.WorkspaceCredentialFile == "") {
 		return nil, nil, errNoPlace
 	}
-	key, err := NewKey()
+	newKey := s.newKey
+	if newKey == nil {
+		newKey = NewKey
+	}
+	key, err := newKey()
 	if err != nil {
 		return nil, nil, err
 	}

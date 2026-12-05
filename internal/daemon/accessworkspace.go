@@ -240,7 +240,7 @@ func (s *accessServer) files(w http.ResponseWriter, r *http.Request, c caller) e
 			return refused
 		}
 		r := refuse(http.StatusServiceUnavailable, access.CodeTemporarilyUnavailable, "the server cannot answer now")
-		r.path = f.Path
+		r.path, r.cause = f.Path, err
 		return r
 	}
 	w.WriteHeader(http.StatusNoContent)

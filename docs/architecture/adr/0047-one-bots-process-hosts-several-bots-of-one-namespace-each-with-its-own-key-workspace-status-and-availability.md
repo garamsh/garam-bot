@@ -39,7 +39,7 @@ Options considered:
    A host runs Bots of one namespace only, so it never mixes organizations (ADR 0031). A Bot of another namespace is not started, and the host's status names it. The host's own flags are as now: the connector, its trust and the host's credential files, and the controller bindings of the place (ADR 0051 decision 2).
 
 2. **Each hosted Bot runs in a part of its own.** A part holds:
-   - its own ES256 key, made when the part starts, so a token is bound to one bot (interface 6 KEY-1);
+   - its own ES256 key, so a token is bound to one bot (interface 6 KEY-1). The process makes it when a part of that Bot's name first starts and keeps it in memory, because a server pins the first key of the host instance for a Bot (interface 7 PIN-1), and would refuse a part started again with another;
    - its own token, its own workspace and driver, since the harness keeps one workspace per bot (ADR 0043);
    - its own message source: interface 11 at its controller binding, or its inbox at `<--inbox-dir>/<name>`;
    - its own status.
@@ -47,7 +47,7 @@ Options considered:
    Parts start and stop alone:
    - an added Bot starts a part;
    - a removed Bot stops its part as SIGTERM stops a host of one;
-   - a Bot whose generation changed is stopped and started again with a new key;
+   - a Bot whose generation changed is stopped and started again, with the same key;
    - a part that cannot start stays `BotInvalid` or `Failed` while the others run, and is tried again when its Bot changes.
 
    A fault the runtime catches ends its part alone. A fault it cannot catch, such as running out of memory, ends the host and every part in it.

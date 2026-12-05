@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -230,6 +231,30 @@ func (p *passing) Write(b []byte) (int, error) {
 
 func (s *accessServer) Run(ctx context.Context) {
 	defer s.dials.closeWhere(func(*dialed) bool { return true })
+	// The provider is asked apart from the checks that need none, so one that stalls delays no close
+	// those checks make (DIAL-3, DIAL-4).
+	var asking sync.WaitGroup
+	asking.Add(1)
+	go func() {
+		defer asking.Done()
+		s.watchProvider(ctx)
+	}()
+	defer asking.Wait()
+	check := time.NewTicker(dialCheck)
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-check.C:
+			s.closeEnded()
+			s.forgetEnded()
+		}
+	}
+}
+
+// watchProvider reports the provider and closes the dials of workspaces that stopped, until ctx ends.
+func (s *accessServer) watchProvider(ctx context.Context) {
 	check := time.NewTicker(dialCheck)
 	defer check.Stop()
 	var asked time.Time
@@ -242,14 +267,14 @@ func (s *accessServer) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-check.C:
-			s.closeEnded(ctx)
+			s.closeStopped(ctx)
 		}
 	}
 }
 
 // report tells the place whether the provider answers (PLACE-1).
 func (s *accessServer) report(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.providerTimeout)
 	defer cancel()
 	provider := v1alpha1.Provider{Name: s.workspace.Name, Ready: true}
 	if _, err := s.workspace.Provider.List(ctx); err != nil {
@@ -260,28 +285,40 @@ func (s *accessServer) report(ctx context.Context) {
 }
 
 // closeEnded closes each dial that passed no byte for DialIdle (DIAL-3), and each whose instance
-// ended, whose Bot it no longer runs or whose workspace no longer does (DIAL-4).
-func (s *accessServer) closeEnded(ctx context.Context) {
+// ended or whose Bot it no longer runs (DIAL-4). It asks the provider nothing.
+func (s *accessServer) closeEnded() {
 	for _, d := range s.dials.snapshot() {
-		session, err := s.places.Resolve(d.subject)
-		ended := err != nil || session.Pin != d.pin
-		if !ended {
-			uid, ok := session.Assigned(d.bot)
-			ended = !ok || uid != d.uid
-		}
+		session, stands := s.stands(d.subject, d.pin, d.bot, d.uid)
+		ended := !stands
 		if !ended {
 			bot, ok, err := session.Place.AccessBot(d.bot)
 			ended = err != nil || !ok || bot.UID != d.uid
-		}
-		if !ended {
-			ws, err := s.workspace.Provider.Get(ctx, d.workspace)
-			ended = err != nil || ws.Status.Phase != workspace.PhaseRunning
 		}
 		s.dials.mu.Lock()
 		idle := d.conns != nil && s.now().Sub(d.last) > access.DialIdle
 		s.dials.mu.Unlock()
 		if ended || idle {
 			s.dials.release(d)
+		}
+	}
+}
+
+// closeStopped closes the dials of each workspace that is gone or does not run (DIAL-4). A provider
+// that fails to answer says nothing of the workspace, so its dials stay.
+func (s *accessServer) closeStopped(ctx context.Context) {
+	dialedTo := map[workspace.Name]bool{}
+	for _, d := range s.dials.snapshot() {
+		dialedTo[d.workspace] = true
+	}
+	for name := range dialedTo {
+		call, cancel := context.WithTimeout(ctx, s.providerTimeout)
+		ws, err := s.workspace.Provider.Get(call, name)
+		cancel()
+		switch {
+		case errors.Is(err, workspace.ErrNotFound), err == nil && ws.Status.Phase != workspace.PhaseRunning:
+			s.dials.closeWhere(func(d *dialed) bool { return d.workspace == name })
+		case err != nil && ctx.Err() == nil:
+			s.log.Warn("a dialed workspace is not read; keeping its dials", "workspace", name, "error", err)
 		}
 	}
 }

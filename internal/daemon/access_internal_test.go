@@ -1,0 +1,226 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
+	declaration "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
+	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
+	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	"github.com/garamsh/garam-bot/api/workspace/v1alpha1/workspacefake"
+)
+
+const testOrigin = "https://place.test"
+
+// onePlace is a place of one host instance and one assigned Bot, whose identity a test changes.
+type onePlace struct {
+	Service
+	key *ecdsa.PrivateKey
+	// uid is the assigned Bot's, empty where the instance is assigned none.
+	uid     string
+	stopped bool
+}
+
+func (p *onePlace) Trust() (string, jose.JSONWebKeySet) {
+	return "place", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, KeyID: "k"}}}
+}
+
+func (p *onePlace) Resolve(subject string) (AccessSession, error) {
+	if p.stopped {
+		return AccessSession{}, ErrNoHost
+	}
+	return AccessSession{Pin: subject, Place: p, Assigned: func(string) (string, bool) { return p.uid, p.uid != "" }}, nil
+}
+
+func (p *onePlace) AccessBot(string) (AccessBot, bool, error) {
+	return AccessBot{
+		UID: p.uid, Harness: "claude-code",
+		Attachments: []declaration.WorkspaceAttachment{{Name: "main", Template: &declaration.WorkspaceTemplate{Class: "standard", Lifetime: declaration.LifetimeBot}}},
+	}, p.uid != "", nil
+}
+
+func (p *onePlace) WorkspaceClass(string) (declaration.WorkspaceClassSpec, bool) {
+	one := resource.MustParse("1Gi")
+	return declaration.WorkspaceClassSpec{Provider: "container", Resources: declaration.WorkspaceResources{
+		CPU: resource.MustParse("1"), Memory: one, Disk: one,
+	}}, true
+}
+
+func (p *onePlace) Place() v1alpha1.Place                 { return v1alpha1.Place{ID: "pc"} }
+func (p *onePlace) PutWorkspace(v1alpha1.Workspace) error { return nil }
+
+// faultyProvider is workspacefake whose Create and Get a test makes fail or hang.
+type faultyProvider struct {
+	*workspacefake.Provider
+	create error
+	get    map[workspace.Name]error
+	// hang names the workspace whose Get answers only once its context ends.
+	hang workspace.Name
+}
+
+func (p *faultyProvider) Create(ctx context.Context, name workspace.Name, spec workspace.Spec) (workspace.Workspace, bool, error) {
+	if p.create != nil {
+		return workspace.Workspace{}, false, p.create
+	}
+	return p.Provider.Create(ctx, name, spec)
+}
+
+func (p *faultyProvider) Get(ctx context.Context, name workspace.Name) (workspace.Workspace, error) {
+	if name == p.hang {
+		<-ctx.Done()
+		return workspace.Workspace{}, ctx.Err()
+	}
+	if err := p.get[name]; err != nil {
+		return workspace.Workspace{}, err
+	}
+	return workspace.Workspace{Status: workspace.Status{Phase: workspace.PhaseRunning}}, nil
+}
+
+func newTestAccess(t *testing.T, log *bytes.Buffer) (*accessServer, *onePlace, *faultyProvider) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	place := &onePlace{key: key, uid: "first"}
+	provider := &faultyProvider{Provider: workspacefake.New(workspace.Capabilities{Labels: true})}
+	server, err := NewAccessServer(AccessOptions{
+		Places: place, Origin: testOrigin, Logger: slog.New(slog.NewTextHandler(log, nil)),
+		Workspaces: WorkspaceProvider{Name: "container", Provider: provider, Images: map[string]string{
+			"claude-code": "registry.example/claude-code@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		}},
+	})
+	require.NoError(t, err)
+	return server.(*accessServer), place, provider
+}
+
+// acquire sends the Bot's acquire as the host instance, proven by key.
+func acquire(t *testing.T, s *accessServer, place *onePlace, key *ecdsa.PrivateKey) (int, access.Code) {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: place.key}, (&jose.SignerOptions{}).WithHeader("kid", "k"))
+	require.NoError(t, err)
+	now := time.Now()
+	credential, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Issuer: "place", Subject: "child-1", Audience: jwt.Audience{WorkspaceAudience},
+		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(time.Minute)),
+	}).Serialize()
+	require.NoError(t, err)
+	prover, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
+		(&jose.SignerOptions{EmbedJWK: true}).WithType("dpop+jwt"))
+	require.NoError(t, err)
+	path := access.WorkspacesPath + "main"
+	digest := sha256.Sum256([]byte(credential))
+	claims, err := json.Marshal(map[string]any{
+		"htm": http.MethodPut, "htu": testOrigin + path, "iat": now.Unix(), "jti": rand.Text(),
+		"ath": base64.RawURLEncoding.EncodeToString(digest[:]),
+	})
+	require.NoError(t, err)
+	signed, err := prover.Sign(claims)
+	require.NoError(t, err)
+	proof, err := signed.CompactSerialize()
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPut, testOrigin+path, nil)
+	request.Header.Set("Authorization", "Bearer "+credential)
+	request.Header.Set("DPoP", proof)
+	request.Header.Set(access.HeaderBot, "ada")
+	response := httptest.NewRecorder()
+	s.ServeHTTP(response, request)
+	var body access.ErrorBody
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+	return response.Code, body.Error
+}
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	return key
+}
+
+func TestAccessServer_DropsAPinWithTheBotItWasHeldFor(t *testing.T) {
+	s, place, _ := newTestAccess(t, &bytes.Buffer{})
+	first := newKey(t)
+	status, _ := acquire(t, s, place, first)
+	require.Equal(t, http.StatusOK, status)
+	_, code := acquire(t, s, place, newKey(t))
+	require.Equal(t, access.CodeInvalidKey, code, "PIN-1: another key of the same Bot")
+
+	place.uid = "remade"
+	status, _ = acquire(t, s, place, newKey(t))
+	assert.Equal(t, http.StatusOK, status, "a Bot made again on the same instance")
+
+	place.uid = ""
+	s.forgetEnded()
+	assert.Empty(t, s.auth.pins, "PIN-1: a Bot no longer assigned")
+	assert.Empty(t, s.botLimits)
+	place.uid = "remade"
+	status, _ = acquire(t, s, place, newKey(t))
+	assert.Equal(t, http.StatusOK, status, "a Bot stopped and resumed")
+
+	place.stopped = true
+	s.forgetEnded()
+	assert.Empty(t, s.auth.pins, "PIN-1: an instance that no longer exists")
+	assert.Empty(t, s.auth.limits)
+}
+
+func TestAccessServer_LogsAProvidersFailureAtError(t *testing.T) {
+	var log bytes.Buffer
+	s, place, provider := newTestAccess(t, &log)
+	provider.create = errors.New("the engine's socket refused")
+
+	status, _ := acquire(t, s, place, newKey(t))
+
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.Contains(t, log.String(), "level=ERROR")
+	assert.Contains(t, log.String(), "the engine's socket refused")
+}
+
+func TestAccessServer_ClosesOnlyTheDialsOfAWorkspaceTheProviderSaysStopped(t *testing.T) {
+	s, _, provider := newTestAccess(t, &bytes.Buffer{})
+	provider.get = map[workspace.Name]error{"gone": workspace.ErrNotFound, "unread": errors.New("the engine is busy")}
+	provider.hang = "stalled"
+	s.providerTimeout = 10 * time.Millisecond
+	open := map[workspace.Name]net.Conn{}
+	for _, name := range []workspace.Name{"gone", "unread", "stalled", "running"} {
+		d := &dialed{pin: string(name), workspace: name}
+		require.NoError(t, s.dials.reserve(d))
+		near, far := net.Pipe()
+		require.True(t, s.dials.attach(d, near))
+		open[name] = far
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.closeStopped(context.Background())
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a provider call had no time limit")
+	}
+
+	var left []workspace.Name
+	for _, d := range s.dials.snapshot() {
+		left = append(left, d.workspace)
+	}
+	assert.ElementsMatch(t, []workspace.Name{"unread", "stalled", "running"}, left)
+}

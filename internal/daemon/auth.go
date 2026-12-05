@@ -156,6 +156,14 @@ func (a *placeAuth) proofKey(r *http.Request, credential string) (string, error)
 	return base64.RawURLEncoding.EncodeToString(sum), nil
 }
 
+// forget drops a pin and a limit, either of which may be empty.
+func (a *placeAuth) forget(pin, limit string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.pins, pin)
+	delete(a.limits, limit)
+}
+
 func (a *placeAuth) limiter(subject string) *rate.Limiter {
 	a.mu.Lock()
 	defer a.mu.Unlock()

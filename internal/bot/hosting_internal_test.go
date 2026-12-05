@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -305,7 +306,14 @@ func TestAssign_RunsAPartForEachAssignedBotAndRestartsOnlyAChangedOne(t *testing
 		StatusFile: filepath.Join(t.TempDir(), "status.json"), HeartbeatInterval: 10 * time.Millisecond,
 		Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, slots: map[string]*slot{}, awaiting: true}
-	h.prepare = hostedPart(reports, func() bool { return false })
+	// What makes the key of each part of mira, in the order the parts started.
+	var keys []func() (*ecdsa.PrivateKey, error)
+	h.prepare = func(part *service, bot *v1alpha1.Bot) {
+		hostedPart(reports, func() bool { return false })(part, bot)
+		if bot.Name == "mira" {
+			keys = append(keys, part.newKey)
+		}
+	}
 	h.failed = func(name string, generation int64, reason Reason, message string) {
 		reports.member(name).report(unavailable(string(reason), generation, message, time.Now()))
 	}
@@ -347,6 +355,12 @@ func TestAssign_RunsAPartForEachAssignedBotAndRestartsOnlyAChangedOne(t *testing
 	changed.Bot = assignedBot("mira", "Director")
 	assign(changed)
 	assert.NotSame(t, second, slotOf("mira"), "ASSIGN-3: a changed bot")
+	require.Len(t, keys, 3)
+	original, err := keys[0]()
+	require.NoError(t, err)
+	restarted, err := keys[2]()
+	require.NoError(t, err)
+	assert.Same(t, original, restarted, "a part started again keeps its Bot's key, which the server pinned")
 
 	assign(hosting.AssignedBot{Bot: json.RawMessage(strings.Replace(string(mira.Bot), "game-team", "other-team", 1))})
 	assert.Equal(t, string(ReasonBotInvalid), slotOf("mira").State)

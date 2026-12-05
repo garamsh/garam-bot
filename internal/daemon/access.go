@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +47,8 @@ const (
 	dialCheck = 2 * time.Second
 	// providerCheck is how often the provider is asked whether it answers (PLACE-1).
 	providerCheck = 10 * time.Second
+	// providerTimeout bounds each call Run makes of the provider.
+	providerTimeout = 5 * time.Second
 )
 
 // AccessPlaces is what interface 7's server asks of the places it serves.
@@ -111,7 +115,8 @@ type AccessOptions struct {
 type AccessServer interface {
 	http.Handler
 	// Run closes each dial whose authority ended or that passed no byte (DIAL-3, DIAL-4), and tells
-	// each place whether the provider answers, until ctx ends, when it closes every dial.
+	// each place whether the provider answers, until ctx ends, when it closes every dial. It also drops
+	// the pins and limits of instances and Bots that are gone (PIN-1).
 	Run(ctx context.Context)
 }
 
@@ -124,10 +129,65 @@ type accessServer struct {
 	dials     *dials
 	handler   http.Handler
 	// place is the daemon's own, where Run reports the provider.
-	place func(v1alpha1.Provider)
+	place           func(v1alpha1.Provider)
+	providerTimeout time.Duration
 
 	mu        sync.Mutex
 	botLimits map[string]*rate.Limiter
+	// seen is each instance and Bot a pin or a limit is held for, until it is gone.
+	seen map[seenCaller]bool
+}
+
+// seenCaller is one instance's request for one Bot; name and uid are empty for a request that named
+// no Bot of the instance.
+type seenCaller struct {
+	subject, pin, name, uid string
+}
+
+func (c seenCaller) pinKey() string   { return c.pin + "/" + c.name + "/" + c.uid }
+func (c seenCaller) limitKey() string { return c.subject + "/" + c.name }
+
+func (s *accessServer) see(c seenCaller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen[c] = true
+}
+
+// stands reports whether the instance still runs and, for a Bot, is still assigned that Bot.
+func (s *accessServer) stands(subject, pin, name, uid string) (AccessSession, bool) {
+	session, err := s.places.Resolve(subject)
+	if err != nil || session.Pin != pin {
+		return session, false
+	}
+	if name == "" {
+		return session, true
+	}
+	assigned, ok := session.Assigned(name)
+	return session, ok && assigned == uid
+}
+
+// forgetEnded drops the pins and limits of each instance that no longer exists, and of each Bot its
+// instance is no longer assigned, one made again under its name among them (PIN-1).
+func (s *accessServer) forgetEnded() {
+	s.mu.Lock()
+	seen := slices.Collect(maps.Keys(s.seen))
+	s.mu.Unlock()
+	for _, c := range seen {
+		if _, ok := s.stands(c.subject, c.pin, c.name, c.uid); ok {
+			continue
+		}
+		s.auth.forget(c.pinKey(), c.limitKey())
+		s.mu.Lock()
+		delete(s.seen, c)
+		held := false
+		for other := range s.seen {
+			held = held || other.uid == c.uid
+		}
+		if !held {
+			delete(s.botLimits, c.uid)
+		}
+		s.mu.Unlock()
+	}
 }
 
 // NewAccessServer serves interface 7. A credential issued before this call is refused (CRED-2).
@@ -148,6 +208,7 @@ func NewAccessServer(opts AccessOptions) (AccessServer, error) {
 	s := &accessServer{
 		places: opts.Places, workspace: opts.Workspaces, log: opts.Logger, now: opts.Now, auth: auth,
 		dials: newDials(opts.MaxDials, opts.Now), botLimits: map[string]*rate.Limiter{},
+		seen: map[seenCaller]bool{}, providerTimeout: providerTimeout,
 	}
 	mux := http.NewServeMux()
 	ws := access.WorkspacesPath + "{attachment}"
@@ -191,6 +252,11 @@ func (s *accessServer) serve(name string, run call) http.Handler {
 			status = answerRefusal(w, err)
 		}
 		s.log.Debug("workspace request", "call", name, "bot", c.name, "refused", status)
+		// What is no refusal, or carries a cause, is the server's own failure. The error is the
+		// provider's or the place's, never a body or a token (SEC-1).
+		if cause := failureOf(err); cause != nil {
+			s.log.Error("workspace request failed", "call", name, "bot", c.name, "status", status, "error", cause)
+		}
 	})
 }
 
@@ -224,7 +290,12 @@ func (s *accessServer) authenticate(r *http.Request) (caller, error) {
 			name = named[0]
 		}
 	}
-	if !s.auth.limiter(subject+"/"+name).AllowN(s.now(), 1) {
+	seen := seenCaller{subject: subject, pin: session.Pin, name: name}
+	if known {
+		seen.uid = uid
+	}
+	s.see(seen)
+	if !s.auth.limiter(seen.limitKey()).AllowN(s.now(), 1) {
 		return c, limited("the instance's request limit", AccessInstanceEvery)
 	}
 	unknown := refuse(http.StatusForbidden, access.CodeUnknownBot, "the instance runs no such bot")
@@ -243,7 +314,7 @@ func (s *accessServer) authenticate(r *http.Request) (caller, error) {
 	if err != nil {
 		return c, refuse(http.StatusUnauthorized, access.CodeInvalidDPoPProof, err.Error())
 	}
-	if !s.auth.pin(session.Pin+"/"+name, thumbprint) {
+	if !s.auth.pin(seen.pinKey(), thumbprint) {
 		return c, refuse(http.StatusUnauthorized, access.CodeInvalidKey, "another key is pinned to the instance")
 	}
 	c.attachment = r.PathValue("attachment")
@@ -289,6 +360,16 @@ type accessRefusal struct {
 	retry time.Duration
 	// path is the file a write failed at.
 	path string
+	// cause is the server's own failure behind the refusal, for its log alone.
+	cause error
+}
+
+// failureOf is the server's own failure in err, and nil where err is none or a refusal of the caller.
+func failureOf(err error) error {
+	if r, ok := errors.AsType[*accessRefusal](err); ok {
+		return r.cause
+	}
+	return err
 }
 
 func (r *accessRefusal) Error() string { return r.description }
