@@ -31,7 +31,13 @@ type daemonConfig struct {
 	workspaceImages map[string]string
 	// Off unless the place's operator turns it on (ADR 0055).
 	workspaceNetwork bool
+	// The host folder holding the user's login, empty where no workspace gets one (ADR 0056).
+	userLoginDir string
 }
+
+// loginHarness is the one harness whose workspaces get the user's login folder, which holds a
+// Claude Code login.
+const loginHarness = "claude-code"
 
 // newDaemonCommand returns the "garam-bot daemon" subcommand: it serves one place's local API,
 // interface 12, on its socket (ADR 0051).
@@ -63,6 +69,7 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringToStringVar(&cfg.workspaceImages, "workspace-image", nil, "the image of a harness's workspaces, harness=image, repeated for each; with --container-host and --workspace-helper-image, or none of the three, and then the daemon serves no workspaces")
 
 	flags.BoolVar(&cfg.workspaceNetwork, "workspace-network", false, "give each workspace made from then on the public IPv4 internet, and no private, link-local or host address; off, a workspace has no network")
+	flags.StringVar(&cfg.userLoginDir, "user-login-dir", "", "a folder of the engine's host holding the user's own Claude login, mounted read and write into each claude-code workspace made from then on; only at a pc, and the daemon does not read it")
 
 	return command
 }
@@ -70,15 +77,16 @@ func newDaemonCommand() *cobra.Command {
 // cutOffRetry is how long the daemon waits before it asks an engine that did not answer again.
 const cutOffRetry = time.Second
 
-// cutOffNetworks stops the networks of a place whose network is off, asking until the engine has
-// answered or ctx ends: the daemon serves its Bots whether or not the engine is up yet.
-func cutOffNetworks(ctx context.Context, provider *containerworkspace.Provider, logger *slog.Logger) {
+// cutOff stops what the place has since turned off, its workspaces' networks and login folder,
+// asking until the engine has answered or ctx ends: the daemon serves its Bots whether or not the
+// engine is up yet.
+func cutOff(ctx context.Context, provider *containerworkspace.Provider, logger *slog.Logger) {
 	for {
-		err := provider.CutOffNetworks(ctx)
+		err := errors.Join(provider.CutOffNetworks(ctx), provider.CutOffLogins(ctx))
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		logger.Warn("cut off the workspaces' networks", "error", err)
+		logger.Warn("cut off what the place has turned off", "error", err)
 		select {
 		case <-ctx.Done():
 			return
@@ -87,14 +95,40 @@ func cutOffNetworks(ctx context.Context, provider *containerworkspace.Provider, 
 	}
 }
 
+// loginImageOf is the image whose workspaces get the user's login folder, empty where cfg names no
+// folder. set counts the container provider's flags given.
+func loginImageOf(cfg daemonConfig, set int) (string, error) {
+	if cfg.userLoginDir == "" {
+		return "", nil
+	}
+	// A subscription login is accepted at a PC alone (interface 2's MODEL-1).
+	if cfg.options.Kind != v1alpha1.PlacePC {
+		return "", errors.New("--user-login-dir is a pc's alone")
+	}
+	if set == 0 {
+		return "", errors.New("--user-login-dir needs --container-host, --workspace-helper-image and --workspace-image")
+	}
+	image := cfg.workspaceImages[loginHarness]
+	if image == "" && set == 3 {
+		return "", fmt.Errorf("--user-login-dir needs --workspace-image %s=IMAGE", loginHarness)
+	}
+
+	return image, nil
+}
+
 // workspacesOf links the container provider cfg's flags name for the place, nil where they name none.
-// Where the place's network is off, it cuts off the networks the provider holds, until closed.
+// It cuts off, until closed, what the provider holds of a network or login folder the place has
+// turned off.
 func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.WorkspaceProvider, func() error, error) {
 	set := 0
 	for _, given := range []bool{cfg.containerHost != "", cfg.helperImage != "", len(cfg.workspaceImages) > 0} {
 		if given {
 			set++
 		}
+	}
+	loginImage, err := loginImageOf(cfg, set)
+	if err != nil {
+		return nil, nil, err
 	}
 	switch set {
 	case 0:
@@ -106,19 +140,19 @@ func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.
 	default:
 		return nil, nil, errors.New("--container-host, --workspace-helper-image and --workspace-image are set together")
 	}
-	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: cfg.workspaceNetwork})
+	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: cfg.workspaceNetwork, LoginDir: cfg.userLoginDir, LoginImage: loginImage})
 	if err != nil {
 		return nil, nil, fmt.Errorf("link the container provider: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	cutOff := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		defer close(cutOff)
-		cutOffNetworks(ctx, provider, cfg.options.Logger)
+		defer close(done)
+		cutOff(ctx, provider, cfg.options.Logger)
 	}()
 	closeProvider := func() error {
 		cancel()
-		<-cutOff
+		<-done
 		return provider.Close()
 	}
 	return &daemon.WorkspaceProvider{Name: "container", Provider: provider, Images: cfg.workspaceImages}, closeProvider, nil

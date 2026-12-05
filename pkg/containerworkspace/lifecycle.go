@@ -91,7 +91,11 @@ func (p *Provider) build(ctx context.Context, name v1alpha1.Name, spec v1alpha1.
 	if err != nil {
 		return fmt.Errorf("create container %s: %w", p.objectName(name), err)
 	}
-	archive, err := dataDirArchive()
+	var dirs []string
+	if p.mountsLogin(spec.Image) {
+		dirs = []string{homePath}
+	}
+	archive, err := dataDirArchive(dirs...)
 	if err != nil {
 		return err
 	}
@@ -191,6 +195,9 @@ func (p *Provider) createAgain(ctx context.Context, name v1alpha1.Name, spec v1a
 		return v1alpha1.Workspace{}, false, fmt.Errorf("%w: %s holds another spec", v1alpha1.ErrConflict, name)
 	}
 	if err := p.refuseNetwork(ctx, name, c); err != nil {
+		return v1alpha1.Workspace{}, false, err
+	}
+	if err := p.refuseLogin(ctx, name, c); err != nil {
 		return v1alpha1.Workspace{}, false, err
 	}
 	ws, err := p.Get(ctx, name)
@@ -327,6 +334,9 @@ func (p *Provider) Start(ctx context.Context, name v1alpha1.Name) (v1alpha1.Work
 		return v1alpha1.Workspace{}, err
 	}
 	if err := p.refuseNetwork(ctx, name, c); err != nil {
+		return v1alpha1.Workspace{}, err
+	}
+	if err := p.refuseLogin(ctx, name, c); err != nil {
 		return v1alpha1.Workspace{}, err
 	}
 	if networked(c) {

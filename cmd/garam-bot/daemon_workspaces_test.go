@@ -33,6 +33,31 @@ func TestWorkspacesOf_RefusesSomeOfTheContainerProvidersFlags(t *testing.T) {
 	assert.NoError(t, closeProvider())
 }
 
+func TestWorkspacesOf_TakesALoginFolderAtAPCWithAClaudeCodeImageAlone(t *testing.T) {
+	cfg := daemonConfig{
+		containerHost: "unix:///engine.sock", helperImage: fixtureImage,
+		workspaceImages: map[string]string{"claude-code": fixtureImage}, userLoginDir: "/var/lib/login",
+	}
+	cfg.options.Logger = slog.New(slog.DiscardHandler)
+	cfg.options.Kind = "naruHost"
+	_, _, err := workspacesOf(t.Context(), cfg, "place")
+	assert.ErrorContains(t, err, "pc's alone")
+
+	cfg.options.Kind = "pc"
+	other := cfg
+	other.workspaceImages = map[string]string{"codex": fixtureImage}
+	_, _, err = workspacesOf(t.Context(), other, "place")
+	assert.ErrorContains(t, err, "needs --workspace-image claude-code=IMAGE")
+	_, _, err = workspacesOf(t.Context(), daemonConfig{userLoginDir: "/var/lib/login", options: cfg.options}, "place")
+	assert.ErrorContains(t, err, "--user-login-dir needs", "a login with no workspaces")
+
+	// The control: at a PC with the image, the provider is linked.
+	provider, closeProvider, err := workspacesOf(t.Context(), cfg, "place")
+	require.NoError(t, err)
+	assert.NotNil(t, provider)
+	assert.NoError(t, closeProvider())
+}
+
 func TestWorkspacesOf_StopsAnOffPlacesHoldersOnceItsEngineAnswers(t *testing.T) {
 	var lists atomic.Int32
 	var stopped atomic.Bool
