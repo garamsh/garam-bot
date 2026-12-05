@@ -14,6 +14,9 @@ import (
 // message. So the last message done while the flag is set is acknowledged once polling resumes, and
 // where the process ends first, as a stop after the current task ends it, garam hands it out again and
 // its task runs a second time.
+//
+// TODO(pm): have the Mailbox acknowledge a done message by garam's
+// POST /bots/{bot}/mailbox/ack?cursor= (garam#2185, ADR-0205 of garam), which claims no message.
 type Drain struct {
 	mu      sync.Mutex
 	set     bool

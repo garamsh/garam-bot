@@ -21,6 +21,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+
+	bottoken "github.com/garamsh/garam-bot/api/bot-token/v1alpha1"
 )
 
 // The protocol's names (api/bot-token/v1alpha1/README.md).
@@ -50,6 +52,8 @@ var errNoPlace = errors.New("--connector-url needs --connector-trust-file, and -
 // it makes and holds in memory alone, and obtains again before it expires (interface 6). The token's
 // value never reaches a log line, an error or the status file.
 type TokenSource struct {
+	// bot is the name a host\'s request carries in Garam-Bot (BOT-3), empty for a host of one.
+	bot            string
 	url            string
 	credentialFile string
 	now            func() time.Time
@@ -240,12 +244,17 @@ func (s *TokenSource) Proof(method, url, token string) (string, error) {
 
 // sign signs a proof of claims, with its iat and a fresh jti.
 func (s *TokenSource) sign(claims map[string]any) (string, error) {
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: s.key},
+	return signProof(s.key, s.now, claims)
+}
+
+// signProof signs a DPoP proof of claims under key, with its iat and a fresh jti.
+func signProof(key *ecdsa.PrivateKey, now func() time.Time, claims map[string]any) (string, error) {
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
 		(&jose.SignerOptions{EmbedJWK: true}).WithType("dpop+jwt"))
 	if err != nil {
 		return "", fmt.Errorf("sign the proof: %w", err)
 	}
-	claims["iat"], claims["jti"] = s.now().Unix(), rand.Text()
+	claims["iat"], claims["jti"] = now().Unix(), rand.Text()
 	proof, err := jwt.Signed(signer).Claims(claims).Serialize()
 	if err != nil {
 		return "", fmt.Errorf("sign the proof: %w", err)
@@ -286,6 +295,9 @@ func (s *TokenSource) call(ctx context.Context, credential, proof string) (answe
 		return answer{}, fmt.Errorf("ask the connector: %w", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+credential)
+	if s.bot != "" {
+		request.Header.Set(bottoken.HeaderBot, s.bot)
+	}
 	if proof != "" {
 		request.Header.Set(headerProof, proof)
 	}

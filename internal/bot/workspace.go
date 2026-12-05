@@ -59,6 +59,8 @@ type WorkspaceConfig struct {
 	// SubjectDir holds the bot's own token for each federated tool, a file named by the tool, read
 	// again for each session tokens call (TOK-1). Empty, the call carries no subject.
 	SubjectDir string
+	// Bot is the name a host's requests carry in Garam-Bot (BOT-2), empty for a host of one.
+	Bot string
 	// Attachment is the Bot's attachment whose workspace is driven.
 	Attachment string
 	// Key is the process's key, which every proof is signed with (KEY-1).
@@ -652,6 +654,9 @@ func (w *Workspace) request(ctx context.Context, method, target string, body io.
 	}
 	request.Header.Set("Authorization", "Bearer "+credential)
 	request.Header.Set(headerProof, proof)
+	if w.cfg.Bot != "" {
+		request.Header.Set(access.HeaderBot, w.cfg.Bot)
+	}
 	return request, nil
 }
 

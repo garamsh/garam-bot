@@ -17,7 +17,8 @@ type Service interface {
 	// Run reads the Bot, then runs the Bot until ctx ends, obtaining its garam token where a connector
 	// and a credential file are configured, and driving its first attachment's workspace where a
 	// connector and a workspace credential file are, its adapter's session with it. It returns nil when ctx ends, and an error wrapping ErrBotInvalid for a Bot file that
-	// failed the start. Given BotsDir, it hosts the Bots there instead, a part each, as host.go says.
+	// failed the start. Given BotsDir, it hosts the Bots there instead, a part each, as host.go says,
+	// and given HostingURL the Bots its place assigns it, as assigned.go says.
 	Run(ctx context.Context) error
 }
 
@@ -32,6 +33,13 @@ type Options struct {
 	Namespace string
 	// BotsInterval is how often a host of several reads BotsDir again.
 	BotsInterval time.Duration
+	// HostingURL, given in place of BotFile and BotsDir, makes the process a host of the Bots its place
+	// assigns it by interface 9, a part each. It takes HostingTrustFile, the certificates the server
+	// is trusted by, and HostingCredentialFile, the place's credential naming the host, both read again
+	// for each request.
+	HostingURL            string
+	HostingTrustFile      string
+	HostingCredentialFile string
 	// ConnectorURL is the base URL of the place's connector, which answers the bot's garam token
 	// (interface 6). Empty runs the bot with no garam identity.
 	ConnectorURL string
@@ -78,6 +86,12 @@ type service struct {
 	// started, where set, is called once the Bot runs and its status is first written: a host's part
 	// is then running.
 	started func()
+	// What a host of an assignment gives a part: the name its connector requests carry in Garam-Bot,
+	// whether the harness uses the user's own login (interface 9's PLACE-1), and who is told each
+	// availability the part computes.
+	botHeader string
+	userLogin bool
+	available func(a Availability, generation int64)
 }
 
 // NewService returns a Service running on options.
@@ -91,6 +105,12 @@ func (s *service) Run(ctx context.Context) error {
 	// read or written.
 	if o.HeartbeatInterval <= 0 {
 		return fmt.Errorf("heartbeat interval %s: want a positive duration", o.HeartbeatInterval)
+	}
+	if o.HostingURL != "" {
+		return s.assigned(ctx)
+	}
+	if o.HostingTrustFile != "" || o.HostingCredentialFile != "" {
+		return errNoHostingURL
 	}
 	if o.BotsDir != "" {
 		return s.host(ctx)
@@ -147,7 +167,7 @@ func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
 				o.Logger.Warn("workspace not ready; retrying", "attachment", space.cfg.Attachment, "error", err)
 			})
 		})
-		config := DriverConfig{Bot: bot, Place: space, Messages: messages, Sleep: o.Sleep, Logger: o.Logger}
+		config := DriverConfig{Bot: bot, Place: space, Messages: messages, Sleep: o.Sleep, Logger: o.Logger, UserLogin: s.userLogin}
 		if o.TaskHooks != nil {
 			config.Tasks, config.Drain = o.TaskHooks(ref)
 		}
@@ -176,6 +196,9 @@ func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
 			availability = current
 		}
 		status.Availability = availability
+		if s.available != nil {
+			s.available(availability, ref.Generation)
+		}
 
 		return WriteStatus(o.StatusFile, status)
 	}
@@ -228,12 +251,13 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 		if token, err = NewTokenSource(o.ConnectorURL, o.ConnectorTrustFile, o.CredentialFile, key, o.Now, o.Sleep); err != nil {
 			return nil, nil, err
 		}
+		token.bot = s.botHeader
 	}
 	var space *Workspace
 	if o.WorkspaceCredentialFile != "" && len(bot.Spec.Workspaces) > 0 {
 		space, err = NewWorkspace(WorkspaceConfig{
 			URL: o.ConnectorURL, TrustFile: o.ConnectorTrustFile, CredentialFile: o.WorkspaceCredentialFile,
-			SubjectDir: o.ToolSubjectDir, Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep,
+			SubjectDir: o.ToolSubjectDir, Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep, Bot: s.botHeader,
 		})
 		if err != nil {
 			return nil, nil, err
