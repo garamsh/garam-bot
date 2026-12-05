@@ -1,0 +1,10 @@
+apiVersion: bot.garam.sh/v1alpha1
+kind: WorkspaceClass
+metadata:
+  name: standard
+spec:
+  provider: container
+  resources:
+    cpu: "2"
+    memory: 4Gi
+    disk: 20Gi

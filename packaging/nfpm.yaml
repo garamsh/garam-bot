@@ -1,0 +1,59 @@
+# The .deb and .rpm of `garam-bot daemon`, built by `make packages`, which sets
+# VERSION and ARCH and builds the binary under dist/packages/. They are
+# installed from the machine that built them and uploaded nowhere
+# (docs/operations/daemon-linux.md).
+name: garam-bot-daemon
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+maintainer: garam
+vendor: garam
+description: The garam-bot daemon, which runs a PC's bots in containers
+homepage: https://github.com/garamsh/garam-bot
+contents:
+  - src: dist/packages/garam-bot
+    dst: /usr/bin/garam-bot
+    file_info:
+      mode: 0755
+  - src: packaging/daemon-start.sh
+    dst: /usr/lib/garam-bot/daemon-start
+    file_info:
+      mode: 0755
+  - src: packaging/garam-bot-daemon.service
+    dst: /usr/lib/systemd/system/garam-bot-daemon.service
+    file_info:
+      mode: 0644
+  - src: packaging/daemon.env
+    dst: /etc/garam-bot/daemon.env
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: packaging/workspaceclass.yaml
+    dst: /etc/garam-bot/declarations/workspaceclass-standard.yaml
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - dst: /etc/garam-bot/bindings
+    type: dir
+    file_info:
+      mode: 0755
+scripts:
+  postinstall: packaging/postinstall.sh
+  preremove: packaging/preremove.sh
+  postremove: packaging/postremove.sh
+# The engine is recommended and not required: any package that serves the
+# Docker Engine API on /run/docker.sock does.
+overrides:
+  deb:
+    depends:
+      - systemd
+      - passwd
+    recommends:
+      - docker.io | docker-ce
+  rpm:
+    depends:
+      - systemd
+      - shadow-utils
+    recommends:
+      - (moby-engine or docker-ce)

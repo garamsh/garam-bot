@@ -1,0 +1,95 @@
+# The daemon on Linux
+
+This file governs how a person installs, configures, runs and removes `garam-bot daemon` from the Linux packages. How the daemon behaves is [runtime.md](../architecture/runtime.md) §A host of several Bots.
+
+The packages are built from a checkout of this repository and installed on a machine with systemd. No package and no image is published.
+
+## What the package installs
+
+| Path | What it is |
+|---|---|
+| `/usr/bin/garam-bot` | The binary |
+| `/usr/lib/garam-bot/daemon-start` | The unit's start script, which gives the daemon its socket group and admitted uids |
+| `/usr/lib/systemd/system/garam-bot-daemon.service` | The system unit, `garam-bot-daemon.service` |
+| `/etc/garam-bot/daemon.env` | The daemon's flags |
+| `/etc/garam-bot/declarations/workspaceclass-standard.yaml` | The WorkspaceClass `standard`, provider `container` |
+| `/etc/garam-bot/bindings/` | The daemon's bindings directory, empty |
+
+It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
+
+A member of `docker` can act as root on the machine, so the daemon can, and so can whoever takes it over. The unit's hardening does not change that.
+
+## Build and install
+
+Building needs Go, at the version `go.mod` names, and a container engine for the images.
+
+```sh
+make packages
+sudo apt-get install ./dist/packages/*.deb   # Debian, Ubuntu
+sudo dnf install ./dist/packages/*.rpm       # Fedora
+```
+
+The packages are for the building machine's architecture. Installing neither enables nor starts the service.
+
+## Give the daemon workspaces
+
+The daemon runs the images of the engine it reaches, so build them on that machine, from a clean checkout:
+
+```sh
+make local-images
+```
+
+It ends by printing a `DAEMON_WORKSPACE_FLAGS=` line. Put that line in `/etc/garam-bot/daemon.env` in place of the commented one. The line names both images by digest, as interface 3 requires, which an image that was never pushed has only on Docker's containerd image store (`docker info` lists `io.containerd.snapshotter.v1`); on another store `make local-images` fails and says so.
+
+Without that line the daemon starts, and a Bot it runs has no workspace.
+
+A workspace has no network. To give it the public internet, uncomment `DAEMON_EXTRA_FLAGS=--workspace-network` in the same file; what that reaches and what it needs of the host kernel is [runtime.md](../architecture/runtime.md) §A host of several Bots.
+
+## Start
+
+```sh
+sudo systemctl enable --now garam-bot-daemon
+systemctl status garam-bot-daemon
+journalctl -u garam-bot-daemon
+```
+
+## Add yourself to the group
+
+The package adds nobody. A person reaches the daemon's socket as a member of `garam-bot-users`:
+
+```sh
+sudo usermod -aG garam-bot-users "$USER"
+sudo systemctl restart garam-bot-daemon
+```
+
+Then log out and in again, so your session holds the group.
+
+The restart is needed because the daemon admits a peer by its uid ([interface 12](../../api/daemon/v1alpha1/README.md) T-4): the unit's start script reads the group's members and passes each one's uid, once, at start. A person removed from the group stays admitted until the next restart. An account whose primary group is `garam-bot-users` is not among the members the script reads, and root is not admitted unless it is a member.
+
+Check the socket with:
+
+```sh
+curl --unix-socket /run/garam-bot-daemon/api.sock http://localhost/daemon/versions
+```
+
+## Uninstall
+
+```sh
+sudo apt-get remove garam-bot-daemon   # Debian, Ubuntu; purge also removes /etc/garam-bot
+sudo dnf remove garam-bot-daemon       # Fedora
+```
+
+Removal stops and disables the service. The accounts, the groups, the state directory and the workspaces' containers and volumes stay. To remove the state and the accounts:
+
+```sh
+sudo rm -rf /var/lib/garam-bot-daemon
+sudo userdel garam-bot
+sudo groupdel garam-bot-users
+sudo groupdel garam-bot   # where userdel did not already remove it
+```
+
+Leave `docker` where an engine is installed.
+
+## Test the packages
+
+`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, and removes the package. It configures no workspaces.

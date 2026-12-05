@@ -40,7 +40,7 @@
    - **the whole garam account:** garam's versioned public API, with the person's device-grant session. Through it the app shows every place and bot of the account.
 
    It holds no bot's token. Someone without garam drives the daemon by the CLI or by their own client of the same local API.
-5. **The daemon runs as a system service:** systemd on Linux, and launchd on a Mac once macOS is built (garam-bot#1263). It opens no inbound port.
+5. **The daemon runs as a system service:** systemd on Linux, and launchd on a Mac once macOS is built (garam-bot#1263). It opens no inbound port. On Linux it runs as its own system account, `garam-bot`, in the `docker` group, which can act as root on the machine; a person reaches its socket as a member of `garam-bot-users`, whose members the unit admits by uid when it starts.
 
 ## Consequences
 

@@ -63,7 +63,7 @@ chmod 0600 configs/workspace.yaml     # config files must be owner-only
 garam-bot workspace                   # serves the workspace on 127.0.0.1:8081
 ```
 
-To try the workspace in Docker instead: `make build-images` builds the images, among them the debian-slim workspace (`build/workspace.Dockerfile`), and `deploy/local/` holds the local compose setup.
+To try the workspace in Docker instead: `make build-images` builds the images, among them the debian-slim workspace (`build/workspace.Dockerfile`), and `deploy/local/` holds the local compose setup. To run `garam-bot daemon` on a Linux PC from locally built packages (`make packages`): [docs/operations/daemon-linux.md](docs/operations/daemon-linux.md).
 
 ### The `workspace` subcommand
 

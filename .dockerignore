@@ -12,6 +12,7 @@
 !go.sum
 !cmd
 !internal
+!pkg
 !api
 
 # Final deny, placed after the re-includes because the last matching pattern
