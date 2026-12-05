@@ -145,7 +145,7 @@ func (s *service) Activity(name string) (v1alpha1.Activity, error) {
 	if _, ok := s.objects[v1alpha1.KindBot+"/"+name]; !ok {
 		return v1alpha1.Activity{}, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
 	}
-	return s.activity[name].view(), nil
+	return s.activity[name].view(s.oldestKept()), nil
 }
 
 // StopAfterCurrent stops a Bot once it has no task in hand (STOP-5 to STOP-9).
@@ -210,7 +210,7 @@ func (s *service) ageLocked() {
 			s.refreshLocked(o)
 		}
 	}
-	oldest := s.clock().Add(-v1alpha1.FinishedKept)
+	oldest := s.oldestKept()
 	for name, a := range s.activity {
 		if a.age(oldest) {
 			s.changed(v1alpha1.ChangeObject, v1alpha1.KindBot+"/"+name)
@@ -220,6 +220,9 @@ func (s *service) ageLocked() {
 
 // clock is the time a task is recorded at.
 func (s *service) clock() time.Time { return s.opts.Now().UTC().Truncate(time.Second) }
+
+// oldestKept is the earliest end of a finished task the daemon still answers (ACT-5).
+func (s *service) oldestKept() time.Time { return s.clock().Add(-v1alpha1.FinishedKept) }
 
 // availableLocked is the Available condition DMN-2 gives a Bot now. s.mu is held.
 func (s *service) availableLocked(bot *declaration.Bot) metav1.Condition {

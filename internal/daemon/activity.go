@@ -21,7 +21,7 @@ type activity struct {
 }
 
 // view is the activity as the local API answers it (ACT-2). A nil activity holds nothing.
-func (a *activity) view() v1alpha1.Activity {
+func (a *activity) view(oldest time.Time) v1alpha1.Activity {
 	view := v1alpha1.Activity{Finished: []v1alpha1.FinishedTask{}}
 	if a == nil {
 		return view
@@ -30,7 +30,12 @@ func (a *activity) view() v1alpha1.Activity {
 		current := a.current
 		view.Current = &current
 	}
-	view.Finished = append(view.Finished, a.finished...)
+	// A read may come before the next tick drops what is past its time (ACT-5).
+	for _, task := range a.finished {
+		if !task.FinishedAt.Before(oldest) {
+			view.Finished = append(view.Finished, task)
+		}
+	}
 	return view
 }
 

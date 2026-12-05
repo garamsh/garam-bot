@@ -44,7 +44,7 @@ func (s *service) entry(o *object) v1alpha1.Entry {
 	}
 	entry := v1alpha1.Entry{Object: value, Origin: o.origin, Owner: o.owner, Revision: o.revision}
 	if o.kind == v1alpha1.KindBot {
-		activity := s.activity[o.name].view()
+		activity := s.activity[o.name].view(s.oldestKept())
 		entry.Stopped, entry.Stopping, entry.Activity = s.stops[o.name] == stopDone, s.stops[o.name] == stopPending, &activity
 	}
 	return entry
