@@ -118,7 +118,7 @@ func (k *keeper) write(ctx context.Context) error {
 	for _, tool := range k.spec.Tools {
 		tokens.Tools[tool.Name] = access.Token{Token: rand.Text(), ExpiresIn: 3600}
 	}
-	_, files, stand, err := tokenFiles(tokens, access.Workspace{})
+	_, files, stand, err := tokenFiles(tokens, access.Workspace{}, true)
 	if err != nil {
 		return err
 	}
@@ -140,4 +140,17 @@ func (k *keeper) write(ctx context.Context) error {
 	}
 	k.due = k.now().Add(stand)
 	return nil
+}
+
+func TestTokenFiles_AsksForNoModelTokenWhereTheSessionNeedsNone(t *testing.T) {
+	tokens := &access.SessionTokens{Tools: map[string]access.Token{"search": {Token: "t", ExpiresIn: 3600}}}
+
+	_, files, stand, err := tokenFiles(tokens, access.Workspace{}, false)
+	require.NoError(t, err)
+	require.Len(t, files, 2, "the adapter's token and the tool's")
+	assert.Equal(t, ToolTokenPath("search"), files[1].Path)
+	assert.Equal(t, renewal(3600), stand)
+
+	_, _, _, err = tokenFiles(tokens, access.Workspace{}, true)
+	assert.Error(t, err, "control: a session that needs the model token is not given tokens without one")
 }

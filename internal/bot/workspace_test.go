@@ -345,6 +345,40 @@ func TestWorkspace_WritesTheAdapterTokenAndWaitsForThePlacesGateway(t *testing.T
 	assert.True(t, p.file(uid, bot.ModelTokenPath).Exists)
 }
 
+func TestWorkspace_OfAUserLoginWithNoToolWritesTheAdapterTokenAloneAndAsksForNoSessionTokens(t *testing.T) {
+	p := startPlace(t)
+	var placed reference.BotAnswer
+	p.fixture(&placed, "bot", team, "mira", "--attachment", attachment)
+	var started reference.InstanceAnswer
+	p.fixture(&started, "instance", team, "mira")
+	credential := filepath.Join(t.TempDir(), "credential")
+	p.credential(credential, started.Instance)
+	// A session tokens call would be answered waiting_for_gateway, and the session never ready.
+	p.fixture(nil, "issuer", "--off")
+	key, err := bot.NewKey()
+	require.NoError(t, err)
+	w, err := bot.NewWorkspace(bot.WorkspaceConfig{
+		URL: p.url, TrustFile: filepath.Join(p.dir, reference.TrustFile), CredentialFile: credential,
+		Attachment: attachment, Key: key, Sleep: (&sleeps{}).sleep, UserLogin: true,
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, func(error) {})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	require.Eventually(t, func() bool { _, ready := w.Session(); return ready }, 10*time.Second, 5*time.Millisecond)
+	assert.True(t, p.file(placed.UID, agent.TokenPath).Exists)
+	assert.False(t, p.file(placed.UID, bot.ModelTokenPath).Exists)
+	assert.False(t, w.Status().WaitingForGateway)
+}
+
 // miraWithAWorkspace is mira with one attachment.
 const miraWithAWorkspace = mira + `  workspaces:
     - name: main

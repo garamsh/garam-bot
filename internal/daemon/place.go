@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"maps"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
@@ -28,11 +30,15 @@ func (s *service) Place() v1alpha1.Place {
 	return s.placeLocked()
 }
 
-// placeLocked is the place's answer. It links no provider yet. s.mu is held.
+// placeLocked is the place's answer. s.mu is held.
 func (s *service) placeLocked() v1alpha1.Place {
+	providers := []v1alpha1.Provider{}
+	for _, name := range slices.Sorted(maps.Keys(s.providers)) {
+		providers = append(providers, s.providers[name])
+	}
 	return v1alpha1.Place{
 		ID: s.placeID, Kind: s.opts.Kind, Namespace: s.opts.Namespace,
-		Providers: []v1alpha1.Provider{}, Host: s.host,
+		Providers: providers, Host: s.host,
 	}
 }
 

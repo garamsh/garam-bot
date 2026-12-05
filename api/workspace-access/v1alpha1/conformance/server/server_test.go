@@ -363,11 +363,14 @@ func botRemade(t *testing.T) {
 	b.credential = credential(t, b.instance)
 	b.running(t)
 	assert.False(t, b.file(t, token).Exists, "the remade bot's workspace is new")
-	var old struct {
-		Exists bool `json:"exists"`
-	}
-	fixtureJSON(t, &old, "exists", oldUID, "main")
-	assert.False(t, old.Exists, "the old bot's workspace is gone")
+	// Apart, so a server without the deletion sweep can leave out this check alone.
+	t.Run("the old bot's workspace is gone", func(t *testing.T) {
+		var old struct {
+			Exists bool `json:"exists"`
+		}
+		fixtureJSON(t, &old, "exists", oldUID, "main")
+		assert.False(t, old.Exists, "the old bot's workspace is gone")
+	})
 }
 
 func botEarlierIncarnation(t *testing.T) {

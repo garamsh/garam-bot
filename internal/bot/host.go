@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,6 +156,9 @@ type host struct {
 
 	mu    sync.Mutex
 	slots map[string]*slot
+	// keys holds each Bot's key by its name, for the life of the process: a server pins the first key
+	// of the host's instance for a Bot (interface 7 PIN-1), so a part started again signs with it.
+	keys map[string]*ecdsa.PrivateKey
 
 	// Set by a host of an assignment alone: whether it has read none yet, what it gives each part, and
 	// who is told of a Bot whose part does not run.
@@ -255,6 +259,26 @@ func (h *host) judge(file string, content []byte, claimed map[string]string) ver
 }
 
 // startLocked starts a part for bot in sl, with a status and inbox of its own. h.mu is held.
+// keyOf answers what makes the key of the part of the Bot name: one key, made when first asked for.
+func (h *host) keyOf(name string) func() (*ecdsa.PrivateKey, error) {
+	return func() (*ecdsa.PrivateKey, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if key, held := h.keys[name]; held {
+			return key, nil
+		}
+		key, err := NewKey()
+		if err != nil {
+			return nil, err
+		}
+		if h.keys == nil {
+			h.keys = map[string]*ecdsa.PrivateKey{}
+		}
+		h.keys[name] = key
+		return key, nil
+	}
+}
+
 func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 	o := h.options
 	part := o
@@ -283,7 +307,7 @@ func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 		cancel()
 		<-done
 	}
-	runner := &service{options: part, started: func() { h.mark(sl, PartRunning, "") }}
+	runner := &service{options: part, started: func() { h.mark(sl, PartRunning, "") }, newKey: h.keyOf(bot.Name)}
 	if h.prepare != nil {
 		h.prepare(runner, bot)
 	}

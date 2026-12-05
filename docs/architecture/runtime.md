@@ -101,7 +101,9 @@ ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interf
 - Each Bot's inbox is under the daemon's state directory, so waiting messages outlive a restart.
 - It runs whether or not the place holds a Bot. A child that ends is started again, as a new instance, after a delay that grows while it keeps ending soon. Its termination reason is each Bot's `Available` reason until the next start.
 - On stop the daemon sends SIGTERM, waits for the child and kills it after a grace period. On Linux the kernel also signals the child where the daemon is gone without stopping it.
-- It is given no connector flags, because the daemon does not serve interfaces 6 and 7 yet (garam-bot#1231): a Bot runs with no workspace and reports `NoWorkspace`.
+- **Workspaces.** With `--container-host`, `--workspace-helper-image` and `--workspace-image HARNESS=IMAGE`, given together, the daemon links the container provider and serves the child interface 7 on the same listener, under the same trust, with a second credential of the audience `garam-workspace`, replaced as the first is. With none of them the child is given no connector flags, and a Bot runs with no workspace and reports `NoWorkspace`. Giving some of them fails the start. A WorkspaceClass the daemon serves names `provider: container`; any other is answered `unsupported`.
+- **What that server does not serve yet.** It has no model gateway, so its model base URL is empty and only a PC's user's login reaches a model. It has no tool proxy, so a Bot with tools waits for the gateway. It issues no session token. It deletes no workspace of a Bot that is gone (garam-bot#1439). The container provider gives a workspace no network.
+- The daemon serves no interface 6 (garam-bot#1231).
 
 - **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving more than one of them, or none, fails the start.
   - `--bots-dir` needs `--namespace`, a DNS label: the one namespace the host runs Bots of. A Bot that states no namespace is of the host's; one of another namespace is not started.
@@ -110,11 +112,11 @@ ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interf
   - A directory that cannot be read at start fails the start; one that cannot be read later leaves every part as it is.
   - `--hosting-url` needs `--hosting-trust-file` and `--hosting-credential-file`, takes its namespace from the assignment and refuses `--namespace`. The host makes its own key at start, apart from every part's, and long-polls the assignment. An assignment it cannot read leaves every part as it is.
   - `--mailbox-url` and its flags, and `--tool-subject-dir`, name one bot's mailbox and tool subjects, so they fail the start of a host of several. A Bot with a federated tool, or that garam declared, runs in a host of one until interface 11 gives each part its own (garam-bot#1365).
-- **A part per Bot.** Each part makes its own key and holds its own token, workspace, driver, message source and status, with every other flag as the host was given it:
+- **A part per Bot.** Each part holds its own key, token, workspace, driver, message source and status, with every other flag as the host was given it:
   - its inbox is `<--inbox-dir>/<name>`, made by the part, and `garam-bot send --bot NAME ID` gives it a message;
   - each request to its connector names it in `Garam-Bot`, beside the host's credential, where the host takes its Bots from `--hosting-url`; a part of a `--bots-dir` host presents the credential alone;
   - an added Bot starts a part, and a removed one stops it, as SIGTERM stops a host of one;
-  - a changed Bot, its generation or anything else it states, restarts the part with a new key, and a part whose Bot is unchanged runs on;
+  - a changed Bot, its generation or anything else it states, restarts the part with the same key, which the process makes once for each Bot name and a server has pinned (interface 7 PIN-1), and a part whose Bot is unchanged runs on;
   - a part that cannot start stays `BotInvalid` or `Failed` while the others run, and is started again only once its file changes.
 
   Of an assignment, a part is restarted where its Bot or its binding changed, and a change of `drain` reaches the running part, which then takes no new message and finishes the task in hand. Where the place is a PC, each part's session asks for the user's own login (interface 2's `model.userLogin`), and an adapter of a release before 0.4.0 is opened no session.

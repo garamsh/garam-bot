@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
+	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 )
 
 const (
@@ -56,12 +57,15 @@ type HostRunnerOptions struct {
 	Output io.Writer
 	// Logger receives the child's starts and ends; slog.Default() where nil.
 	Logger *slog.Logger
+	// Workspaces is the provider the child's Bots reach their workspaces through, by interface 7.
+	// Nil, the daemon serves none and the child is given no connector.
+	Workspaces *WorkspaceProvider
 }
 
 // HostRunner keeps the place's one host child, "garam-bot run", running, and serves it interface 9
-// (ADR 0047 decision 8).
+// and, with a workspace provider, interface 7 (ADR 0047 decision 8).
 type HostRunner interface {
-	// Run serves interface 9 and runs the host child, starting it again where it ends, until ctx
+	// Run serves the child and runs the host child, starting it again where it ends, until ctx
 	// ends. It returns once the child has ended and the server is closed.
 	Run(ctx context.Context)
 }
@@ -72,6 +76,10 @@ type hostRunner struct {
 	listener net.Listener
 	handler  http.Handler
 	origin   string
+	// access serves interface 7, and is nil where the daemon links no workspace provider.
+	access AccessServer
+	// The constants of the same names, which a test shortens.
+	credentialEvery, credentialCheck, stopGrace time.Duration
 }
 
 // NewHostRunner listens for the host child and writes the trust it reaches the listener by. The
@@ -87,8 +95,19 @@ func NewHostRunner(svc Service, opts HostRunnerOptions) (HostRunner, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &hostRunner{svc: svc, opts: opts, listener: listener, origin: origin}
+	r := &hostRunner{svc: svc, opts: opts, listener: listener, origin: origin,
+		credentialEvery: credentialEvery, credentialCheck: credentialCheck, stopGrace: hostStopGrace}
 	r.handler, err = NewHostingHandler(HostingOptions{Places: HostChild(svc), Origin: origin, Logger: opts.Logger})
+	if err == nil && opts.Workspaces != nil {
+		r.access, err = NewAccessServer(AccessOptions{Places: HostWorkspaces(svc), Workspaces: *opts.Workspaces, Origin: origin, Logger: opts.Logger})
+		if err == nil {
+			// Both interfaces are one listener, apart by their paths.
+			mux := http.NewServeMux()
+			mux.Handle("/", r.handler)
+			mux.Handle(access.PathPrefix, r.access)
+			r.handler = mux
+		}
+	}
 	if err == nil {
 		err = replaceFile(r.file("trust.pem"), trust)
 	}
@@ -114,6 +133,18 @@ func (r *hostRunner) Run(ctx context.Context) {
 		stopServing()
 		<-served
 	}()
+	if r.access != nil {
+		// Its dials, which the server's close leaves open, outlive ctx as the server does.
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			r.access.Run(serving)
+		}()
+		defer func() {
+			stopServing()
+			<-closed
+		}()
+	}
 	// Linux ties a child's parent-death signal to the thread that started it, so this goroutine keeps
 	// its thread for as long as it has a child.
 	runtime.LockOSThread()
@@ -156,16 +187,23 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 	}
 	written := time.Now()
 
-	command := exec.CommandContext(ctx, r.opts.Executable, "run",
+	args := []string{"run",
 		"--hosting-url", r.origin,
 		"--hosting-trust-file", r.file("trust.pem"),
 		"--hosting-credential-file", r.file("credential"),
 		"--status-file", r.file("status.json"),
 		"--inbox-dir", r.opts.InboxDir,
-		"--termination-log", r.file("termination-log"))
+		"--termination-log", r.file("termination-log")}
+	if r.access != nil {
+		args = append(args,
+			"--connector-url", r.origin,
+			"--connector-trust-file", r.file("trust.pem"),
+			"--workspace-credential-file", r.file("workspace-credential"))
+	}
+	command := exec.CommandContext(ctx, r.opts.Executable, args...) //nolint:gosec // the daemon's own binary and files
 	command.Stdout, command.Stderr = r.opts.Output, r.opts.Output
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
-	command.WaitDelay = hostStopGrace
+	command.WaitDelay = r.stopGrace
 	stopWithParent(command)
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("start the host child: %w", err)
@@ -177,7 +215,7 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 	refreshed := make(chan struct{})
 	go func() {
 		defer close(refreshed)
-		ticker := time.NewTicker(credentialCheck)
+		ticker := time.NewTicker(r.credentialCheck)
 		defer ticker.Stop()
 		for {
 			select {
@@ -185,7 +223,7 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 				return
 			case <-ticker.C:
 				// Round(0) compares wall clocks: the monotonic clock stands still while a machine sleeps.
-				if time.Now().Round(0).Sub(written.Round(0)) < credentialEvery {
+				if time.Now().Round(0).Sub(written.Round(0)) < r.credentialEvery {
 					continue
 				}
 				if err := r.writeCredential(); err != nil {
@@ -202,12 +240,22 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 	return err
 }
 
+// writeCredential replaces the child's credentials, one of each interface's audience.
 func (r *hostRunner) writeCredential() error {
-	credential, err := r.svc.Credential(HostingAudience, maxCredentialLife)
-	if err != nil {
-		return fmt.Errorf("issue the host child's credential: %w", err)
+	files := map[string]string{HostingAudience: "credential"}
+	if r.access != nil {
+		files[WorkspaceAudience] = "workspace-credential"
 	}
-	return replaceFile(r.file("credential"), []byte(credential))
+	for audience, name := range files {
+		credential, err := r.svc.Credential(audience, maxCredentialLife)
+		if err != nil {
+			return fmt.Errorf("issue the host child's %s credential: %w", audience, err)
+		}
+		if err := replaceFile(r.file(name), []byte(credential)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // termination is the reason and message a host child that ended with err gave: its termination

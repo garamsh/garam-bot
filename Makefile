@@ -1,4 +1,4 @@
-.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
+.PHONY: lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-workspace-access-reference conformance-workspace-access-production conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -428,25 +428,40 @@ conformance-bot-token:
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
 
-# Interface 7's server suite against its reference server
-# (api/workspace-access/v1alpha1/conformance.md), served and counted as
-# interface 6's is above.
+# Interface 7's server suite (api/workspace-access/v1alpha1/conformance.md),
+# served and counted as interface 6's is above. It runs once against the
+# reference server and once against garam-bot's daemon, which cmd/garam-bot's
+# test binary serves as `access-fixture` over the daemon's own service and
+# workspace server. The daemon's run leaves out the check that a Bot made
+# again under its name no longer has its old workspace, and the case of a gone
+# Bot's workspace: the daemon deletes no gone Bot's workspaces yet
+# (garam-bot#1439).
 WORKSPACE_ACCESS_REFERENCE = $(CURDIR)/.cache/workspace-access-reference
+WORKSPACE_ACCESS_FIXTURE = $(CURDIR)/.cache/workspace-access-fixture
+workspace_access_build_reference = cd api && go build -o "$(WORKSPACE_ACCESS_REFERENCE)" ./workspace-access/v1alpha1/reference/cmd/workspace-access-reference
+workspace_access_build_production = go test -c -o "$(WORKSPACE_ACCESS_FIXTURE)" ./cmd/garam-bot
+workspace_access_command_reference = $(WORKSPACE_ACCESS_REFERENCE)
+workspace_access_command_production = $(WORKSPACE_ACCESS_FIXTURE) access-fixture
+workspace_access_skip_production = -skip 'TestServer/BOT-1/a_bot_made_again_under_its_name/the_old_bot|TestServer/WS-1/a_workspace_whose_bot_is_gone'
+workspace_access_served_reference = the reference server
+workspace_access_served_production = garam-bot's daemon
 
-conformance-workspace-access:
-	cd api && go build -o "$(WORKSPACE_ACCESS_REFERENCE)" ./workspace-access/v1alpha1/reference/cmd/workspace-access-reference
+conformance-workspace-access: conformance-workspace-access-reference conformance-workspace-access-production
+
+conformance-workspace-access-reference conformance-workspace-access-production: conformance-workspace-access-%:
+	$(workspace_access_build_$*)
 	@dir=$$(mktemp -d); status=0; \
-	"$(WORKSPACE_ACCESS_REFERENCE)" --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
+	$(workspace_access_command_$*) --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null; rm -r -- "$${dir:?}"' EXIT; \
 	for _ in $$(seq 100); do [ -s "$$dir/ready" ] && break; sleep 0.1; done; \
 	[ -s "$$dir/ready" ] || { cat "$$dir/server.log" >&2; exit 1; }; \
 	cd api || exit 1; \
 	CONFORMANCE_BASE_URL="$$(cat "$$dir/url")" CONFORMANCE_TRUST_FILE="$$dir/ca.pem" \
-	CONFORMANCE_FIXTURE="$(WORKSPACE_ACCESS_REFERENCE) --dir $$dir" \
-		go test -tags=conformance ./workspace-access/v1alpha1/conformance/server/ -v -count=1 >"$$dir/log" 2>&1 || status=$$?; \
+	CONFORMANCE_FIXTURE="$(workspace_access_command_$*) --dir $$dir" \
+		go test -tags=conformance ./workspace-access/v1alpha1/conformance/server/ $(workspace_access_skip_$*) -v -count=1 >"$$dir/log" 2>&1 || status=$$?; \
 	cat "$$dir/log"; \
 	passed=$$(grep -c '^    --- PASS' "$$dir/log"); \
-	echo "conformance-workspace-access: conformance.md's server suite against the reference server:" \
+	echo "conformance-workspace-access: conformance.md's server suite against $(workspace_access_served_$*):" \
 		"$$passed passed, $$(grep -c '^    --- FAIL' "$$dir/log") failed"; \
 	test "$$passed" -gt 0 || exit 1; \
 	exit $$status
