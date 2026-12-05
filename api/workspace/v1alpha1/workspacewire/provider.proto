@@ -105,6 +105,7 @@ message CapabilitiesResponse {
   bool egress = 2;
   bool stdin = 3;
   bool labels = 4;
+  bool public_network = 5;
 }
 
 message CreateRequest {

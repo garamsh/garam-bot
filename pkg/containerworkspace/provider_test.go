@@ -113,12 +113,12 @@ func TestContainerFor_IsolatesTheWorkspaceAndRecordsItsSpec(t *testing.T) {
 	s.Env = map[string]string{"B": "2", "A": "1"}
 	s.Labels = map[string]string{"owner": "me"}
 
-	config, host, err := p.containerFor("ws", s)
+	config, host, err := p.containerFor("ws", s, container.NetworkMode("none"))
 	require.NoError(t, err)
 
 	assert.Equal(t, s.Image, config.Image)
 	assert.Equal(t, []string{"A=1", "B=2"}, config.Env)
-	assert.Equal(t, container.NetworkMode("none"), host.NetworkMode, "no network but the loopback")
+	assert.Equal(t, container.NetworkMode("none"), host.NetworkMode, "the network mode it was given")
 	assert.Equal(t, []string{"ALL"}, host.CapDrop)
 	assert.Equal(t, []string{"no-new-privileges"}, host.SecurityOpt)
 	assert.Equal(t, int64(64<<20), host.Memory)

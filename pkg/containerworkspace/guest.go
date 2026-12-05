@@ -51,7 +51,7 @@ func (p *Provider) Exec(ctx context.Context, name v1alpha1.Name, req v1alpha1.Ex
 		defer cancel()
 	}
 
-	return p.exec(ctx, name, req.Command, req.Stdin)
+	return p.exec(ctx, p.objectName(name), req.Command, req.Stdin)
 }
 
 // ReadFile returns the file at path, read by the helper (FILE-1, FILE-2).
@@ -62,7 +62,7 @@ func (p *Provider) ReadFile(ctx context.Context, name v1alpha1.Name, path string
 	if _, err := p.running(ctx, name); err != nil {
 		return nil, err
 	}
-	res, err := p.exec(ctx, name, []string{helperPath, "read", path}, nil)
+	res, err := p.exec(ctx, p.objectName(name), []string{helperPath, "read", path}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (p *Provider) WriteFile(ctx context.Context, name v1alpha1.Name, path strin
 	if _, err := p.running(ctx, name); err != nil {
 		return err
 	}
-	res, err := p.exec(ctx, name, []string{helperPath, "write", path}, content)
+	res, err := p.exec(ctx, p.objectName(name), []string{helperPath, "write", path}, content)
 	if err != nil {
 		return err
 	}
@@ -101,8 +101,8 @@ func (p *Provider) WriteFile(ctx context.Context, name v1alpha1.Name, path strin
 	return fmt.Errorf("write %s: helper exit %d: %s", path, res.ExitCode, bytes.TrimSpace(res.Stderr))
 }
 
-// exec runs command in the workspace's container with stdin and returns its result whole.
-func (p *Provider) exec(ctx context.Context, name v1alpha1.Name, command []string, stdin []byte) (v1alpha1.ExecResult, error) {
+// exec runs command in the named container with stdin and returns its result whole.
+func (p *Provider) exec(ctx context.Context, name string, command []string, stdin []byte) (v1alpha1.ExecResult, error) {
 	attached, err := p.attach(ctx, name, command)
 	if err != nil {
 		return v1alpha1.ExecResult{}, err
@@ -156,9 +156,9 @@ type attached struct {
 	resp client.ExecAttachResult
 }
 
-// attach starts command in the workspace's container, attached to its three streams.
-func (p *Provider) attach(ctx context.Context, name v1alpha1.Name, command []string) (attached, error) {
-	created, err := p.engine.ExecCreate(ctx, p.objectName(name), client.ExecCreateOptions{AttachStdin: true, AttachStdout: true, AttachStderr: true, Cmd: command})
+// attach starts command in the named container, attached to its three streams.
+func (p *Provider) attach(ctx context.Context, name string, command []string) (attached, error) {
+	created, err := p.engine.ExecCreate(ctx, name, client.ExecCreateOptions{AttachStdin: true, AttachStdout: true, AttachStderr: true, Cmd: command})
 	if err != nil {
 		return attached{}, fmt.Errorf("exec in %s: %w", name, err)
 	}
@@ -170,9 +170,9 @@ func (p *Provider) attach(ctx context.Context, name v1alpha1.Name, command []str
 	return attached{id: created.ID, resp: resp}, nil
 }
 
-// Dial opens a connection to one of the spec's ports (DIAL-1). The workspace has no network but
-// its loopback, so the connection is the file helper's dial in the container: its stdin and stdout
-// are joined to the port.
+// Dial opens a connection to one of the spec's ports (DIAL-1). Nothing reaches a workspace's
+// network from outside it, so the connection is the file helper's dial in the container: its stdin
+// and stdout are joined to the port.
 func (p *Provider) Dial(ctx context.Context, name v1alpha1.Name, port uint16) (net.Conn, error) {
 	spec, err := p.running(ctx, name)
 	if err != nil {
@@ -182,7 +182,7 @@ func (p *Provider) Dial(ctx context.Context, name v1alpha1.Name, port uint16) (n
 		return nil, fmt.Errorf("%w: port %d is not one of the spec's", v1alpha1.ErrInvalid, port)
 	}
 	// The exec outlives ctx, which bounds only its start.
-	a, err := p.attach(ctx, name, []string{helperPath, "dial", strconv.Itoa(int(port))})
+	a, err := p.attach(ctx, p.objectName(name), []string{helperPath, "dial", strconv.Itoa(int(port))})
 	if err != nil {
 		return nil, err
 	}

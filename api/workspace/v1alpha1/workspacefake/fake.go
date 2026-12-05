@@ -1,8 +1,9 @@
 // Package workspacefake is the in-memory implementation of the workspace provider interface,
 // v1alpha1: the reference implementation the conformance suite runs against while the version is
 // below v1. It runs no image. Its workspaces behave as the conformance image that
-// ../conformance.md describes: Exec runs `true`, `false` and `cat`, and every port of a spec echoes
-// what it is sent.
+// ../conformance.md describes: Exec runs `true`, `false`, `cat` and `connect`, and every port of a
+// spec echoes what it is sent. It has no network, so `connect` opens to a spec port on the loopback
+// alone, whatever its capabilities.
 package workspacefake
 
 import (
@@ -11,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -180,9 +182,22 @@ func (p *Provider) Exec(_ context.Context, name v1alpha1.Name, req v1alpha1.Exec
 		return v1alpha1.ExecResult{ExitCode: 1, Stdout: []byte{}, Stderr: []byte{}}, nil
 	case "cat":
 		return cat(req, w.files), nil
+	case "connect":
+		return connect(req, w.spec.Ports), nil
 	}
 
 	return v1alpha1.ExecResult{ExitCode: 127, Stdout: []byte{}, Stderr: []byte(req.Command[0] + ": not found\n")}, nil
+}
+
+// connect exits 0 where the address req names is a port of ports on the loopback.
+func connect(req v1alpha1.ExecRequest, ports []uint16) v1alpha1.ExecResult {
+	if len(req.Command) == 2 {
+		if address, err := netip.ParseAddrPort(req.Command[1]); err == nil && address.Addr().IsLoopback() && slices.Contains(ports, address.Port()) {
+			return v1alpha1.ExecResult{Stdout: []byte{}, Stderr: []byte{}}
+		}
+	}
+
+	return v1alpha1.ExecResult{ExitCode: 1, Stdout: []byte{}, Stderr: []byte("connect: no route to host\n")}
 }
 
 // cat answers the files req names after "cat" in order, or its Stdin when it names none, and exit

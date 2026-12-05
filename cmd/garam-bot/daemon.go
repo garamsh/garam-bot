@@ -28,6 +28,8 @@ type daemonConfig struct {
 	containerHost   string
 	helperImage     string
 	workspaceImages map[string]string
+	// Off unless the place's operator turns it on (ADR 0055).
+	workspaceNetwork bool
 }
 
 // newDaemonCommand returns the "garam-bot daemon" subcommand: it serves one place's local API,
@@ -59,6 +61,8 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringVar(&cfg.helperImage, "workspace-helper-image", "", "the workspace file helper's image, repository@sha256:<digest>")
 	flags.StringToStringVar(&cfg.workspaceImages, "workspace-image", nil, "the image of a harness's workspaces, harness=image, repeated for each; with --container-host and --workspace-helper-image, or none of the three, and then the daemon serves no workspaces")
 
+	flags.BoolVar(&cfg.workspaceNetwork, "workspace-network", false, "give each workspace made from then on the public IPv4 internet, and no private, link-local or host address; off, a workspace has no network")
+
 	return command
 }
 
@@ -72,12 +76,15 @@ func workspacesOf(cfg daemonConfig, place string) (*daemon.WorkspaceProvider, fu
 	}
 	switch set {
 	case 0:
+		if cfg.workspaceNetwork {
+			return nil, nil, errors.New("--workspace-network needs --container-host, --workspace-helper-image and --workspace-image")
+		}
 		return nil, func() error { return nil }, nil
 	case 3:
 	default:
 		return nil, nil, errors.New("--container-host, --workspace-helper-image and --workspace-image are set together")
 	}
-	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage})
+	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: cfg.workspaceNetwork})
 	if err != nil {
 		return nil, nil, fmt.Errorf("link the container provider: %w", err)
 	}

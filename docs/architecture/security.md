@@ -1,6 +1,6 @@
 # Security
 
-Governs the security model: trust domains, secret custody, and egress. Rationale: ADR 0003, ADR 0008, ADR 0010, ADR 0033, ADR 0037, ADR 0040.
+Governs the security model: trust domains, secret custody, and egress. Rationale: ADR 0003, ADR 0008, ADR 0010, ADR 0033, ADR 0037, ADR 0040, ADR 0055.
 
 The target direction replaces the execution boundary and the deployment topology described here (ADR 0031). This document describes the shipped shape until P2 of ADR 0031 lands.
 
@@ -18,6 +18,8 @@ The target direction replaces the execution boundary and the deployment topology
 ## Current state
 
 The workspace (`garam-bot workspace`) is the data plane and owns the untrusted-code path: Exec children run through its executor (`internal/workspace/shell`) dropped to the configured exec UID in the workspace directory, with a scrubbed environment, trust-class rlimits, a per-call timeout, and a fresh, empty network namespace (privileged unshare, or unprivileged userns+netns in the unprivileged shape, ADR 0008, ADR 0010). A drop the platform cannot perform fails closed with `agent_uid unavailable`, a resource cap it cannot apply fails closed the same way, and so does a deadline it could not enforce — signalling the account it drops to needs `CAP_KILL` (#612) — so no untrusted child runs uncapped or unbounded (ADR 0008, ADR 0010). In the unprivileged shape the workspace marks itself non-dumpable, so a same-account child cannot read its `/proc/<pid>/environ` (ADR 0003). When privileged the workspace chowns the workspace directory to the exec UID, so writes over the contract and exec'd children share one owner.
+
+A workspace of the daemon's container provider has no network unless the place's operator turns one on. With it on, a filter in the workspace's network namespace, which the workspace holds no capability to change, admits public IPv4 destinations and refuses private, link-local and the host's own addresses (ADR 0055).
 
 The workspace's gRPC listener is unauthenticated in this phase, so it serves loopback binds only: an unauthenticated gRPC listener carrying Exec is a remote shell into the workspace, and a non-loopback addr fails startup. The operations (`garam-bot workspace read|write|list|exec`) and the MCP server (`garam-bot workspace mcp`) reach it only through that listener (ADR 0027, ADR 0028).
 

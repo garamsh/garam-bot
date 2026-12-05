@@ -55,7 +55,7 @@ func TestConformance(t *testing.T) {
 		capabilities string
 		want         v1alpha1.Capabilities
 	}{
-		{"every capability", "snapshot,egress,stdin,labels", v1alpha1.Capabilities{Snapshot: true, Egress: true, Stdin: true, Labels: true}},
+		{"every capability", "snapshot,egress,stdin,labels,public-network", v1alpha1.Capabilities{Snapshot: true, Egress: true, Stdin: true, Labels: true, PublicNetwork: true}},
 		{"no capability", "", v1alpha1.Capabilities{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

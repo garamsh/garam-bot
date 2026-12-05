@@ -17,6 +17,8 @@ func TestWorkspacesOf_RefusesSomeOfTheContainerProvidersFlags(t *testing.T) {
 		_, _, err := workspacesOf(cfg, "place")
 		assert.ErrorContains(t, err, "are set together", name)
 	}
+	_, _, err := workspacesOf(daemonConfig{workspaceNetwork: true}, "place")
+	assert.ErrorContains(t, err, "--workspace-network needs", "a network with no workspaces")
 	// The control: with none of them the daemon links no provider.
 	provider, closeProvider, err := workspacesOf(daemonConfig{}, "place")
 	require.NoError(t, err)

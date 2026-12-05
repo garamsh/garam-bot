@@ -3,6 +3,7 @@ package conformance
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"io"
 	"maps"
 	"net/netip"
@@ -41,6 +42,7 @@ func Cases() []Case {
 		{Requirement: "LABEL-1", Name: "labels are refused without the labels capability", run: labelsRefused},
 		{Requirement: "NET-1", Name: "egress rules are refused without the egress capability", run: egressRefused},
 		{Requirement: "NET-1", Name: "egress rules are taken with the egress capability", run: egressTaken},
+		{Requirement: "NET-1", Name: "a rule-less workspace on the public network reaches no private, link-local or host address", run: publicNetworkKeepsPrivate},
 		{
 			Requirement: "NET-1", Name: "a workspace sends nothing its egress rules do not allow",
 			Pending: "needs a conformance image that reports what it can reach; the reference implementation sends nothing",
@@ -368,6 +370,36 @@ func egressTaken(t *testing.T, e *env) {
 	spec := e.spec()
 	spec.Egress = []v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocol: v1alpha1.ProtocolTCP, Ports: []v1alpha1.PortRange{{First: 443, Last: 443}}}}
 	e.running(t, spec)
+}
+
+// unreachable are addresses no workspace on the public network reaches: one of each private range,
+// the cloud metadata address in both families, and a unique local address.
+var unreachable = []string{
+	"10.255.255.1:80", "172.16.0.1:80", "192.168.255.254:80", "100.64.0.1:80", "169.254.169.254:80",
+	"[fd00:ec2::254]:80", "[fc00::1]:80",
+}
+
+func publicNetworkKeepsPrivate(t *testing.T, e *env) {
+	if !e.caps.PublicNetwork {
+		t.Skip("the implementation offers no public network")
+	}
+	name := e.running(t, e.spec())
+	connect := func(address string) int32 {
+		res, err := e.Provider.Exec(t.Context(), name, v1alpha1.ExecRequest{Command: []string{"connect", address}})
+		wantNoErr(t, "Exec connect "+address, err)
+
+		return res.ExitCode
+	}
+	// The control: the command opens a connection where one is to be had.
+	echo := fmt.Sprintf("127.0.0.1:%d", EchoPort)
+	if code := connect(echo); code != 0 {
+		t.Fatalf("connect %s: exit %d, want 0", echo, code)
+	}
+	for _, address := range append(slices.Clone(unreachable), e.Unreachable...) {
+		if code := connect(address); code != 1 {
+			t.Errorf("connect %s: exit %d, want 1", address, code)
+		}
+	}
 }
 
 func snapshotIdempotent(t *testing.T, e *env) {

@@ -1,5 +1,5 @@
 # The conformance image of interface 3 (api/workspace/v1alpha1/conformance.md):
-# true, false and cat on the PATH, and an echo on TCP port 7. It exists for the
+# true, false, cat and connect on the PATH, and an echo on TCP port 7. It exists for the
 # Pod and container providers' suites and is never released, so `make build-images`
 # does not build it; `make test-podworkspace` does, and loads it into kind, and
 # `make test-containerworkspace` does, and pushes it to a local registry.
@@ -14,7 +14,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/conformanceimage ./internal/podworkspace/conformanceimage \
     && mkdir -p /out/bin \
-    && for command in true false cat; do ln /out/conformanceimage /out/bin/$command; done
+    && for command in true false cat connect; do ln /out/conformanceimage /out/bin/$command; done
 
 FROM scratch
 COPY --from=build /out/conformanceimage /conformanceimage

@@ -155,3 +155,20 @@ func TestRun_DialToAPortNobodyListensOnExitsFailure(t *testing.T) {
 	assert.Equal(t, exitFailure, run([]string{"dial", port}, strings.NewReader(""), &out, &errOut))
 	assert.Equal(t, exitFailure, run([]string{"dial", "0"}, strings.NewReader(""), &out, &errOut), "port 0 is no port")
 }
+
+// The filter itself needs a network namespace and is proved by the container provider's suite; what
+// is held here is that nothing but IPv4 prefixes reaches it.
+func TestRun_BlockAndGuardRefuseWhatIsNoIPv4Prefix(t *testing.T) {
+	for name, args := range map[string][]string{
+		"block with nothing":   {"block"},
+		"block with a name":    {"block", "10.0.0.0/8", "metadata"},
+		"block with an IPv6":   {"block", "fc00::/7"},
+		"guard with nothing":   {"guard"},
+		"guard with no length": {"guard", "10.0.0.1"},
+	} {
+		var out, errOut bytes.Buffer
+
+		assert.Equal(t, exitFailure, run(args, nil, &out, &errOut), name)
+		assert.Regexp(t, "no prefix to refuse|is not an IPv4 prefix", errOut.String(), name)
+	}
+}
