@@ -18,7 +18,7 @@ A harness that signs in with the user's own login has to reach its model, and th
 - **The workspace starts after the filter.** The provider starts the holder, runs the helper's `block` in it to its end, with the addresses the host has then, and only then starts the workspace. The holder has no restart policy, so after the host restarts no workspace joins it before the provider's `Start` has filtered it again.
 - **Off** is the default and is `NetworkMode none`. A networked workspace met while the setting is off has its holder stopped and is refused with `ErrConflict`, because an engine moves no container to another namespace. A daemon that starts with the setting off stops the place's running holders, so a running workspace loses its network then and not at its next Start.
 
-In interface 3 this is `Capabilities.PublicNetwork` and the NET-1 of release 0.7.0. It is a release and not a new version because a caller meets the change only where the place's operator turned the network on, the default still sends nothing out, and the capability that reports it is an addition. The container provider reports the field once the root module requires an `api/` tag that holds it (garam-bot#1441).
+In interface 3 this is `Capabilities.PublicNetwork` and the NET-1 of release 0.7.0. It is a release and not a new version because a caller meets the change only where the place's operator turned the network on, the default still sends nothing out, and the capability that reports it is an addition.
 
 Rejected:
 
