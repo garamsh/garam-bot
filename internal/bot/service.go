@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -66,6 +67,10 @@ type Options struct {
 	MailboxOrigin string
 	GaramRootFile string
 	BotGRN        string
+	// BindingCredentialDir holds the place's credential for each controller binding's interface 6
+	// server, one file named by the binding, read again for each request. A host of an assignment then
+	// obtains the token of each Bot whose assignment carries a binding from that binding's server.
+	BindingCredentialDir string
 	// TaskHooks answers, for each Bot run, who is told of its tasks and the flag that drains it, either
 	// of them nil for none. It is called each time a Bot starts, and a host of several calls it from its
 	// parts. A Bot with no workspace has no task.
@@ -92,6 +97,9 @@ type service struct {
 	// availability the part computes.
 	botHeader string
 	userLogin bool
+	// binding is the controller binding the assignment carries for the Bot, nil for one the place
+	// declared.
+	binding json.RawMessage
 	// newKey makes the Bot's key; NewKey where nil, which a host of one leaves it.
 	newKey    func() (*ecdsa.PrivateKey, error)
 	available func(a Availability, generation int64)
@@ -112,7 +120,7 @@ func (s *service) Run(ctx context.Context) error {
 	if o.HostingURL != "" {
 		return s.assigned(ctx)
 	}
-	if o.HostingTrustFile != "" || o.HostingCredentialFile != "" {
+	if o.HostingTrustFile != "" || o.HostingCredentialFile != "" || o.BindingCredentialDir != "" {
 		return errNoHostingURL
 	}
 	if o.BotsDir != "" {
@@ -231,18 +239,27 @@ func (s *service) runBot(ctx context.Context, bot *v1alpha1.Bot) error {
 	}
 }
 
-// placeClients builds what reaches the place's connector, both bound to one key the process makes
-// (KEY-1): interface 6's token source where a credential file is given, and interface 7's workspace of
+// placeClients builds what reaches the place's connector and the Bot's controller, both bound to one
+// key the process makes (KEY-1): interface 6's token source, of the Bot's controller binding where the
+// host holds a credential for it and else of a given credential file, and interface 7's workspace of
 // the Bot's first attachment where a workspace credential file is given and the Bot has one.
 func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, error) {
 	o := s.options
+	var controller *controllerBinding
+	if o.BindingCredentialDir != "" && s.binding != nil {
+		var err error
+		if controller, err = parseControllerBinding(s.binding, o.BindingCredentialDir); err != nil {
+			return nil, nil, err
+		}
+	}
 	if o.ConnectorURL == "" {
 		if o.CredentialFile != "" || o.WorkspaceCredentialFile != "" {
 			return nil, nil, errNoConnector
 		}
-		return nil, nil, nil
-	}
-	if o.ConnectorTrustFile == "" || (o.CredentialFile == "" && o.WorkspaceCredentialFile == "") {
+		if controller == nil {
+			return nil, nil, nil
+		}
+	} else if o.ConnectorTrustFile == "" || (o.CredentialFile == "" && o.WorkspaceCredentialFile == "") {
 		return nil, nil, errNoPlace
 	}
 	newKey := s.newKey
@@ -254,14 +271,17 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 		return nil, nil, err
 	}
 	var token *TokenSource
-	if o.CredentialFile != "" {
+	switch {
+	case controller != nil:
+		token = controller.tokenSource(key, o.Now, o.Sleep)
+	case o.CredentialFile != "":
 		if token, err = NewTokenSource(o.ConnectorURL, o.ConnectorTrustFile, o.CredentialFile, key, o.Now, o.Sleep); err != nil {
 			return nil, nil, err
 		}
-		token.bot = s.botHeader
 	}
 	var identity ServiceExchanger
 	if token != nil {
+		token.bot = s.botHeader
 		// The controller's token endpoint is reached where the place configured its controller, as the
 		// mailbox is (ADR 0054 decision 2).
 		token.ExchangeAt(o.MailboxURL, o.MailboxOrigin, o.GaramRootFile)

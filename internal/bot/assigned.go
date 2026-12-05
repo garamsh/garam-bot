@@ -21,7 +21,7 @@ var (
 	errHostingSources   = errors.New("--hosting-url, --bots-dir and --bot-file are three sources of Bots; give one")
 	errHostingNamespace = errors.New("--hosting-url takes its namespace from the assignment; give no --namespace")
 	errNoHostingFiles   = errors.New("--hosting-url needs --hosting-trust-file and --hosting-credential-file")
-	errNoHostingURL     = errors.New("--hosting-trust-file and --hosting-credential-file need --hosting-url")
+	errNoHostingURL     = errors.New("--hosting-trust-file, --hosting-credential-file and --binding-credential-dir need --hosting-url")
 )
 
 // assigned runs one part per Bot the place assigns the host by interface 9, and reports each one's
@@ -143,6 +143,7 @@ func (h *host) assign(ctx context.Context, a hosting.Assignment, reports *report
 		name       string
 		generation int64
 		drain      bool
+		binding    json.RawMessage
 	}
 	want := map[string]wanted{}
 	claimed := map[string]string{}
@@ -162,7 +163,7 @@ func (h *host) assign(ctx context.Context, a hosting.Assignment, reports *report
 		}
 		v := h.judge(file, b.Bot, claimed)
 		v.key = a.Namespace + "\n" + canonical(b.Bot) + "\n" + canonical(b.Binding)
-		w := wanted{verdict: v, generation: head.Metadata.Generation, drain: b.Drain}
+		w := wanted{verdict: v, generation: head.Metadata.Generation, drain: b.Drain, binding: b.Binding}
 		if validBotName(file) == nil {
 			w.name = file
 		}
@@ -191,7 +192,7 @@ func (h *host) assign(ctx context.Context, a hosting.Assignment, reports *report
 		if present {
 			h.stopLocked(sl)
 		}
-		sl = &slot{key: w.key, HostedBot: HostedBot{File: file, Name: w.name, Generation: w.generation, Since: o.Now()}}
+		sl = &slot{key: w.key, binding: w.binding, HostedBot: HostedBot{File: file, Name: w.name, Generation: w.generation, Since: o.Now()}}
 		h.slots[file] = sl
 		if w.bot == nil {
 			sl.State, sl.Message = string(w.reason), w.message

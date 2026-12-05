@@ -39,6 +39,13 @@ const (
 	hostSteady       = time.Minute
 	// maxTerminationBytes bounds what is read of the host child's termination message.
 	maxTerminationBytes = 1 << 10
+	// bindingCredentials is the directory, below the host directory, of the child's credentials for
+	// the controller bindings' interface 6 servers.
+	bindingCredentials = "binding-credentials"
+	// connectorAudienceSuffix ends the audience of a binding's interface 6 server, after the binding's
+	// name (interface 12's CRED-2). Each controller's is its own, so no controller can present at
+	// another's server a credential it was sent.
+	connectorAudienceSuffix = "-connector"
 )
 
 // terminationReason is the shape of a condition's reason.
@@ -48,7 +55,7 @@ var terminationReason = regexp.MustCompile(`^[A-Z][A-Za-z]{0,63}$`)
 type HostRunnerOptions struct {
 	// Executable is the garam-bot binary the child is run from.
 	Executable string
-	// Dir holds the child's files: the trust and the credential it reaches the daemon with, its
+	// Dir holds the child's files: the trust and the credentials it is given, its
 	// status and its termination message. It is made where it is missing.
 	Dir string
 	// InboxDir holds each Bot's inbox, one directory per Bot.
@@ -88,7 +95,7 @@ func NewHostRunner(svc Service, opts HostRunnerOptions) (HostRunner, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(opts.Dir, bindingCredentials), 0o700); err != nil {
 		return nil, fmt.Errorf("make the host directory: %w", err)
 	}
 	listener, origin, trust, err := ListenHosting(time.Now())
@@ -185,6 +192,9 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 	if err := r.writeCredential(); err != nil {
 		return err
 	}
+	if err := r.writeBindingCredentials(); err != nil {
+		return err
+	}
 	written := time.Now()
 
 	args := []string{"run",
@@ -192,6 +202,7 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 		"--hosting-trust-file", r.file("trust.pem"),
 		"--hosting-credential-file", r.file("credential"),
 		"--status-file", r.file("status.json"),
+		"--binding-credential-dir", r.file(bindingCredentials),
 		"--inbox-dir", r.opts.InboxDir,
 		"--termination-log", r.file("termination-log")}
 	if r.access != nil {
@@ -222,6 +233,11 @@ func (r *hostRunner) runChild(ctx context.Context) error {
 			case <-ended:
 				return
 			case <-ticker.C:
+				// Every check: a binding's server takes a credential once for a Bot, and refuses one issued
+				// before it started, and a binding may be new.
+				if err := r.writeBindingCredentials(); err != nil {
+					r.opts.Logger.Error("host child's binding credentials not replaced", "error", err)
+				}
 				// Round(0) compares wall clocks: the monotonic clock stands still while a machine sleeps.
 				if time.Now().Round(0).Sub(written.Round(0)) < r.credentialEvery {
 					continue
@@ -252,6 +268,20 @@ func (r *hostRunner) writeCredential() error {
 			return fmt.Errorf("issue the host child's %s credential: %w", audience, err)
 		}
 		if err := replaceFile(r.file(name), []byte(credential)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeBindingCredentials replaces the child's credential for each binding's interface 6 server.
+func (r *hostRunner) writeBindingCredentials() error {
+	for _, b := range r.svc.Bindings() {
+		credential, err := r.svc.Credential(b.Name+connectorAudienceSuffix, maxCredentialLife)
+		if err != nil {
+			return fmt.Errorf("issue the host child's credential for binding %s: %w", b.Name, err)
+		}
+		if err := replaceFile(filepath.Join(r.file(bindingCredentials), b.Name), []byte(credential)); err != nil {
 			return err
 		}
 	}

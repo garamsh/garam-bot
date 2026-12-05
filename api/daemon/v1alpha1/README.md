@@ -250,7 +250,7 @@ The daemon issues the place's credentials to the host child (ADR 0047), which pr
 - **CRED-2.** A place credential is a compact JWS signed ES256 with a key of CRED-1. Its header carries the key's `kid`. Its claims are:
   - `iss`: `urn:garam-bot:place:<place id>`;
   - `sub`: the host child's instance (PLACE-1 `host.instance`);
-  - `aud`: exactly one audience, that of the interface the credential is for;
+  - `aud`: exactly one audience, that of the interface the credential is for. That of a controller's interface 6 server (BIND-1 `botTokenUrl`) is the binding's `name` followed by `-connector`, `garam-connector` for a binding `garam`, so a controller cannot present at another's server a credential it was sent;
   - `iat` and `exp`, with `exp` at most 3600 seconds after `iat`;
   - `jti`: unique.
 - **CRED-3.** The daemon MUST make its signing keys in memory at each start and MUST NOT write them to a disk. A credential issued before a restart therefore stops verifying, as interfaces 6 and 7 require of their servers (their CRED-2). It SHOULD replace its signing key at least every 24 hours.

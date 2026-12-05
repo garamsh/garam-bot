@@ -25,6 +25,7 @@ A record states one current decision and is kept current: update the body when t
 6. **`garam-bot run` takes `--connector-url`, `--connector-trust-file` and `--credential-file`** in place of `--token-file`. It reads the trust file again as it changes, and the credential file again for each request. Without `--connector-url`, the bot runs with no garam identity.
 7. **The server resolves the bot from what its place applied**, never from a mark on the bot another writer can set. It limits each bot's exchanges with garam alone, so one bot's failed requests cost no other bot.
 8. **At a cluster**, garam's connector serves interface 6 over TLS with a certificate it makes itself. The place's credential is the Bot's projected ServiceAccount token. garam-bot-operator's ADR 0097 decides both.
+9. **At a PC**, the controller's connector serves interface 6 and the controller binding names its URL and roots. The daemon issues its host child a place credential for each binding, of the audience `<binding name>-connector`, which the connector verifies through interface 12 (CRED-4). A part whose server is unreachable or refuses runs without a token.
 
 ## Consequences
 

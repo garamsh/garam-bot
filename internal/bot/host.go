@@ -169,6 +169,8 @@ type host struct {
 
 // slot is one Bot file and the part running its Bot, if any.
 type slot struct {
+	// binding is the Bot's controller binding, which a host of an assignment has alone.
+	binding json.RawMessage
 	HostedBot
 	// key is what the file was read as: the Bot as interface 1 states it, or the file's content where
 	// it holds no Bot. A slot whose key is unchanged is left as it is.
@@ -307,7 +309,7 @@ func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 		cancel()
 		<-done
 	}
-	runner := &service{options: part, started: func() { h.mark(sl, PartRunning, "") }, newKey: h.keyOf(bot.Name)}
+	runner := &service{options: part, started: func() { h.mark(sl, PartRunning, "") }, newKey: h.keyOf(bot.Name), binding: sl.binding}
 	if h.prepare != nil {
 		h.prepare(runner, bot)
 	}
