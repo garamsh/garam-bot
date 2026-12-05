@@ -65,7 +65,7 @@ func New(cfg Config) (*Provider, error) {
 func (p *Provider) Close() error { return p.engine.Close() }
 
 // Capabilities reports what the engine cannot do as false: it enforces no egress rule and
-// snapshots no volume (NET-1, SNAP-3).
+// snapshots no volume (NET-1, SNAP-3). PublicNetwork is the place's setting.
 func (p *Provider) Capabilities(context.Context) (v1alpha1.Capabilities, error) {
-	return v1alpha1.Capabilities{Stdin: true, Labels: true}, nil
+	return v1alpha1.Capabilities{Stdin: true, Labels: true, PublicNetwork: p.cfg.PublicNetwork}, nil
 }

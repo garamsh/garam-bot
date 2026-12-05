@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    bot.garam.sh/spec-release.v1alpha1: 0.5.0
+    bot.garam.sh/spec-release.v1alpha1: 0.6.0
     controller-gen.kubebuilder.io/version: v0.21.0
   name: bots.bot.garam.sh
 spec:
@@ -115,6 +115,48 @@ spec:
                     maxItems: 64
                     type: array
                     x-kubernetes-list-type: set
+                  services:
+                    description: |-
+                      Services are the services the bot's workspace reaches with their own clients, each named once
+                      (SVC-1). Added in release 0.6.0.
+                    items:
+                      description: |-
+                        ServicePermission is one service the bot's workspace reaches directly, under the bot's own
+                        identity, with a short-lived token of the service's audience the place obtains (SVC-2).
+                      properties:
+                        audience:
+                          description: Audience is the audience the deployment accepts,
+                            which the place's exchange asks for.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[\x21-\x7e]+$
+                          type: string
+                        name:
+                          description: Name is the service, which says how the workspace
+                            presents it.
+                          enum:
+                          - codehub
+                          type: string
+                        server:
+                          description: 'Server is the service''s deployment: an https
+                            URL in the form of a tool''s server.'
+                          maxLength: 2048
+                          pattern: ^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: 'the URL names a host of the place''s own network:
+                              localhost, *.svc, *.cluster.local or *.internal'
+                            rule: '!self.matches(''^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$'')'
+                      required:
+                      - audience
+                      - name
+                      - server
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                   tools:
                     description: Tools are the tools the bot may call, each named
                       once.

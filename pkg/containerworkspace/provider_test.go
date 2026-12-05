@@ -57,6 +57,16 @@ func TestCapabilities_ReportsWhatTheEngineCannotDoAsFalse(t *testing.T) {
 	assert.Equal(t, v1alpha1.Capabilities{Stdin: true, Labels: true}, caps)
 }
 
+func TestCapabilities_ReportsThePublicNetworkWhereThePlaceTurnsItOn(t *testing.T) {
+	p := provider(t)
+	p.cfg.PublicNetwork = true
+
+	caps, err := p.Capabilities(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha1.Capabilities{Stdin: true, Labels: true, PublicNetwork: true}, caps)
+}
+
 func TestCreate_RefusesWhatItCannotKeepWithoutReachingTheEngine(t *testing.T) {
 	withEgress := spec()
 	withEgress.Egress = []v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: v1alpha1.ProtocolTCP}}

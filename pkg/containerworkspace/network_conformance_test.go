@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/garam-bot/api/workspace/v1alpha1"
+	"github.com/garamsh/garam-bot/api/workspace/v1alpha1/conformance"
 	"github.com/garamsh/garam-bot/pkg/containerworkspace"
 )
 
@@ -70,20 +71,10 @@ func bridgeLinkLocal(t *testing.T, engine *client.Client) []string {
 	return nil
 }
 
-// TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost holds ADR 0055 against
-// a real engine. It needs a host that reaches the public internet.
-func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t *testing.T) {
-	engineProvider(t) // skips where no engine is pointed at
-	provider := networkProvider(t, true)
-	ctx := t.Context()
-	const name = v1alpha1.Name("networked")
-	// The test's own context has ended by the time a cleanup runs.
-	t.Cleanup(func() { _ = provider.Delete(context.Background(), name) })
-	spec := v1alpha1.Spec{Image: os.Getenv("CONTAINER_WORKSPACE_CONFORMANCE_IMAGE"), Resources: resources, Ports: []uint16{7}}
-	_, _, err := provider.Create(ctx, name, spec)
-	require.NoError(t, err)
-
-	// A listener on every address of this host: what the workspace is refused is there to reach.
+// hostListener listens on every address of this host and returns each non-loopback IPv4 one with
+// its port, so that what a workspace is refused is there to reach.
+func hostListener(t *testing.T) []string {
+	t.Helper()
 	listener, err := net.Listen("tcp4", "0.0.0.0:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
@@ -97,7 +88,7 @@ func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t
 		}
 	}()
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	var hostTargets []string
+	var targets []string
 	addresses, err := net.InterfaceAddrs()
 	require.NoError(t, err)
 	for _, address := range addresses {
@@ -106,10 +97,46 @@ func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t
 			conn, err := net.DialTimeout("tcp4", target, time.Second)
 			require.NoError(t, err, "the control: the host reaches its own listener at %s", target)
 			_ = conn.Close()
-			hostTargets = append(hostTargets, target)
+			targets = append(targets, target)
 		}
 	}
-	require.NotEmpty(t, hostTargets)
+	require.NotEmpty(t, targets)
+
+	return targets
+}
+
+// TestConformance_PublicNetwork runs interface 3's suite against a place whose network is on, with
+// this host's addresses among what NET-1 holds a workspace to not reaching.
+func TestConformance_PublicNetwork(t *testing.T) {
+	engineProvider(t) // skips where no engine is pointed at
+	provider := networkProvider(t, true)
+	caps, err := provider.Capabilities(t.Context())
+	require.NoError(t, err)
+	require.True(t, caps.PublicNetwork, "the suite skips its NET-1 case of the public network without it")
+
+	conformance.Run(t, conformance.Subject{
+		Provider:    provider,
+		Image:       os.Getenv("CONTAINER_WORKSPACE_CONFORMANCE_IMAGE"),
+		Resources:   resources,
+		Timeout:     3 * time.Minute,
+		Unreachable: hostListener(t),
+	})
+}
+
+// TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost holds ADR 0055 against
+// a real engine. It needs a host that reaches the public internet.
+func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t *testing.T) {
+	engineProvider(t) // skips where no engine is pointed at
+	provider := networkProvider(t, true)
+	ctx := t.Context()
+	const name = v1alpha1.Name("networked")
+	// The test's own context has ended by the time a cleanup runs.
+	t.Cleanup(func() { _ = provider.Delete(context.Background(), name) })
+	spec := v1alpha1.Spec{Image: os.Getenv("CONTAINER_WORKSPACE_CONFORMANCE_IMAGE"), Resources: resources, Ports: []uint16{7}}
+	_, _, err := provider.Create(ctx, name, spec)
+	require.NoError(t, err)
+
+	hostTargets := hostListener(t)
 
 	engine, err := client.New(client.FromEnv)
 	require.NoError(t, err)
