@@ -486,3 +486,85 @@ func selfSignedRoot(t *testing.T) []byte {
 	require.NoError(t, err)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
+
+// seenBy runs askEnv in a session of r's spec and returns the harness's environment.
+func (r *rig) seenBy(t *testing.T) map[string]string {
+	t.Helper()
+	r.start("one")
+	var seen harnessSeen
+	require.NoError(t, json.Unmarshal([]byte(said(t, r.run("one", "t1", askEnv))), &seen))
+	env := map[string]string{}
+	for _, entry := range seen.Env {
+		name, value, _ := strings.Cut(entry, "=")
+		env[name] = value
+	}
+
+	return env
+}
+
+func TestAdapter_RunsTheHarnessWithTheUsersLoginAndNoModelCredentialOrEndpoint(t *testing.T) {
+	home, config := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	credentials := []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"}
+	for _, name := range credentials {
+		t.Setenv(name, "from-the-adapters-environment")
+	}
+
+	t.Run("with userLogin", func(t *testing.T) {
+		r := newRig(t)
+		r.spec.Model = v1alpha1.Model{UserLogin: true, Name: "a-model"}
+		env := r.seenBy(t)
+		assert.Equal(t, home, env["HOME"])
+		assert.Equal(t, config, env["CLAUDE_CONFIG_DIR"])
+		for _, name := range credentials {
+			assert.NotContains(t, env, name)
+		}
+	})
+	t.Run("through the gateway, the control", func(t *testing.T) {
+		env := newRig(t).seenBy(t)
+		assert.NotEqual(t, home, env["HOME"])
+		assert.NotEqual(t, config, env["CLAUDE_CONFIG_DIR"])
+		assert.Equal(t, "garam-bot-proxy", env["ANTHROPIC_AUTH_TOKEN"])
+		assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
+	})
+}
+
+func TestAdapter_RefusesUserLoginWithoutAUsersHome(t *testing.T) {
+	for name, home := range map[string]string{
+		"no HOME":             "",
+		"a relative HOME":     ".",
+		"a HOME that is gone": filepath.Join(t.TempDir(), "gone"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", home)
+			r := newRig(t)
+			gateway := r.spec
+			r.spec.Model = v1alpha1.Model{UserLogin: true}
+			status, body := r.do(http.MethodPut, "sessions/one", r.spec)
+			assert.Equal(t, http.StatusBadRequest, status, string(body))
+			assert.Contains(t, string(body), `"invalid"`)
+			// The control: the same adapter takes a session through the gateway.
+			status, body = r.do(http.MethodPut, "sessions/one", gateway)
+			assert.Equal(t, http.StatusCreated, status, string(body))
+		})
+	}
+}
+
+func TestAdapter_VerifiesAToolAgainstItsTrustFilesRootsAlone(t *testing.T) {
+	r := newRig(t)
+	tool := httptest.NewTLSServer(r.tool)
+	t.Cleanup(tool.Close)
+	trust := filepath.Join(r.files, "trust")
+	r.spec.Tools = []v1alpha1.Tool{{Name: "stub", URL: tool.URL, TokenFile: r.spec.Tools[0].TokenFile, TrustFile: trust}}
+	r.start("s")
+
+	require.NoError(t, os.WriteFile(trust, selfSignedRoot(t), 0o600))
+	said(t, r.run("s", "untrusted", askTool))
+	assert.Empty(t, r.tool.Seen(), "a call reached a tool whose root the trust file does not hold")
+
+	// The control: the same session reaches the tool once its file holds the tool's root.
+	require.NoError(t, os.WriteFile(trust, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tool.Certificate().Raw}), 0o600))
+	said(t, r.run("s", "trusted", askTool))
+	assert.Len(t, r.tool.Seen(), 1)
+}

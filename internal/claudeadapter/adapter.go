@@ -7,6 +7,9 @@
 // on a timer, so each of them is a loopback proxy of this package's (proxy.go): the harness is
 // pointed at the proxy, which reads the file for each request and sets the Authorization header.
 // The harness is given no credential of its own.
+//
+// A session with model.userLogin has no model gateway: the harness runs with the user's own home and
+// configuration directory, where their login is, and is given no model credential or endpoint.
 package claudeadapter
 
 import (
@@ -161,6 +164,10 @@ func (a *Adapter) serveSession(w http.ResponseWriter, r *http.Request, id string
 			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, err.Error())
 			return
 		}
+		if spec.Model.UserLogin && !hasUserHome() {
+			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "model.userLogin: the adapter has no user's home directory to find a login in")
+			return
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		switch {
@@ -211,12 +218,14 @@ func (a *Adapter) newSession(id string, spec v1alpha1.SessionSpec) (s *session, 
 			return nil, err
 		}
 	}
-	if s.model, err = startProxy(spec.Model.BaseURL, spec.Model.TokenFile, spec.Model.TrustFile, false, a.cfg.Log); err != nil {
-		return nil, err
+	if !spec.Model.UserLogin {
+		if s.model, err = startProxy(spec.Model.BaseURL, spec.Model.TokenFile, spec.Model.TrustFile, false, a.cfg.Log); err != nil {
+			return nil, err
+		}
 	}
 	servers := map[string]any{}
 	for _, t := range spec.Tools {
-		p, err := startProxy(t.URL, t.TokenFile, "", true, a.cfg.Log)
+		p, err := startProxy(t.URL, t.TokenFile, t.TrustFile, true, a.cfg.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -413,19 +422,43 @@ func (a *Adapter) runClaude(ctx context.Context, s *session, task v1alpha1.TaskR
 }
 
 // harnessEnv is the harness's whole environment: the adapter's own is not passed on, so no
-// credential of the workspace's reaches it but the placeholder (MODEL-1).
+// credential or model endpoint in it reaches the harness (MODEL-1). Through the gateway, the harness
+// has a home of the session's, the proxy's address and the placeholder. With the user's login, it has
+// the user's home and configuration directory, and their names, which a system keychain is read by.
 func (a *Adapter) harnessEnv(s *session) []string {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + filepath.Join(s.dir, "home"),
-		"CLAUDE_CONFIG_DIR=" + filepath.Join(s.dir, "config"),
-		"ANTHROPIC_BASE_URL=" + s.model.URL(),
-		"ANTHROPIC_AUTH_TOKEN=" + placeholderToken,
 		"DISABLE_AUTOUPDATER=1",
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 	}
+	if s.spec.Model.UserLogin {
+		for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR", "USER", "LOGNAME"} {
+			if value := os.Getenv(name); value != "" {
+				env = append(env, name+"="+value)
+			}
+		}
+	} else {
+		env = append(env,
+			"HOME="+filepath.Join(s.dir, "home"),
+			"CLAUDE_CONFIG_DIR="+filepath.Join(s.dir, "config"),
+			"ANTHROPIC_BASE_URL="+s.model.URL(),
+			"ANTHROPIC_AUTH_TOKEN="+placeholderToken,
+		)
+	}
 
 	return append(env, a.cfg.Env...)
+}
+
+// hasUserHome reports whether the adapter runs with a home directory a user's login can be in. The
+// login itself is the harness's to find: the adapter reads none of it (MODEL-1).
+func hasUserHome() bool {
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	info, err := os.Stat(home)
+
+	return err == nil && info.IsDir()
 }
 
 func prompt(task v1alpha1.TaskRequest) string {

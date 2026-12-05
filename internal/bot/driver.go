@@ -47,8 +47,13 @@ type DriverConfig struct {
 	Place AdapterPlace
 	// Messages is where the tasks come from. Nil, the session is opened and given no task.
 	Messages MessageSource
-	Sleep    func(ctx context.Context, d time.Duration) error
-	Logger   *slog.Logger
+	// Tasks is told of each message handled. Nil, no one is.
+	Tasks TaskReporter
+	// Drain stops the driver taking messages while it is set. Nil, it never is. A Mailbox's last
+	// message done is not yet acknowledged while it is set (see Drain).
+	Drain  *Drain
+	Sleep  func(ctx context.Context, d time.Duration) error
+	Logger *slog.Logger
 }
 
 // Driver is interface 2's caller for the Bot (ADR 0043 decision 7): it checks the adapter's harness,
@@ -100,6 +105,12 @@ func NewDriver(cfg DriverConfig) (*Driver, error) {
 	if cfg.Messages == nil {
 		cfg.Messages = noMessages{}
 	}
+	if cfg.Tasks == nil {
+		cfg.Tasks = noReports{}
+	}
+	if cfg.Drain == nil {
+		cfg.Drain = &Drain{}
+	}
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleep
 	}
@@ -130,7 +141,14 @@ var errNotReady = errors.New("the workspace is not ready")
 //   - otherwise after a back-off from 1 second doubling to 60, reset once the session moves. An
 //     adapter that refuses both its tokens, as one restarted with an empty token directory does, has
 //     the workspace's tokens written again first.
+//
+// A task still in hand when ctx ends is reported cancelled.
 func (d *Driver) Run(ctx context.Context) {
+	defer func() {
+		if d.current != nil {
+			d.cfg.Tasks.TaskEnded(TaskCancelled, nil)
+		}
+	}()
 	retry := backoff{}
 	for ctx.Err() == nil {
 		err := d.serve(ctx, retry.reset)
@@ -264,6 +282,7 @@ func (d *Driver) step(ctx context.Context, progressed func()) error {
 			return err
 		}
 		d.current, d.given, d.refused = &m, false, 0
+		d.cfg.Tasks.TaskStarted(summaryOf(m))
 		if !taskID.MatchString(m.ID) || len(m.Input) == 0 {
 			d.cfg.Logger.Warn("message is no task; rejected", "task", m.ID)
 			d.finish(ctx, OutcomeRejected)
@@ -339,13 +358,13 @@ func (d *Driver) give(ctx context.Context) error {
 	return nil
 }
 
-// take answers the source's next message. While the source fails it is polled again after a back-off
+// take answers the source's next message, waiting while the drain is set. While the source fails it is polled again after a back-off
 // from 1 second doubling to 60, and while it asks to be polled later, after the time it asks, at most
 // 60 seconds (REN-1).
 func (d *Driver) take(ctx context.Context) (Message, error) {
 	d.setState(agent.SessionIdle)
 	for {
-		m, err := d.cfg.Messages.Next(ctx)
+		m, err := d.cfg.Drain.next(ctx, d.cfg.Messages)
 		if err == nil {
 			d.source.reset()
 			d.setReason("")
@@ -389,6 +408,7 @@ func (d *Driver) finish(ctx context.Context, outcome agent.Outcome) {
 	if err := d.cfg.Messages.Done(ctx, m, outcome); err != nil {
 		d.cfg.Logger.Error("message not acknowledged", "task", m.ID, "error", err)
 	}
+	d.cfg.Tasks.TaskEnded(taskOutcome(outcome), nil)
 	d.current, d.given, d.refused = nil, false, 0
 }
 
