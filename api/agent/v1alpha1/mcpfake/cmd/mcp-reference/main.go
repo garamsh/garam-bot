@@ -1,6 +1,7 @@
-// Command mcp-reference serves mcpfake's MCP server, its one tool echo, over HTTPS at one path, to
-// callers that carry the bearer token of --token-file. It is a tool to try a tool proxy against: it
-// logs each request's path, method and outcome, and never a token.
+// Command mcp-reference serves mcpfake's MCP server, its one tool echo, at one path, to callers that
+// carry the bearer token of --token-file. It serves HTTPS, or with --plain-http HTTP for a place where
+// TLS ends in front of it. It is a tool to try a tool proxy against: it logs each request's path,
+// method and outcome, and never a token.
 package main
 
 import (
@@ -24,11 +25,14 @@ import (
 
 type options struct {
 	address, path, certFile, keyFile, tokenFile string
+	plainHTTP                                   bool
 }
 
 func main() {
 	var o options
 	flag.StringVar(&o.address, "listen-address", ":8443", "the address the server listens on")
+	flag.BoolVar(&o.plainHTTP, "plain-http", false,
+		"serve HTTP and no TLS, for a place where TLS ends in front of this server; takes no certificate")
 	flag.StringVar(&o.path, "path", "/mcp", "the path the MCP server is served at")
 	flag.StringVar(&o.certFile, "tls-cert-file", "", "the serving certificate's chain, PEM, read at start")
 	flag.StringVar(&o.keyFile, "tls-key-file", "", "the serving certificate's key, PEM, read at start")
@@ -42,8 +46,14 @@ func main() {
 }
 
 func run(o options, log *slog.Logger) error {
-	if o.certFile == "" || o.keyFile == "" || o.tokenFile == "" || !strings.HasPrefix(o.path, "/") {
-		return errors.New("--tls-cert-file, --tls-key-file and --token-file are required, and --path begins with /")
+	if o.tokenFile == "" || !strings.HasPrefix(o.path, "/") {
+		return errors.New("--token-file is required, and --path begins with /")
+	}
+	if o.plainHTTP && (o.certFile != "" || o.keyFile != "") {
+		return errors.New("--plain-http takes neither --tls-cert-file nor --tls-key-file")
+	}
+	if !o.plainHTTP && (o.certFile == "" || o.keyFile == "") {
+		return errors.New("--tls-cert-file and --tls-key-file are required without --plain-http")
 	}
 	if _, err := readToken(o.tokenFile); err != nil {
 		return err
@@ -53,7 +63,10 @@ func run(o options, log *slog.Logger) error {
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 	}
-	log.Info("serving", "address", o.address, "path", o.path)
+	log.Info("serving", "address", o.address, "path", o.path, "plainHTTP", o.plainHTTP)
+	if o.plainHTTP {
+		return server.ListenAndServe()
+	}
 	return server.ListenAndServeTLS(o.certFile, o.keyFile)
 }
 

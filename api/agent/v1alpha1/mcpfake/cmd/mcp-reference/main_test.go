@@ -69,3 +69,17 @@ func TestRun_RefusesAnEmptyTokenFile(t *testing.T) {
 	err := run(options{path: "/mcp", certFile: "cert", keyFile: "key", tokenFile: file}, slog.New(slog.DiscardHandler))
 	assert.ErrorContains(t, err, "the token file is empty")
 }
+
+func TestRun_RefusesTLSFlagsThatDisagreeWithTheMode(t *testing.T) {
+	for name, c := range map[string]struct {
+		options options
+		refusal string
+	}{
+		"no certificate":          {options{path: "/mcp", tokenFile: "token"}, "required without --plain-http"},
+		"plain with certificate":  {options{path: "/mcp", tokenFile: "token", plainHTTP: true, certFile: "cert"}, "takes neither"},
+		"plain with key":          {options{path: "/mcp", tokenFile: "token", plainHTTP: true, keyFile: "key"}, "takes neither"},
+		"plain, token file unset": {options{path: "/mcp", plainHTTP: true}, "--token-file is required"},
+	} {
+		assert.ErrorContains(t, run(c.options, slog.New(slog.DiscardHandler)), c.refusal, name)
+	}
+}

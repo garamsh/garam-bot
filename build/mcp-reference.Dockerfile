@@ -1,5 +1,5 @@
 # The reference MCP server's image (api/agent/v1alpha1/mcpfake/cmd/mcp-reference): mcpfake's echo tool
-# over HTTPS behind a bearer token, to try a tool proxy against. It is built from the api module of
+# behind a bearer token, over HTTPS or plain HTTP, to try a tool proxy against. It is built from the api module of
 # this commit. The build context is the repository root, admitted by .dockerignore, and
 # `make build-images` is the entry point that builds it.
 
@@ -13,7 +13,7 @@ RUN go mod download
 COPY api/ .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mcp-reference ./agent/v1alpha1/mcpfake/cmd/mcp-reference
 
-# Nothing but the binary: the certificate, its key and the token are mounted.
+# Nothing but the binary: the token, and the certificate and key where it serves TLS, are mounted.
 FROM scratch
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="garam-bot-mcp-reference" \
