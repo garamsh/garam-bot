@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -457,11 +458,19 @@ func TestWorkspace_AnswersTheTokenOfAWriteThatFailedBesideTheOneWritten(t *testi
 }
 
 // trustingConnector stands in for a place's connector for TRUST-2 alone: it answers the workspace with the
-// model's trust it holds now, issues session tokens, and records each write, checking no credential.
+// model's trust and the tools it holds now, issues session tokens, and records each write, checking no
+// credential.
 type trustingConnector struct {
 	mu     sync.Mutex
 	trust  string
+	tools  []access.Tool
 	writes [][]access.File
+}
+
+func (c *trustingConnector) setTools(tools []access.Tool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tools = tools
 }
 
 func (c *trustingConnector) setTrust(trust string) {
@@ -484,12 +493,16 @@ func (c *trustingConnector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "" && (r.Method == http.MethodPut || r.Method == http.MethodGet):
 		_ = json.NewEncoder(w).Encode(access.Workspace{
-			Attachment: attachment, Phase: workspace.PhaseRunning, Tools: []access.Tool{},
+			Attachment: attachment, Phase: workspace.PhaseRunning, Tools: c.tools,
 			Model: access.Model{BaseURL: "https://gateway.example", Trust: c.trust},
 		})
 	case path == access.TokensSuffix:
+		tools := map[string]access.Token{}
+		for _, t := range c.tools {
+			tools[t.Name] = access.Token{Token: "tool-token", ExpiresIn: 3600}
+		}
 		_ = json.NewEncoder(w).Encode(access.SessionTokens{
-			Model: access.Token{Token: "model-token", ExpiresIn: 3600}, Tools: map[string]access.Token{},
+			Model: access.Token{Token: "model-token", ExpiresIn: 3600}, Tools: tools,
 		})
 	case path == access.FilesSuffix:
 		var files access.Files
@@ -515,8 +528,9 @@ func trustOf(files []access.File) (string, bool) {
 	return trust, tokens
 }
 
-func TestWorkspace_WritesTheModelsTrustWithEachWriteOfTokensFromAReadMadeForIt(t *testing.T) {
-	c := &trustingConnector{}
+// startTrusting runs a Workspace against c until the test ends.
+func startTrusting(t *testing.T, c *trustingConnector) (*bot.Workspace, *reported) {
+	t.Helper()
 	server := httptest.NewTLSServer(c)
 	t.Cleanup(server.Close)
 	dir := t.TempDir()
@@ -542,6 +556,76 @@ func TestWorkspace_WritesTheModelsTrustWithEachWriteOfTokensFromAReadMadeForIt(t
 		cancel()
 		<-done
 	})
+	return w, r
+}
+
+// writtenFiles are the files of every write c has recorded, the last of a path standing.
+func writtenFiles(c *trustingConnector) map[string]string {
+	files := map[string]string{}
+	for _, write := range c.recorded() {
+		for _, f := range write {
+			files[f.Path] = string(f.Content)
+		}
+	}
+	return files
+}
+
+func TestWorkspace_WritesEachToolsTrustToItsOwnFile(t *testing.T) {
+	c := &trustingConnector{}
+	first, second := selfSignedRoot(t), selfSignedRoot(t)
+	c.setTools([]access.Tool{{Name: "search", Trust: first}, {Name: "files", Trust: second}, {Name: "open"}})
+	startTrusting(t, c)
+
+	require.Eventually(t, func() bool { _, ok := writtenFiles(c)[bot.ToolTokenPath("search")]; return ok },
+		5*time.Second, 5*time.Millisecond)
+	files := writtenFiles(c)
+	assert.Equal(t, first, files[bot.ToolTrustPath("search")])
+	assert.Equal(t, second, files[bot.ToolTrustPath("files")])
+	assert.NotContains(t, files, bot.ToolTrustPath("open"), "a trust the place does not give is written")
+}
+
+func TestWorkspace_WritesMoreToolFilesThanOneWriteCarriesInSeveral(t *testing.T) {
+	c := &trustingConnector{}
+	root := selfSignedRoot(t)
+	var tools []access.Tool
+	for i := range access.MaxFiles {
+		tools = append(tools, access.Tool{Name: fmt.Sprintf("tool-%02d", i), Trust: root})
+	}
+	c.setTools(tools)
+	w, _ := startTrusting(t, c)
+
+	last := bot.ToolTrustPath(tools[len(tools)-1].Name)
+	require.Eventually(t, func() bool { _, ok := writtenFiles(c)[last]; return ok }, 5*time.Second, 5*time.Millisecond)
+	for _, write := range c.recorded() {
+		size := 0
+		for _, f := range write {
+			size += len(f.Content)
+		}
+		assert.LessOrEqual(t, len(write), access.MaxFiles)
+		assert.LessOrEqual(t, size, access.MaxContentBytes)
+	}
+	for _, tool := range tools {
+		assert.Equal(t, root, writtenFiles(c)[bot.ToolTrustPath(tool.Name)])
+		assert.Contains(t, writtenFiles(c), bot.ToolTokenPath(tool.Name))
+	}
+	_, ready := w.Session()
+	assert.True(t, ready)
+}
+
+func TestWorkspace_WritesNoTokensBesideAToolsTrustItDoesNotTake(t *testing.T) {
+	c := &trustingConnector{}
+	c.setTools([]access.Tool{{Name: "search", Trust: "not a root"}})
+	_, r := startTrusting(t, c)
+
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(r.all(), func(e string) bool { return strings.Contains(e, "TRUST-1") })
+	}, 5*time.Second, 5*time.Millisecond, "a trust TRUST-1 does not take is not refused")
+	assert.NotContains(t, writtenFiles(c), bot.ToolTokenPath("search"))
+}
+
+func TestWorkspace_WritesTheModelsTrustWithEachWriteOfTokensFromAReadMadeForIt(t *testing.T) {
+	c := &trustingConnector{}
+	w, r := startTrusting(t, c)
 	first, next := selfSignedRoot(t), selfSignedRoot(t)
 	// lastWrite waits until the last write of the tokens holds want as the trust.
 	lastWrite := func(want string) {
