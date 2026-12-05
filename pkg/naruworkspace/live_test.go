@@ -380,7 +380,8 @@ func liveLifecycle(t *testing.T, s *liveSettings, p *naruworkspace.Provider) {
 	require.NoError(t, err)
 	require.Equal(t, machineapi.StableName(m.ID, "", s.zone), m.Status.Address.Name, "the Machine's stable name in the zone")
 	passed("create: workspace %s is Running as Machine %s", name, m.ID)
-	sni := machineapi.StableName(m.ID, "p"+strconv.Itoa(int(conformance.EchoPort)), s.zone)
+	// The one port of the run is the default service of the Machine.
+	sni := machineapi.StableName(m.ID, "", s.zone)
 	stableName()
 	passed("stable name %s answered through naru-proxy", sni)
 

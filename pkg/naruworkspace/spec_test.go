@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/naru/lib/machineapi"
 
@@ -27,6 +28,19 @@ func TestPhase_FollowsTheMappingTable(t *testing.T) {
 		"a later phase":          v1alpha1.PhaseUnknown,
 	} {
 		assert.Equal(t, want, phase(machine), "Machine phase %s", machine)
+	}
+}
+
+func TestServiceHost_NamesTheDefaultServiceByTheMachineAlone(t *testing.T) {
+	const id = "0123456789abcdef"
+	address := machineapi.Address{Name: "m-" + id + ".example.test"}
+	for port, want := range map[uint16]string{
+		8080: "m-" + id + ".example.test",
+		7:    "m-p7--" + id + ".example.test",
+	} {
+		host, err := serviceHost(id, address, []uint16{8080, 7}, port)
+		require.NoError(t, err)
+		assert.Equal(t, want, host, "port %d", port)
 	}
 }
 

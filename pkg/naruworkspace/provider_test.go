@@ -254,7 +254,11 @@ func TestDial_SendsTheServiceNameOfThePort(t *testing.T) {
 		require.NoError(t, err)
 		tlsConn, ok := conn.(*tls.Conn)
 		require.True(t, ok, "Dial answers the TLS connection to naru-proxy")
-		assert.Equal(t, fmt.Sprintf("m-p%d--%s.%s", port, m.ID, zone), tlsConn.ConnectionState().ServerName)
+		want := fmt.Sprintf("m-p%d--%s.%s", port, m.ID, zone)
+		if port == spec.Ports[0] {
+			want = fmt.Sprintf("m-%s.%s", m.ID, zone)
+		}
+		assert.Equal(t, want, tlsConn.ConnectionState().ServerName)
 		_ = conn.Close()
 	}
 }

@@ -10,11 +10,11 @@ The machine needs a checkout of this repository, Go, `make`, and network access 
 
 ### Once, before the run
 
-1. Build the conformance image and push it to a registry the naru hosts pull from. Note the digest the push prints.
+1. Build the conformance image and push it to a registry the naru hosts pull from, as an OCI manifest: mvmd refuses a Docker manifest. Note the manifest digest the push prints.
 
    ```sh
-   docker build -f build/conformance.Dockerfile -t <registry>/conformance:live .
-   docker push <registry>/conformance:live
+   docker buildx build -f build/conformance.Dockerfile --provenance=false \
+     --output type=image,name=<registry>/conformance:live,push=true,oci-mediatypes=true .
    ```
 
 2. Have the naru operator write a one-time caller token for the caller `garam-bot` with `naructl caller token` into a file of mode 0600. It lives an hour by default.
@@ -48,7 +48,7 @@ The token file is read only while the state directory holds no certificate, so a
 `--- PASS: TestLive/criterion7` in the output, with these lines in order; `grep -E 'criterion7|^ *--- |conformance-naru-live:' naru-live.log` selects them:
 
 - `criterion7: create: workspace … is Running as Machine …`
-- `criterion7: stable name m-p7--<id>.<zone> answered through naru-proxy`
+- `criterion7: stable name m-<id>.<zone> answered through naru-proxy`
 - `criterion7: alias <hostname> answered through naru-proxy with its certificate`
 - `criterion7: stop: Stopped`
 - `criterion7: start: Running, and stable name … answered again`, then the alias line again
@@ -64,4 +64,4 @@ The two parts report separately. `TestLive/interface3` writes files in the works
 go test ./pkg/naruworkspace/ -run '^TestLive$/^criterion7$' -v -count=1 -timeout 30m
 ```
 
-If the stable name never answers while the workspace is Running, check that the guest lets the image's user (65532) listen on port 7.
+The image runs as user 65532 and listens on port 7. naru's guest does not let a non-root process bind a port below 1024 until a coming mvmd change, so today the naru run uses a copy of the image whose user is `0:0`.
