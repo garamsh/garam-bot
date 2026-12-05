@@ -27,7 +27,7 @@ The package's constants are the schema's names: the path, the headers, `Garam-Bo
 |---|---|---|
 | `reference` | none: it issues its own place credentials, holds its bots in memory and mints its own tokens | the reference implementation, built, passing the server suite |
 | `operator/cmd/connector` | a user's cluster (`operator/docs/architecture/connector.md`) | first production implementation, built; passing the server suite, checked by `make -C operator conformance-bot-token`, which skips the cases of a host; it serves no host of Bots (BOT-3) until `garam-bot#1357` |
-| the daemon | a PC or a naru host (ADR 0039) | second production implementation; to build |
+| garam's host connector, in garam's repository | a PC (ADR 0039) | second production implementation; verifies the daemon's place credential (interface 12) |
 
 ## Transport
 
@@ -104,4 +104,4 @@ The package's constants are the schema's names: the path, the headers, `Garam-Bo
 
 ## Open questions
 
-- **A credential at a PC or a naru host.** Where the daemon is the bot process's parent, what it issues as the place's credential is decided with the daemon (ADR 0039).
+- **A credential at a naru host.** At a PC and a naru host the credential is the daemon's place credential of its host child (interface 12's CRED-2, ADR 0042), which names no bot, so a request names it in `Garam-Bot` (BOT-3). No server at a naru host verifies one yet.

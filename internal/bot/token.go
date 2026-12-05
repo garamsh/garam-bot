@@ -93,14 +93,20 @@ func NewTokenSource(url, trustFile, credentialFile string, key *ecdsa.PrivateKey
 	if trustFile == "" || credentialFile == "" {
 		return nil, errNoPlace
 	}
+	return newTokenSource(url, placeTrust{file: trustFile}, credentialFile, key, now, wait), nil
+}
+
+func newTokenSource(url string, trust placeTrust, credentialFile string, key *ecdsa.PrivateKey, now func() time.Time,
+	wait func(ctx context.Context, d time.Duration) error,
+) *TokenSource {
 	if wait == nil {
 		wait = sleep
 	}
 	return &TokenSource{
-		url: strings.TrimRight(url, "/"), trust: placeTrust{file: trustFile}, credentialFile: credentialFile,
+		url: strings.TrimRight(url, "/"), trust: trust, credentialFile: credentialFile,
 		now: now, sleep: wait, key: key, renew: make(chan struct{}, 1),
 		attempted: make(chan struct{}),
-	}, nil
+	}
 }
 
 // Token answers the token last obtained while it lives, and empty before the first, once it expired, or

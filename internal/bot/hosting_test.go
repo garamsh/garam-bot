@@ -90,6 +90,9 @@ func TestService_RefusesAHostOfAnAssignmentItCannotRun(t *testing.T) {
 		"with no credential":       func(o *bot.Options) { o.HostingCredentialFile = "" },
 		"with no server":           func(o *bot.Options) { o.HostingURL = "" },
 		"with a server not of TLS": func(o *bot.Options) { o.HostingURL = "http://hosting.test" },
+		"with binding credentials and no server": func(o *bot.Options) {
+			o.HostingURL, o.HostingTrustFile, o.HostingCredentialFile, o.BindingCredentialDir = "", "", "", f.bots
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := base

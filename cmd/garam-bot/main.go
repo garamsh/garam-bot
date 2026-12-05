@@ -114,6 +114,7 @@ func newRunCommand() *cobra.Command {
 	flags.StringVar(&options.HostingURL, "hosting-url", "", "https base URL of the place's server of interface 9, which assigns the host its Bots; it excludes --bot-file, --bots-dir and --namespace")
 	flags.StringVar(&options.HostingTrustFile, "hosting-trust-file", "", "file holding the certificates the --hosting-url server is trusted by, read again as it changes")
 	flags.StringVar(&options.HostingCredentialFile, "hosting-credential-file", "", "file holding the place's credential naming the host, read again for each request")
+	flags.StringVar(&options.BindingCredentialDir, "binding-credential-dir", "", "directory holding the place's credential for each controller binding's interface 6 server, one file named by the binding, read again for each request; given with --hosting-url")
 	flags.StringVar(&options.ConnectorURL, "connector-url", "", "base URL of the place's connector, which answers the bot's garam token and serves its workspace; unset runs the bot with neither")
 	flags.StringVar(&options.ConnectorTrustFile, "connector-trust-file", "", "file holding the certificates the connector is trusted by, read again as it changes")
 	flags.StringVar(&options.CredentialFile, "credential-file", "", "file holding the place's credential naming the bot for its garam token, read again for each request; unset runs the bot with no garam identity")
