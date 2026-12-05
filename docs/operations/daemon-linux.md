@@ -45,6 +45,41 @@ Without that line the daemon starts, and a Bot it runs has no workspace.
 
 A workspace has no network. To give it the public internet, uncomment `DAEMON_EXTRA_FLAGS=--workspace-network` in the same file; what that reaches and what it needs of the host kernel is [runtime.md](../architecture/runtime.md) §A host of several Bots.
 
+## Log in once
+
+This gives the Bots' `claude-code` workspaces your own Claude login. Do it after `make local-images` and before the first Bot runs. Everything stays on this computer.
+
+Use a folder made for this, not your `~/.claude`. Keep it outside `/home`. It belongs to uid `65532`, the user the workspace image runs as, and nobody else on the host reads it:
+
+```sh
+sudo install -d -m 0700 -o 65532 -g 65532 /var/lib/garam-bot-login
+```
+
+Sign in as that user with the Claude Code of the image you built. Run this in the checkout you ran `make local-images` in:
+
+```sh
+sudo docker run --rm -it --user 65532:65532 \
+  -e HOME=/tmp -e CLAUDE_CONFIG_DIR=/claude-login \
+  -v /var/lib/garam-bot-login:/claude-login \
+  --entrypoint claude "garam-bot-claude-code:$(git rev-parse HEAD)" auth login
+```
+
+Open the address it prints, sign in, and paste the code back. The same command ending in `auth status` shows whether the folder is signed in.
+
+In `/etc/garam-bot/daemon.env`, beside the `DAEMON_WORKSPACE_FLAGS` line, set:
+
+```sh
+DAEMON_EXTRA_FLAGS="--workspace-network --user-login-dir=/var/lib/garam-bot-login"
+```
+
+`--workspace-network` is needed: without it the harness cannot reach its model. Then restart the daemon where it runs already.
+
+Know what this grants:
+
+- Every `claude-code` Bot on this computer can read the login and use your account.
+- A workspace made before the setting holds no login. Remove its containers and volumes, named `garam-<place>-gb-...`, so that it is made again.
+- Removing the flag and restarting the daemon stops the workspaces that hold the login. To end the login itself, run the command above ending in `auth logout`.
+
 ## Start
 
 ```sh
@@ -79,7 +114,7 @@ sudo apt-get remove garam-bot-daemon   # Debian, Ubuntu; purge also removes /etc
 sudo dnf remove garam-bot-daemon       # Fedora
 ```
 
-Removal stops and disables the service. The accounts, the groups, the state directory and the workspaces' containers and volumes stay. To remove the state and the accounts:
+Removal stops and disables the service. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
 
 ```sh
 sudo rm -rf /var/lib/garam-bot-daemon
