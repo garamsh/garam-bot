@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	declaration "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -43,8 +42,12 @@ func (s *service) entry(o *object) v1alpha1.Entry {
 		// An object manifest.Parse returned always encodes.
 		panic(err)
 	}
-	return v1alpha1.Entry{Object: value, Origin: o.origin, Owner: o.owner, Revision: o.revision,
-		Stopped: o.kind == v1alpha1.KindBot && s.stopped[o.name]}
+	entry := v1alpha1.Entry{Object: value, Origin: o.origin, Owner: o.owner, Revision: o.revision}
+	if o.kind == v1alpha1.KindBot {
+		activity := s.activity[o.name].view(s.oldestKept())
+		entry.Stopped, entry.Stopping, entry.Activity = s.stops[o.name] == stopDone, s.stops[o.name] == stopPending, &activity
+	}
+	return entry
 }
 
 // entriesLocked answers the objects of kind, or of every kind where kind is empty, sorted by kind and
@@ -122,19 +125,11 @@ func (s *service) restore(key string, old *object) {
 	s.objects[key] = old
 }
 
-// writeStatus writes o's status and records the change. A Bot's Available condition is Stopped where
-// its flag is set (STOP-3), and Starting otherwise, until a host child reports it (DMN-2). Each
-// condition carries the generation it was written for (DMN-1). s.mu is held.
+// writeStatus writes o's status and records the change. A Bot's Available condition is the one DMN-2
+// gives it. Each condition carries a generation (DMN-1). s.mu is held.
 func (s *service) writeStatus(o *object) {
 	if bot, ok := o.value.(*declaration.Bot); ok {
-		condition := metav1.Condition{
-			Type: v1alpha1.ConditionAvailable, Status: metav1.ConditionFalse, Reason: "Starting",
-			Message: "no host child runs the Bot yet", ObservedGeneration: bot.Generation,
-		}
-		if s.stopped[bot.Name] {
-			condition.Reason, condition.Message = v1alpha1.ReasonStopped, "stopped through the daemon's local API"
-		}
-		meta.SetStatusCondition(&bot.Status.Conditions, condition)
+		meta.SetStatusCondition(&bot.Status.Conditions, s.availableLocked(bot))
 		bot.Status.ObservedGeneration = bot.Generation
 	}
 	s.changed(v1alpha1.ChangeObject, o.key())
@@ -205,17 +200,20 @@ func (s *service) DeleteObject(kind, name, owner string, pre Precondition) error
 	if err := pre.check(o.revision, true); err != nil {
 		return err
 	}
-	wasStopped := s.stopped[name]
+	was, held := s.stops[name]
 	delete(s.objects, key)
 	if kind == v1alpha1.KindBot {
-		delete(s.stopped, name)
+		delete(s.stops, name)
 	}
 	if err := s.saveLocked(); err != nil {
 		s.objects[key] = o
-		if wasStopped {
-			s.stopped[name] = true
+		if held {
+			s.stops[name] = was
 		}
 		return err
+	}
+	if kind == v1alpha1.KindBot {
+		s.forgetLocked(name)
 	}
 	s.changed(v1alpha1.ChangeObject, key)
 	return nil
@@ -228,22 +226,42 @@ func (s *service) SetStopped(name string, stopped bool) (v1alpha1.Entry, error) 
 	if !ok {
 		return v1alpha1.Entry{}, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
 	}
-	if s.stopped[name] != stopped {
-		s.setStopped(name, stopped)
-		if err := s.saveLocked(); err != nil {
-			s.setStopped(name, !stopped)
+	// A start ends a pending stop (STOP-8), and a stop now ends one by completing it (STOP-5).
+	var to stop
+	if stopped {
+		to = stopDone
+	}
+	if s.stops[name] != to {
+		if err := s.setStopLocked(o, to); err != nil {
 			return v1alpha1.Entry{}, err
 		}
-		s.writeStatus(o)
 	}
 	return s.entry(o), nil
 }
 
-// setStopped sets or clears name's flag. s.mu is held.
-func (s *service) setStopped(name string, stopped bool) {
-	if stopped {
-		s.stopped[name] = true
-		return
+// setStopLocked moves a Bot's stop to to, none where zero, keeping it before anything acts on it. A
+// Bot that stops has its task in hand cancelled (TASK-5), and one whose assignment changes is not yet
+// reported. s.mu is held.
+func (s *service) setStopLocked(o *object, to stop) error {
+	was := s.stops[o.name]
+	put := func(v stop) {
+		if v == 0 {
+			delete(s.stops, o.name)
+			return
+		}
+		s.stops[o.name] = v
 	}
-	delete(s.stopped, name)
+	put(to)
+	if err := s.saveLocked(); err != nil {
+		put(was)
+		return err
+	}
+	if to == stopDone || was == stopDone {
+		delete(s.reports, o.name)
+	}
+	if a := s.activity[o.name]; to == stopDone && a != nil {
+		a.cancel(s.clock())
+	}
+	s.writeStatus(o)
+	return nil
 }

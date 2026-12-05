@@ -66,7 +66,7 @@ func (s *service) load() (kept, error) {
 
 // saveLocked writes what DMN-4 keeps to the state directory, whole or not at all. s.mu is held.
 func (s *service) saveLocked() error {
-	k := kept{PlaceID: s.placeID, Objects: []keptObject{}, Stopped: slices.Sorted(maps.Keys(s.stopped)), Bindings: []v1alpha1.Binding{}}
+	k := kept{PlaceID: s.placeID, Objects: []keptObject{}, Stopped: slices.Sorted(maps.Keys(s.stops)), Bindings: []v1alpha1.Binding{}}
 	for _, key := range slices.Sorted(maps.Keys(s.objects)) {
 		if o := s.objects[key]; o.origin == v1alpha1.OriginAPI {
 			k.Objects = append(k.Objects, keptObject{Source: o.source, Generation: o.value.GetGeneration()})
@@ -173,7 +173,8 @@ func (s *service) restoreStoppedLocked(names []string) bool {
 			dropped = true
 			continue
 		}
-		s.stopped[name] = true
+		// A restart completes a pending stop (STOP-10).
+		s.stops[name] = stopDone
 		s.writeStatus(o)
 	}
 	return dropped

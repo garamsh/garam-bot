@@ -7,7 +7,7 @@ The tests an implementation of `README.md`'s server must pass, each named and ma
 The suite reaches a server only through the protocol and the fixture below, never through its internals. It is `conformance/server/` beside this file, a Go test behind the build tag `conformance`.
 
 - `CONFORMANCE_BASE_URL` is the server's base URL, `CONFORMANCE_TRUST_FILE` a PEM file of the certificates it is trusted by (T-1), and `CONFORMANCE_FIXTURE` the fixture command, split on white space.
-- `go test -tags=conformance ./hosting/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-hosting`, a stage of `make ci`, runs it against the reference server.
+- `go test -tags=conformance ./hosting/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-hosting`, a stage of `make ci`, runs it against the reference server and against `garam-bot daemon`'s server, through a fixture in `cmd/garam-bot`'s test binary.
 - **The cases run one after another**, each with host instances, Bots and processes of its own.
 - **The server's own choices** are read from the fixture, never assumed: its limits from `limits`.
 

@@ -14,7 +14,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
   | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | `ReferenceClient` in `conformance/client/`, the client suite's own control |
 
-  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.1.0 and does not serve 0.2.0 yet; its host child is to build (goal 5.4). No production client is built.
+  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.2.0; it does not start its host child yet (goal 5.4). No production client is built.
 
 - **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
 

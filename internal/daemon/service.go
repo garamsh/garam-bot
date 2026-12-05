@@ -15,6 +15,7 @@ import (
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	"github.com/garamsh/garam-bot/api/declaration/v1alpha1/manifest"
+	hosting "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
 )
 
 // tickInterval is how often Run re-reads the directories and ages what ages: it bounds how long a
@@ -39,6 +40,18 @@ type Service interface {
 	DeleteObject(kind, name, owner string, pre Precondition) error
 	// SetStopped sets or clears a Bot's stop flag (STOP-1).
 	SetStopped(name string, stopped bool) (v1alpha1.Entry, error)
+	// StopAfterCurrent stops a Bot once its task in hand ends (STOP-5).
+	StopAfterCurrent(name string) (v1alpha1.Entry, error)
+	// Activity is a Bot's activity (ACT-2).
+	Activity(name string) (v1alpha1.Activity, error)
+
+	// Assignment is what the host child runs (interface 9's ASSIGN-1), and a channel that closes on
+	// the next change of the place.
+	Assignment() (hosting.Assignment, <-chan struct{})
+	// ReportAvailability takes the host instance's report of one Bot (interface 9's REP-1).
+	ReportAvailability(instance, bot string, report hosting.Report) error
+	// ReportTask takes the host instance's report of one Bot's task (interface 9's TASK-1).
+	ReportTask(instance, bot, id string, task hosting.Task) error
 
 	// Workspaces lists the place's workspaces (WS-1).
 	Workspaces() []v1alpha1.Workspace
@@ -108,9 +121,13 @@ type service struct {
 	wake    chan struct{}
 	waiters int
 
-	host          v1alpha1.Host
-	objects       map[string]*object
-	stopped       map[string]bool
+	host     v1alpha1.Host
+	objects  map[string]*object
+	stops    map[string]stop
+	reports  map[string]report
+	activity map[string]*activity
+	// hostEnded is set while a host child that ran no longer does.
+	hostEnded     bool
 	workspaces    map[string]v1alpha1.Workspace
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
@@ -169,7 +186,9 @@ func NewService(opts Options) (Service, error) {
 		opts:          opts,
 		log:           opts.Logger,
 		objects:       map[string]*object{},
-		stopped:       map[string]bool{},
+		stops:         map[string]stop{},
+		reports:       map[string]report{},
+		activity:      map[string]*activity{},
 		workspaces:    map[string]v1alpha1.Workspace{},
 		bindings:      map[string]v1alpha1.Binding{},
 		registrations: map[string]*registration{},
@@ -231,6 +250,7 @@ func (s *service) Run(ctx context.Context) {
 			s.ageRegistrationsLocked()
 			s.rotateKeysLocked()
 			s.purgeChangesLocked()
+			s.ageLocked()
 			s.mu.Unlock()
 		}
 	}

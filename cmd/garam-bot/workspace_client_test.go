@@ -34,6 +34,7 @@ func TestMain(m *testing.M) {
 	}
 	shell.ShimIfRequested()
 	daemonFixtureIfRequested()
+	hostingFixtureIfRequested()
 	os.Exit(m.Run())
 }
 

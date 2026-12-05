@@ -72,7 +72,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `server/watch/holds-16-requests-at-once` | WATCH-7 |
 | `server/restart/expires-cursors-keys-and-registrations` | WATCH-5, REG-6's drop, CRED-3, PLACE-1, DMN-4 |
 
-The `server/activity/` tests and the `server/stop/` tests of release 0.2.0 skip against a daemon whose discovery names 0.1. `garam-bot daemon` is one until it serves 0.2.0.
+The `server/activity/` tests and the `server/stop/` tests of release 0.2.0 skip against a daemon whose discovery names 0.1.
 
 Every test that refuses carries its control, the same call that is answered, in the same test.
 

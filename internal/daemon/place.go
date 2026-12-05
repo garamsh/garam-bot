@@ -42,6 +42,15 @@ func (s *service) SetHost(state, instance, message string) {
 	if state != s.host.State {
 		s.host.Since = s.opts.Now().UTC().Truncate(time.Second)
 	}
+	running := s.host.State == v1alpha1.HostRunning
+	ended := running && (state != v1alpha1.HostRunning || instance != s.host.Instance)
 	s.host.State, s.host.Instance, s.host.Message = state, instance, message
+	s.hostEnded = state != v1alpha1.HostRunning && (s.hostEnded || ended)
+	if ended {
+		s.hostEndedLocked()
+	}
+	for _, o := range s.objects {
+		s.refreshLocked(o)
+	}
 	s.changed(v1alpha1.ChangePlace, v1alpha1.ChangePlace)
 }
