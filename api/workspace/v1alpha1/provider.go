@@ -7,7 +7,7 @@ import (
 )
 
 // SpecRelease is the release of v1alpha1's specification this package states.
-const SpecRelease = "0.6.0"
+const SpecRelease = "0.7.0"
 
 // DataPath is where a workspace's data volume is mounted: what survives a stop, a start and a
 // restore is under it (DATA-1, SNAP-2).
@@ -60,7 +60,7 @@ type Capabilities struct {
 	// Snapshot is whether Snapshot and a restore through Spec.FromSnapshot are served (SNAP-3).
 	Snapshot bool
 	// Egress is whether a spec's Egress rules are enforced. Without it, only a spec with no rule is
-	// taken, and its workspace sends nothing out (NET-1).
+	// taken, and its workspace sends nothing out unless PublicNetwork (NET-1).
 	Egress bool
 	// Stdin is whether an Exec's Stdin reaches the command. Without it, only an Exec with no Stdin
 	// is taken (EXEC-2).
@@ -68,4 +68,8 @@ type Capabilities struct {
 	// Labels is whether a spec's Labels are kept and answered by reads. Without it, only a spec with
 	// no label is taken (LABEL-1).
 	Labels bool
+	// PublicNetwork is whether a workspace whose spec has no Egress rule reaches public addresses,
+	// which only the place's operator turns on. Such a workspace reaches no private, link-local or
+	// host address (NET-1).
+	PublicNetwork bool
 }

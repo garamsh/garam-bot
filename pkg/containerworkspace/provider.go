@@ -23,6 +23,9 @@ type Config struct {
 	// HelperImage is the workspace file helper's image, repository@sha256:<digest>
 	// (build/workspacefile.Dockerfile). A workspace's image needs no shell and no cat.
 	HelperImage string
+	// PublicNetwork gives each workspace made from then on the public IPv4 internet, and nothing
+	// private, link-local or of the engine's host (ADR 0055). Off, a workspace has its loopback alone.
+	PublicNetwork bool
 }
 
 var helperImagePattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)

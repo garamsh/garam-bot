@@ -37,6 +37,16 @@ func (p *Provider) objectName(name v1alpha1.Name) string {
 	return "garam-" + p.cfg.Place + "-" + string(name)
 }
 
+// holderSuffix ends a holder's name. A workspace's name holds no dot, so no workspace's object
+// has it.
+const holderSuffix = ".net"
+
+// holderName is the name of the container whose network namespace a networked workspace joins.
+func (p *Provider) holderName(name v1alpha1.Name) string { return p.objectName(name) + holderSuffix }
+
+// networkName is the name of the bridge network the place's holders are on.
+func (p *Provider) networkName() string { return "garam-" + p.cfg.Place + ".net" }
+
 func (p *Provider) dataVolume(name v1alpha1.Name) string   { return p.objectName(name) + "-data" }
 func (p *Provider) helperVolume(name v1alpha1.Name) string { return p.objectName(name) + "-helper" }
 
@@ -70,10 +80,10 @@ func rootUser(user string) bool {
 	return uid == "" || uid == "0" || uid == "root"
 }
 
-// containerFor is the workspace's container: no network, no capability, and the resources its
-// spec names. Its restart policy keeps a workspace that is meant to run running, and a Stop ends
+// containerFor is the workspace's container: the network namespace mode names, no capability, and
+// the resources its spec names. Its restart policy keeps a workspace that is meant to run running, and a Stop ends
 // that until the next Start.
-func (p *Provider) containerFor(name v1alpha1.Name, spec v1alpha1.Spec) (*container.Config, *container.HostConfig, error) {
+func (p *Provider) containerFor(name v1alpha1.Name, spec v1alpha1.Spec, mode container.NetworkMode) (*container.Config, *container.HostConfig, error) {
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode spec: %w", err)
@@ -85,7 +95,7 @@ func (p *Provider) containerFor(name v1alpha1.Name, spec v1alpha1.Spec) (*contai
 		env = append(env, k+"="+spec.Env[k])
 	}
 	host := &container.HostConfig{
-		NetworkMode:   container.NetworkMode("none"),
+		NetworkMode:   mode,
 		CapDrop:       []string{"ALL"},
 		SecurityOpt:   []string{"no-new-privileges"},
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},

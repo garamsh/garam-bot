@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -28,6 +29,8 @@ type daemonConfig struct {
 	containerHost   string
 	helperImage     string
 	workspaceImages map[string]string
+	// Off unless the place's operator turns it on (ADR 0055).
+	workspaceNetwork bool
 }
 
 // newDaemonCommand returns the "garam-bot daemon" subcommand: it serves one place's local API,
@@ -59,11 +62,34 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringVar(&cfg.helperImage, "workspace-helper-image", "", "the workspace file helper's image, repository@sha256:<digest>")
 	flags.StringToStringVar(&cfg.workspaceImages, "workspace-image", nil, "the image of a harness's workspaces, harness=image, repeated for each; with --container-host and --workspace-helper-image, or none of the three, and then the daemon serves no workspaces")
 
+	flags.BoolVar(&cfg.workspaceNetwork, "workspace-network", false, "give each workspace made from then on the public IPv4 internet, and no private, link-local or host address; off, a workspace has no network")
+
 	return command
 }
 
+// cutOffRetry is how long the daemon waits before it asks an engine that did not answer again.
+const cutOffRetry = time.Second
+
+// cutOffNetworks stops the networks of a place whose network is off, asking until the engine has
+// answered or ctx ends: the daemon serves its Bots whether or not the engine is up yet.
+func cutOffNetworks(ctx context.Context, provider *containerworkspace.Provider, logger *slog.Logger) {
+	for {
+		err := provider.CutOffNetworks(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		logger.Warn("cut off the workspaces' networks", "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(cutOffRetry):
+		}
+	}
+}
+
 // workspacesOf links the container provider cfg's flags name for the place, nil where they name none.
-func workspacesOf(cfg daemonConfig, place string) (*daemon.WorkspaceProvider, func() error, error) {
+// Where the place's network is off, it cuts off the networks the provider holds, until closed.
+func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.WorkspaceProvider, func() error, error) {
 	set := 0
 	for _, given := range []bool{cfg.containerHost != "", cfg.helperImage != "", len(cfg.workspaceImages) > 0} {
 		if given {
@@ -72,16 +98,30 @@ func workspacesOf(cfg daemonConfig, place string) (*daemon.WorkspaceProvider, fu
 	}
 	switch set {
 	case 0:
+		if cfg.workspaceNetwork {
+			return nil, nil, errors.New("--workspace-network needs --container-host, --workspace-helper-image and --workspace-image")
+		}
 		return nil, func() error { return nil }, nil
 	case 3:
 	default:
 		return nil, nil, errors.New("--container-host, --workspace-helper-image and --workspace-image are set together")
 	}
-	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage})
+	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: cfg.workspaceNetwork})
 	if err != nil {
 		return nil, nil, fmt.Errorf("link the container provider: %w", err)
 	}
-	return &daemon.WorkspaceProvider{Name: "container", Provider: provider, Images: cfg.workspaceImages}, provider.Close, nil
+	ctx, cancel := context.WithCancel(ctx)
+	cutOff := make(chan struct{})
+	go func() {
+		defer close(cutOff)
+		cutOffNetworks(ctx, provider, cfg.options.Logger)
+	}()
+	closeProvider := func() error {
+		cancel()
+		<-cutOff
+		return provider.Close()
+	}
+	return &daemon.WorkspaceProvider{Name: "container", Provider: provider, Images: cfg.workspaceImages}, closeProvider, nil
 }
 
 // runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
@@ -102,7 +142,7 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	if err != nil {
 		return fmt.Errorf("find the host child's executable: %w", err)
 	}
-	workspaces, closeProvider, err := workspacesOf(cfg, svc.Place().ID)
+	workspaces, closeProvider, err := workspacesOf(ctx, cfg, svc.Place().ID)
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}

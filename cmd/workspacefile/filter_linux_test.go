@@ -1,0 +1,101 @@
+package main
+
+import (
+	"net/netip"
+	"os"
+	"os/exec"
+	"slices"
+	"syscall"
+	"testing"
+
+	"github.com/google/nftables"
+	"github.com/google/nftables/expr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+)
+
+// filterChild marks the process that runs in a user and network namespace of its own.
+const filterChild = "WORKSPACEFILE_FILTER_CHILD"
+
+// TestInstallFilter_TheTableReadBackRefusesIPv6AndEveryPrefix installs the filter in a network
+// namespace of this test's own and reads the kernel's rules back. It needs a host that permits
+// unprivileged user namespaces; it skips where one does not, unless the run set
+// GARAM_BOT_REQUIRE_USERNS, as CI does.
+func TestInstallFilter_TheTableReadBackRefusesIPv6AndEveryPrefix(t *testing.T) {
+	if os.Getenv(filterChild) != "" {
+		readBackFilter(t)
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	child.Env = append(os.Environ(), filterChild+"=1")
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	child.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNET,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+	}
+	if err := child.Start(); err != nil {
+		if os.Getenv("GARAM_BOT_REQUIRE_USERNS") != "" {
+			t.Fatalf("GARAM_BOT_REQUIRE_USERNS is set but this host refuses the namespace: %v", err)
+		}
+		t.Skipf("this host refuses an unprivileged user and network namespace: %v", err)
+	}
+	require.NoError(t, child.Wait(), "the child's own output says which rule is missing")
+}
+
+func readBackFilter(t *testing.T) {
+	prefixes := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("203.0.113.7/32")}
+	require.NoError(t, installFilter(blockTable, prefixes))
+
+	conn, err := nftables.New()
+	require.NoError(t, err)
+	table := &nftables.Table{Name: blockTable, Family: nftables.TableFamilyINet}
+	rules, err := conn.GetRules(table, &nftables.Chain{Name: "output", Table: table})
+	require.NoError(t, err)
+
+	var refusedFamilies []byte
+	var refused []netip.Prefix
+	for _, rule := range rules {
+		if _, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Reject); !ok {
+			continue
+		}
+		var compared [][]byte
+		var mask []byte
+		for _, e := range rule.Exprs {
+			switch e := e.(type) {
+			case *expr.Cmp:
+				require.Equal(t, expr.CmpOpEq, e.Op)
+				compared = append(compared, e.Data)
+			case *expr.Bitwise:
+				mask = e.Mask
+			}
+		}
+		require.NotEmpty(t, compared)
+		// A rule that compares the family alone refuses all of it.
+		if len(compared) == 1 {
+			refusedFamilies = append(refusedFamilies, compared[0]...)
+			continue
+		}
+		require.Equal(t, []byte{unix.NFPROTO_IPV4}, compared[0])
+		bits := 0
+		for _, b := range mask {
+			for ; b != 0; b <<= 1 {
+				bits++
+			}
+		}
+		refused = append(refused, netip.PrefixFrom(netip.AddrFrom4([4]byte(compared[1])), bits))
+	}
+	assert.Equal(t, []byte{unix.NFPROTO_IPV6}, refusedFamilies, "IPv6 is refused whole")
+	assert.True(t, slices.Equal(prefixes, refused), "each prefix is refused: %v", refused)
+
+	chains, err := conn.ListChainsOfTableFamily(nftables.TableFamilyINet)
+	require.NoError(t, err)
+	for _, chain := range chains {
+		if chain.Name == "input" {
+			require.NotNil(t, chain.Policy)
+			assert.Equal(t, nftables.ChainPolicyDrop, *chain.Policy)
+		}
+	}
+	assert.Len(t, chains, 2)
+}

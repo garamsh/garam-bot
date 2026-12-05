@@ -43,7 +43,7 @@ func (c *Client) Capabilities(ctx context.Context) (v1alpha1.Capabilities, error
 		return v1alpha1.Capabilities{}, fromStatus(ctx, err)
 	}
 
-	return v1alpha1.Capabilities{Snapshot: r.GetSnapshot(), Egress: r.GetEgress(), Stdin: r.GetStdin(), Labels: r.GetLabels()}, nil
+	return v1alpha1.Capabilities{Snapshot: r.GetSnapshot(), Egress: r.GetEgress(), Stdin: r.GetStdin(), Labels: r.GetLabels(), PublicNetwork: r.GetPublicNetwork()}, nil
 }
 
 // Create implements v1alpha1.Provider.

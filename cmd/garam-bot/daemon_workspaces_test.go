@@ -1,7 +1,14 @@
 package main
 
 import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,12 +21,43 @@ func TestWorkspacesOf_RefusesSomeOfTheContainerProvidersFlags(t *testing.T) {
 		"no engine":        {helperImage: fixtureImage, workspaceImages: images},
 		"no image":         {containerHost: "unix:///engine.sock", helperImage: fixtureImage},
 	} {
-		_, _, err := workspacesOf(cfg, "place")
+		_, _, err := workspacesOf(t.Context(), cfg, "place")
 		assert.ErrorContains(t, err, "are set together", name)
 	}
+	_, _, err := workspacesOf(t.Context(), daemonConfig{workspaceNetwork: true}, "place")
+	assert.ErrorContains(t, err, "--workspace-network needs", "a network with no workspaces")
 	// The control: with none of them the daemon links no provider.
-	provider, closeProvider, err := workspacesOf(daemonConfig{}, "place")
+	provider, closeProvider, err := workspacesOf(t.Context(), daemonConfig{}, "place")
 	require.NoError(t, err)
 	assert.Nil(t, provider)
 	assert.NoError(t, closeProvider())
+}
+
+func TestWorkspacesOf_StopsAnOffPlacesHoldersOnceItsEngineAnswers(t *testing.T) {
+	var lists atomic.Int32
+	var stopped atomic.Bool
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.52")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			// The engine is not up at the first asking.
+			if lists.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"Id":"holder","Names":["/garam-place-ws.net"]}]`)
+		case strings.HasSuffix(r.URL.Path, "/containers/holder/stop"):
+			stopped.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(engine.Close)
+	cfg := daemonConfig{containerHost: "tcp://" + engine.Listener.Addr().String(), helperImage: fixtureImage, workspaceImages: map[string]string{"claude-code": fixtureImage}}
+	cfg.options.Logger = slog.New(slog.DiscardHandler)
+
+	_, closeProvider, err := workspacesOf(t.Context(), cfg, "place")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closeProvider() })
+
+	assert.Eventually(t, stopped.Load, 10*time.Second, 10*time.Millisecond)
 }

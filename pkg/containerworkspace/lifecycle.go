@@ -79,7 +79,11 @@ func (p *Provider) build(ctx context.Context, name v1alpha1.Name, spec v1alpha1.
 	if err := p.installHelper(ctx, name); err != nil {
 		return err
 	}
-	config, host, err := p.containerFor(name, spec)
+	mode, err := p.networkMode(ctx, name)
+	if err != nil {
+		return err
+	}
+	config, host, err := p.containerFor(name, spec, mode)
 	if err != nil {
 		return err
 	}
@@ -186,6 +190,9 @@ func (p *Provider) createAgain(ctx context.Context, name v1alpha1.Name, spec v1a
 	if !v1alpha1.SameSpec(held, spec) {
 		return v1alpha1.Workspace{}, false, fmt.Errorf("%w: %s holds another spec", v1alpha1.ErrConflict, name)
 	}
+	if err := p.refuseNetwork(ctx, name, c); err != nil {
+		return v1alpha1.Workspace{}, false, err
+	}
 	ws, err := p.Get(ctx, name)
 
 	return ws, false, err
@@ -245,6 +252,10 @@ func (p *Provider) List(ctx context.Context) ([]v1alpha1.Workspace, error) {
 	list := make([]v1alpha1.Workspace, 0, len(listed.Items))
 	for _, item := range listed.Items {
 		name := v1alpha1.Name(item.Labels[labelWorkspace])
+		// A network holder is the place's too, and is no workspace.
+		if name == "" {
+			continue
+		}
 		// A container gone since the listing was made is gone from the list too.
 		c, found, err := p.inspect(ctx, name)
 		if err != nil {
@@ -315,6 +326,14 @@ func (p *Provider) Start(ctx context.Context, name v1alpha1.Name) (v1alpha1.Work
 	if err != nil {
 		return v1alpha1.Workspace{}, err
 	}
+	if err := p.refuseNetwork(ctx, name, c); err != nil {
+		return v1alpha1.Workspace{}, err
+	}
+	if networked(c) {
+		if err := p.restoreNetwork(ctx, name, c); err != nil {
+			return v1alpha1.Workspace{}, err
+		}
+	}
 	if err := p.startContainer(ctx, c.ID); err != nil {
 		return v1alpha1.Workspace{}, err
 	}
@@ -331,6 +350,11 @@ func (p *Provider) Stop(ctx context.Context, name v1alpha1.Name, grace time.Dura
 	seconds := int(math.Ceil(grace.Seconds()))
 	if _, err := p.engine.ContainerStop(ctx, c.ID, client.ContainerStopOptions{Timeout: &seconds}); err != nil && !cerrdefs.IsNotModified(err) {
 		return v1alpha1.Workspace{}, fmt.Errorf("stop container %s: %w", c.Name, err)
+	}
+	if networked(c) {
+		if err := p.stopHolder(ctx, name); err != nil {
+			return v1alpha1.Workspace{}, err
+		}
 	}
 
 	return p.Get(ctx, name)
@@ -355,6 +379,9 @@ func (p *Provider) remove(ctx context.Context, name v1alpha1.Name) error {
 	_, err := p.engine.ContainerRemove(ctx, p.objectName(name), client.ContainerRemoveOptions{Force: true})
 	if err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove container %s: %w", p.objectName(name), err)
+	}
+	if err := p.removeHolder(ctx, name); err != nil {
+		return err
 	}
 
 	return p.removeVolumes(ctx, name)

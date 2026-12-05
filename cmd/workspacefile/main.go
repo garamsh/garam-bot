@@ -3,7 +3,10 @@
 // file with stdin, "workspacefile install <dir>" copies the helper into dir, and "workspacefile dial
 // <port>" joins stdin and stdout to a TCP port on the workspace's loopback. The provider runs it in
 // the workspace through exec, so no image has to carry a shell or cat for the file calls
-// (interface 3, FILE-1), and a workspace with no network is still dialled (DIAL-1).
+// (interface 3, FILE-1), and a workspace with no network is still dialled (DIAL-1). "workspacefile
+// guard <prefix>..." and "workspacefile block <prefix>..." refuse the IPv4 prefixes to the network
+// namespace they run in, which needs CAP_NET_ADMIN there and so is never the workspace itself: guard
+// then holds the namespace open, and block ends.
 package main
 
 import (
@@ -34,12 +37,17 @@ func main() {
 }
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
-	if len(args) != 2 {
-		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir> | dial <port>")
+	filters := len(args) > 0 && (args[0] == "guard" || args[0] == "block")
+	if len(args) != 2 && !filters {
+		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir> | dial <port> | guard <prefix>... | block <prefix>...")
 		return exitFailure
 	}
 	var err error
 	switch args[0] {
+	case "guard":
+		err = guard(args[1:])
+	case "block":
+		err = block(blockTable, args[1:])
 	case "read":
 		err = readFile(args[1], out)
 	case "write":

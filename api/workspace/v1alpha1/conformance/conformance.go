@@ -23,6 +23,10 @@ type Subject struct {
 	Resources v1alpha1.Resources
 	// Timeout bounds each wait for a workspace or a snapshot to reach a phase. Zero is 3 minutes.
 	Timeout time.Duration
+	// Unreachable are addresses, host:port, that a workspace on the public network must not reach,
+	// beside the suite's own: listeners on the provider's host, so that a refusal is of a port that
+	// is there.
+	Unreachable []string
 }
 
 // EchoPort is the port on which the conformance image echoes every byte it is sent.
