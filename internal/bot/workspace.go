@@ -47,6 +47,10 @@ func ToolTokenPath(tool string) string { return access.TokenDir + "tools/" + too
 // ServiceTokenPath is the workspace's token file of the service named service (interface 2's SVC-1).
 func ServiceTokenPath(service string) string { return agent.ServiceTokenDir + service + "/token" }
 
+// ToolTrustPath is the workspace's file of the roots the tool proxy's certificate is verified against
+// for the tool named tool, where the place gives that tool's trust (interface 7's TRUST-2).
+func ToolTrustPath(tool string) string { return access.TokenDir + "tools/" + tool + "/trust.pem" }
+
 // renewEvery bounds how long the token files the process wrote stand before it writes them again, so
 // none is more than an hour old (interface 2's CRED-1, ADR 0043 decision 7).
 const renewEvery = 40 * time.Minute
@@ -250,7 +254,7 @@ func (w *Workspace) pass(ctx context.Context, acquired *bool, report func(error)
 				return 0, err
 			}
 		}
-		adapter, files, _, err := tokenFiles(nil, "")
+		adapter, files, _, err := tokenFiles(nil, access.Workspace{})
 		if err != nil {
 			return 0, err
 		}
@@ -388,8 +392,9 @@ func knownPhase(phase workspace.Phase) workspace.Phase {
 }
 
 // writeTokens reads the workspace, obtains the session's tokens, and writes them with a fresh adapter
-// token and the model's trust as that read answered it, in one write (TOK-2, TRUST-2). So a root the
-// gateway takes on reaches the workspace within one renewal. It answers how long they stand before
+// token and the model's and the tools' trust as that read answered it (TOK-2, TRUST-2). So a root the
+// gateway or the tool proxy takes on reaches the workspace within one renewal. It answers how long they
+// stand before
 // they are written again: 40 minutes, or two thirds of the shortest token's life where that is sooner.
 // The service tokens are written with them. A failed exchange writes no file for its service, is
 // reported, and brings the next write forward by a back-off; it holds no other token back.
@@ -404,6 +409,11 @@ func (w *Workspace) writeTokens(ctx context.Context, report func(error)) (time.D
 	}
 	if err := access.CheckTrust(space.Model.Trust); err != nil {
 		return 0, fmt.Errorf("the connector answered a model trust TRUST-1 does not take: %w", err)
+	}
+	for _, tool := range space.Tools {
+		if err := access.CheckTrust(tool.Trust); err != nil {
+			return 0, fmt.Errorf("the connector answered a trust of the tool %q TRUST-1 does not take: %w", tool.Name, err)
+		}
 	}
 	w.mu.Lock()
 	w.answer = space
@@ -425,7 +435,7 @@ func (w *Workspace) writeTokens(ctx context.Context, report func(error)) (time.D
 	if err := json.Unmarshal(answer, &tokens); err != nil {
 		return 0, errors.New("the connector answered no session tokens")
 	}
-	adapter, files, stand, err := tokenFiles(&tokens, space.Model.Trust)
+	adapter, files, stand, err := tokenFiles(&tokens, space)
 	if err != nil {
 		return 0, err
 	}
@@ -502,11 +512,11 @@ func readSubject(name string) (string, error) {
 	return subject, nil
 }
 
-// tokenFiles are one write of the workspace's tokens: a fresh adapter token, at least 128 random bits
-// (AUTH-1), first, then the session's tokens where given, with the model's trust where there is one,
-// and how long they stand before they are written again (TOK-2, TRUST-2). A tool whose name gives no
+// tokenFiles are the files of one renewal of the workspace's tokens: a fresh adapter token, at least
+// 128 random bits (AUTH-1), first, then the session's tokens where given, each with its trust where
+// space answers one, and how long they stand before they are written again (TOK-2, TRUST-2). A tool whose name gives no
 // token file under TokenDir is refused.
-func tokenFiles(tokens *access.SessionTokens, trust string) (string, []access.File, time.Duration, error) {
+func tokenFiles(tokens *access.SessionTokens, space access.Workspace) (string, []access.File, time.Duration, error) {
 	adapter := rand.Text() + rand.Text()
 	files := []access.File{{Path: agent.TokenPath, Content: []byte(adapter)}}
 	if tokens == nil {
@@ -516,8 +526,12 @@ func tokenFiles(tokens *access.SessionTokens, trust string) (string, []access.Fi
 		return "", nil, 0, errors.New("the connector answered no model token")
 	}
 	files = append(files, access.File{Path: ModelTokenPath, Content: []byte(tokens.Model.Token)})
-	if trust != "" {
-		files = append(files, access.File{Path: ModelTrustPath, Content: []byte(trust)})
+	if space.Model.Trust != "" {
+		files = append(files, access.File{Path: ModelTrustPath, Content: []byte(space.Model.Trust)})
+	}
+	trusts := make(map[string]string, len(space.Tools))
+	for _, tool := range space.Tools {
+		trusts[tool.Name] = tool.Trust
 	}
 	shortest := tokens.Model.ExpiresIn
 	tools := make([]string, 0, len(tokens.Tools))
@@ -532,6 +546,9 @@ func tokenFiles(tokens *access.SessionTokens, trust string) (string, []access.Fi
 			return "", nil, 0, fmt.Errorf("the connector answered a token for a tool %q no token file is written for", name)
 		}
 		files = append(files, access.File{Path: path, Content: []byte(token.Token)})
+		if trust := trusts[name]; trust != "" {
+			files = append(files, access.File{Path: ToolTrustPath(name), Content: []byte(trust)})
+		}
 		shortest = min(shortest, token.ExpiresIn)
 	}
 	return adapter, files, renewal(shortest), nil
@@ -543,26 +560,46 @@ func renewal(seconds int64) time.Duration {
 	return min(renewEvery, time.Duration(seconds)*time.Second*2/3)
 }
 
-// write writes files, the adapter token first, in one write (FILE-1), and holds the adapter token once
-// it is written. Files beyond the adapter's are the session's tokens.
+// write writes files, the adapter token first, in as few writes as FILE-1's bounds allow, and holds
+// the adapter token once the write that carries it is answered. Files beyond the adapter's are the
+// session's tokens.
 func (w *Workspace) write(ctx context.Context, adapter string, files []access.File) error {
-	body, err := json.Marshal(access.Files{Files: files})
-	if err != nil {
-		return err
-	}
 	w.mu.Lock()
 	w.writing = adapter
 	w.mu.Unlock()
-	if _, _, err := w.call(ctx, http.MethodPut, access.FilesSuffix, body); err != nil {
-		return err
+	for _, batch := range writes(files) {
+		body, err := json.Marshal(access.Files{Files: batch})
+		if err != nil {
+			return err
+		}
+		if _, _, err := w.call(ctx, http.MethodPut, access.FilesSuffix, body); err != nil {
+			return err
+		}
+		w.mu.Lock()
+		w.adapter, w.writing = adapter, ""
+		w.mu.Unlock()
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.adapter, w.writing = adapter, ""
 	if len(files) > 1 {
 		w.status.TokensWrittenAt = w.cfg.Now()
 	}
 	return nil
+}
+
+// writes splits files, in order, into the bodies of FILE-1's writes: each holds at most MaxFiles
+// files and MaxContentBytes of content.
+func writes(files []access.File) [][]access.File {
+	var all [][]access.File
+	start, size := 0, 0
+	for i, file := range files {
+		if i > start && (i-start == access.MaxFiles || size+len(file.Content) > access.MaxContentBytes) {
+			all = append(all, files[start:i])
+			start, size = i, 0
+		}
+		size += len(file.Content)
+	}
+	return append(all, files[start:])
 }
 
 // Dial opens one connection to the adapter's port through the connector (DIAL-1). A workspace that is

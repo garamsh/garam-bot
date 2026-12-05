@@ -237,9 +237,10 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 }
 
 // spec is the session's spec: the Bot, its instructions, and the model and tools the workspace reaches,
-// each with the token file the workspace's tokens are written to. Where the place gives the model's
-// trust, the trust file is named to an adapter of release 0.2.0 or later, which knows the member
-// (MODEL-2, WIRE-1); an earlier one verifies the gateway against its system's roots.
+// each with the token file the workspace's tokens are written to. Where the place gives the model's or
+// a tool's trust, its file is named to an adapter that knows the member, of release 0.2.0 or later for
+// the model and 0.3.0 or later for a tool (MODEL-2, TOOL-2, WIRE-1); an earlier one verifies against
+// its system's roots.
 // A service the place does not hold unavailable is named to an adapter that answers it, with its
 // token file (SVC-2 of interfaces 1 and 2).
 func (d *Driver) spec(space access.Workspace, info agent.Info) agent.SessionSpec {
@@ -256,7 +257,11 @@ func (d *Driver) spec(space access.Workspace, info agent.Info) agent.SessionSpec
 		spec.Model = agent.Model{UserLogin: true}
 	}
 	for _, tool := range space.Tools {
-		spec.Tools = append(spec.Tools, agent.Tool{Name: tool.Name, URL: tool.URL, TokenFile: ToolTokenPath(tool.Name)})
+		named := agent.Tool{Name: tool.Name, URL: tool.URL, TokenFile: ToolTokenPath(tool.Name)}
+		if tool.Trust != "" && releaseAtLeast(info.SpecRelease, 0, 3) {
+			named.TrustFile = ToolTrustPath(tool.Name)
+		}
+		spec.Tools = append(spec.Tools, named)
 	}
 	if releaseAtLeast(info.SpecRelease, 0, 5) {
 		for _, s := range d.cfg.Place.Services() {

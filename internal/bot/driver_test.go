@@ -817,6 +817,28 @@ func TestDriver_NamesTheModelsTrustFileToAnAdapterThatKnowsTheMemberAlone(t *tes
 	}
 }
 
+func TestDriver_NamesAToolsTrustFileToAnAdapterThatKnowsTheMemberAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		release, trust, want string
+	}{
+		"an adapter of 0.3.0, given a trust":  {"0.3.0", "a root", bot.ToolTrustPath(tool)},
+		"an adapter of 1.0.0, given a trust":  {"1.0.0", "a root", bot.ToolTrustPath(tool)},
+		"an adapter of 0.2.0, given a trust":  {"0.2.0", "a root", ""},
+		"an adapter of 0.3.0, given no trust": {"0.3.0", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := startAdapter(t)
+			p.release.Store(&c.release)
+			p.space.Tools[0].Trust = c.trust
+			runDriver(t, p, driverBot(agentfake.Harness), t.TempDir(), &sleeps{}, &logs{})
+			require.Eventually(t, func() bool { _, opened := p.session(); return opened }, 5*time.Second, time.Millisecond)
+			session, _ := p.session()
+			require.Len(t, session.Spec.Tools, 1)
+			assert.Equal(t, c.want, session.Spec.Tools[0].TrustFile)
+		})
+	}
+}
+
 func TestDriver_AsksForTheUsersOwnLoginOfAnAdapterThatKnowsItAlone(t *testing.T) {
 	for release, opens := range map[string]bool{"0.4.0": true, "1.0.0": true, "0.3.0": false} {
 		t.Run(release, func(t *testing.T) {
