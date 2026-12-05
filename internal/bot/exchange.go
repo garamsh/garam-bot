@@ -82,7 +82,10 @@ func (s *TokenSource) Exchange(ctx context.Context, audience string) (string, ti
 		"requested_token_type": {typeJWT},
 	}.Encode()
 	for range nonceTries + 1 {
-		proof, err := s.signPost(htu, nonce)
+		claims := postClaims(htu, nonce)
+		// The endpoint requires the proof to name the subject_token it comes with.
+		claims["ath"] = tokenHash(subject)
+		proof, err := s.sign(claims)
 		if err != nil {
 			return "", 0, err
 		}

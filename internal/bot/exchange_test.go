@@ -2,6 +2,7 @@ package bot_test
 
 import (
 	"crypto"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/pem"
 	"net/http"
@@ -52,7 +53,7 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.requests++
 	key, _, claims, ok := verify(r.Header.Get("DPoP"))
 	if !ok || r.Method != http.MethodPost || r.URL.Path != "/oauth/token" || r.Header.Get("Authorization") != "" ||
-		claims["htm"] != http.MethodPost || claims["htu"] != htu || claims["jti"] == "" || r.ParseForm() != nil {
+		claims["htm"] != http.MethodPost || claims["htu"] != htu || claims["jti"] == "" || r.ParseForm() != nil || claims["ath"] != hashOf(r.PostForm.Get("subject_token")) {
 		answer(w, http.StatusBadRequest, map[string]string{"error": "invalid_dpop_proof"})
 		return
 	}
@@ -65,6 +66,12 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.forms = append(e.forms, r.PostForm)
 	e.keys = append(e.keys, base64.RawURLEncoding.EncodeToString(sum))
 	answer(w, e.status, e.answer)
+}
+
+// hashOf is the ath of a proof presenting token (RFC 9449 §4.2).
+func hashOf(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // exchanging is a running source with its token, reaching e as the endpoint of origin.

@@ -251,18 +251,28 @@ func (s *TokenSource) signing() (htu, nonce string) {
 
 // signPost is a DPoP proof of a POST of htu, presenting no access token in its header.
 func (s *TokenSource) signPost(htu, nonce string) (string, error) {
+	return s.sign(postClaims(htu, nonce))
+}
+
+// postClaims are the claims of a proof of a POST of htu, with nonce where one was answered.
+func postClaims(htu, nonce string) map[string]any {
 	claims := map[string]any{"htm": http.MethodPost, "htu": htu}
 	if nonce != "" {
 		claims["nonce"] = nonce
 	}
-	return s.sign(claims)
+	return claims
 }
 
 // Proof is a DPoP proof of a request of method to url presenting token, signed with the process's key
 // (KEY-1): the one token is bound to, with ath its hash (RFC 9449 §4.2).
 func (s *TokenSource) Proof(method, url, token string) (string, error) {
+	return s.sign(map[string]any{"htm": method, "htu": url, "ath": tokenHash(token)})
+}
+
+// tokenHash is the ath of a proof presenting token (RFC 9449 §4.2).
+func tokenHash(token string) string {
 	digest := sha256.Sum256([]byte(token))
-	return s.sign(map[string]any{"htm": method, "htu": url, "ath": base64.RawURLEncoding.EncodeToString(digest[:])})
+	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
 // sign signs a proof of claims, with its iat and a fresh jti.
