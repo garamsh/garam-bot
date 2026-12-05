@@ -54,8 +54,12 @@ func bridgeLinkLocal(t *testing.T, engine *client.Client) []string {
 		if ip.To4() != nil || !ip.IsLinkLocalUnicast() {
 			continue
 		}
-		listener, err := net.Listen("tcp6", "["+ip.String()+"%"+bridge+"]:0")
-		require.NoError(t, err)
+		// The address of a bridge just come up is not bound until the kernel has checked it.
+		var listener net.Listener
+		require.Eventually(t, func() bool {
+			listener, err = net.Listen("tcp6", "["+ip.String()+"%"+bridge+"]:0")
+			return err == nil
+		}, 10*time.Second, 100*time.Millisecond, "listen on %s%%%s", ip, bridge)
 		t.Cleanup(func() { _ = listener.Close() })
 		port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 
