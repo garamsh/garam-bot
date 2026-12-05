@@ -24,7 +24,7 @@ type signedBy struct {
 // verify reads compact as an RS256 JWS and requires it to verify under key.
 func verify(t *testing.T, compact string, key *rsa.PublicKey) signedBy {
 	t.Helper()
-	jws, err := jose.ParseSigned(compact, []jose.SignatureAlgorithm{jose.RS256})
+	jws, err := jose.ParseSignedCompact(compact, []jose.SignatureAlgorithm{jose.RS256})
 	require.NoError(t, err, "an RS256 compact JWS")
 	payload, err := jws.Verify(key)
 	require.NoError(t, err, "the JWS verifies under the key named")
@@ -38,7 +38,7 @@ func verify(t *testing.T, compact string, key *rsa.PublicKey) signedBy {
 // header reads a compact JWS's header without verifying it.
 func header(t *testing.T, compact string) (kid string) {
 	t.Helper()
-	jws, err := jose.ParseSigned(compact, []jose.SignatureAlgorithm{jose.RS256})
+	jws, err := jose.ParseSignedCompact(compact, []jose.SignatureAlgorithm{jose.RS256})
 	require.NoError(t, err)
 	return jws.Signatures[0].Header.KeyID
 }

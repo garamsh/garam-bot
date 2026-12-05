@@ -13,7 +13,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/claude-adapter ./cmd/claude-adapter
 
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="garam-bot-claude-code" \
       org.opencontainers.image.source="https://github.com/garamsh/garam-bot" \
