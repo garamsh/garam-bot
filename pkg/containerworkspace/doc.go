@@ -8,6 +8,9 @@
 // workspace's spec is recorded in the container's labels, so a restart of the provider keeps every
 // workspace, and a Stop keeps the container and both volumes.
 //
+// With Config.LoginDir, a workspace of Config.LoginImage also mounts that host folder at LoginPath
+// and keeps its HOME on the data volume (ADR 0056).
+//
 // The engine cannot enforce egress rules, and its local volumes have no size or snapshot: the
 // provider reports Capabilities.Egress and Capabilities.Snapshot false, and Resources.DiskBytes
 // is the data volume's size only as far as the host's disk is.

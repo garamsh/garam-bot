@@ -90,9 +90,15 @@ func (p *Provider) containerFor(name v1alpha1.Name, spec v1alpha1.Spec, mode con
 	}
 	labels := p.objectLabels(name, spec)
 	labels[labelSpec] = string(raw)
-	env := make([]string, 0, len(spec.Env))
-	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
-		env = append(env, k+"="+spec.Env[k])
+	values := spec.Env
+	if p.mountsLogin(spec.Image) {
+		labels[labelLogin] = p.cfg.LoginDir
+		values = loginEnv()
+		maps.Copy(values, spec.Env)
+	}
+	env := make([]string, 0, len(values))
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		env = append(env, k+"="+values[k])
 	}
 	host := &container.HostConfig{
 		NetworkMode:   mode,
@@ -103,6 +109,9 @@ func (p *Provider) containerFor(name v1alpha1.Name, spec v1alpha1.Spec, mode con
 			{Type: mount.TypeVolume, Source: p.dataVolume(name), Target: v1alpha1.DataPath},
 			{Type: mount.TypeVolume, Source: p.helperVolume(name), Target: helperDir, ReadOnly: true},
 		},
+	}
+	if p.mountsLogin(spec.Image) {
+		host.Mounts = append(host.Mounts, p.loginMount())
 	}
 	host.Memory = int64(spec.Resources.MemoryBytes)
 	host.MemorySwap = host.Memory
@@ -121,13 +130,15 @@ func specOf(c container.InspectResponse) (v1alpha1.Spec, error) {
 	return spec, nil
 }
 
-// dataDirArchive is a tar archive of the data directory alone, open to every user: a new volume is
-// owned by root, and the image's user is not.
-func dataDirArchive() (*bytes.Reader, error) {
+// dataDirArchive is a tar archive of the data directory, and of dirs beneath it, open to every
+// user: a new volume is owned by root, and the image's user is not.
+func dataDirArchive(dirs ...string) (*bytes.Reader, error) {
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
-	if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: strings.TrimPrefix(v1alpha1.DataPath, "/") + "/", Mode: 0o777}); err != nil {
-		return nil, err
+	for _, dir := range append([]string{v1alpha1.DataPath}, dirs...) {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: strings.TrimPrefix(dir, "/") + "/", Mode: 0o777}); err != nil {
+			return nil, err
+		}
 	}
 	if err := w.Close(); err != nil {
 		return nil, err

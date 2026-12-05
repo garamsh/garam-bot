@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"sync"
 
@@ -26,6 +27,12 @@ type Config struct {
 	// PublicNetwork gives each workspace made from then on the public IPv4 internet, and nothing
 	// private, link-local or of the engine's host (ADR 0055). Off, a workspace has its loopback alone.
 	PublicNetwork bool
+	// LoginDir is a folder of the engine's host holding the user's Claude login. Each workspace made
+	// from LoginImage while it is set mounts it at LoginPath and keeps its HOME on the data volume
+	// (ADR 0056). Empty, no workspace holds a login.
+	LoginDir string
+	// LoginImage is the one image whose workspaces get LoginDir, required with it.
+	LoginImage string
 }
 
 var helperImagePattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
@@ -48,6 +55,14 @@ func New(cfg Config) (*Provider, error) {
 	}
 	if !helperImagePattern.MatchString(cfg.HelperImage) {
 		return nil, fmt.Errorf("containerworkspace: helper image %q is not repository@sha256:<digest>", cfg.HelperImage)
+	}
+	if cfg.LoginDir != "" {
+		if !path.IsAbs(cfg.LoginDir) || path.Clean(cfg.LoginDir) != cfg.LoginDir || cfg.LoginDir == "/" {
+			return nil, fmt.Errorf("containerworkspace: login folder %q is not a clean absolute path below the root", cfg.LoginDir)
+		}
+		if cfg.LoginImage == "" {
+			return nil, errors.New("containerworkspace: a login folder needs the image whose workspaces get it")
+		}
 	}
 	opts := []client.Opt{client.FromEnv}
 	if cfg.Host != "" {

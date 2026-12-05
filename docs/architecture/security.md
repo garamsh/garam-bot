@@ -21,6 +21,8 @@ The workspace (`garam-bot workspace`) is the data plane and owns the untrusted-c
 
 A workspace of the daemon's container provider has no network unless the place's operator turns one on. With it on, a filter in the workspace's network namespace, which the workspace holds no capability to change, admits public IPv4 destinations and refuses private, link-local and the host's own addresses (ADR 0055).
 
+Where the operator of a PC names a login folder, each `claude-code` workspace holds the user's own Claude login, read and write, and whatever runs in it can read and use that login. The folder is one signed into for this alone, stays on the user's computer, and is the one credential a workspace holds that outlives an hour (interface 2's MODEL-1, ADR 0056).
+
 The workspace's gRPC listener is unauthenticated in this phase, so it serves loopback binds only: an unauthenticated gRPC listener carrying Exec is a remote shell into the workspace, and a non-loopback addr fails startup. The operations (`garam-bot workspace read|write|list|exec`) and the MCP server (`garam-bot workspace mcp`) reach it only through that listener (ADR 0027, ADR 0028).
 
 The in-house agent, its gateway and its tool client are removed (ADR 0040); the model, tool and channel credentials they held have no holder in this repository. The organization's provider key is held by interface 5's model gateway at the place (ADR 0044). At a cluster it is a Secret the installer creates, mounted into the gateway alone, which the chart runs apart from the connector (garam-bot-operator ADR 0100). Where a bot's credentials live is the declaration spec's and the connector's to state (ADR 0037, ADR 0042).
