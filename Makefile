@@ -326,7 +326,8 @@ WORKSPACE_DOCKERFILE = build/workspace.Dockerfile
 RUNTIME_DOCKERFILE = build/runtime.Dockerfile
 WORKSPACEFILE_DOCKERFILE = build/workspacefile.Dockerfile
 CLAUDE_CODE_DOCKERFILE = build/claude-code.Dockerfile
-build_inputs = $(WORKSPACE_DOCKERFILE) $(RUNTIME_DOCKERFILE) $(WORKSPACEFILE_DOCKERFILE) $(CLAUDE_CODE_DOCKERFILE) $(dockerignores)
+MCP_REFERENCE_DOCKERFILE = build/mcp-reference.Dockerfile
+build_inputs = $(WORKSPACE_DOCKERFILE) $(RUNTIME_DOCKERFILE) $(WORKSPACEFILE_DOCKERFILE) $(CLAUDE_CODE_DOCKERFILE) $(MCP_REFERENCE_DOCKERFILE) $(dockerignores)
 checked_paths = $(context_paths) $(build_inputs)
 
 # Read paths that are not in the tree. They are handed to git as pathspecs,
@@ -366,7 +367,7 @@ BUILD_ENV = BUILDX_NO_DEFAULT_ATTESTATIONS=1
 # numeric Config.User: the kubelet checks `runAsNonRoot` against the image's
 # user and refuses a name it cannot resolve. The workspace image runs as root
 # in the privileged shape and is not one of them.
-non_root_images = garam-bot-runtime garam-bot-workspacefile garam-bot-claude-code
+non_root_images = garam-bot-runtime garam-bot-workspacefile garam-bot-claude-code garam-bot-mcp-reference
 
 build-images:
 	@test -n "$(REVISION)" || { echo "build-images: REVISION is empty, and it is both the tag and the label; the default reads 'git rev-parse HEAD', which a checkout with no git metadata does not answer - pass one: make build-images REVISION=<commit>"; exit 1; }
@@ -378,6 +379,7 @@ build-images:
 	$(BUILD_ENV) docker build -f $(RUNTIME_DOCKERFILE) --build-arg REVISION="$(REVISION)" -t garam-bot-runtime:$(REVISION) .
 	$(BUILD_ENV) docker build -f $(WORKSPACEFILE_DOCKERFILE) --build-arg REVISION="$(REVISION)" -t garam-bot-workspacefile:$(REVISION) .
 	$(BUILD_ENV) docker build -f $(CLAUDE_CODE_DOCKERFILE) --build-arg REVISION="$(REVISION)" -t garam-bot-claude-code:$(REVISION) .
+	$(BUILD_ENV) docker build -f $(MCP_REFERENCE_DOCKERFILE) --build-arg REVISION="$(REVISION)" -t garam-bot-mcp-reference:$(REVISION) .
 	@for image in $(non_root_images); do user=$$(docker image inspect --format '{{.Config.User}}' $$image:$(REVISION)) && printf '%s' "$$user" | grep -Eq '^[0-9]+(:[0-9]+)?$$' || { echo "$$image:$(REVISION): Config.User is [$$user], want a numeric uid or uid:gid, which the kubelet can check runAsNonRoot against"; exit 1; }; done
 
 # The toolchain image the privileged CI job runs in, read out of the
