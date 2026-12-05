@@ -79,11 +79,9 @@ func (p *Provider) build(ctx context.Context, name v1alpha1.Name, spec v1alpha1.
 	if err := p.installHelper(ctx, name); err != nil {
 		return err
 	}
-	mode := container.NetworkMode("none")
-	if p.cfg.PublicNetwork {
-		if mode, err = p.buildNetwork(ctx, name); err != nil {
-			return err
-		}
+	mode, err := p.networkMode(ctx, name)
+	if err != nil {
+		return err
 	}
 	config, host, err := p.containerFor(name, spec, mode)
 	if err != nil {

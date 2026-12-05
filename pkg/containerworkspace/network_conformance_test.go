@@ -35,6 +35,37 @@ func networkProvider(t *testing.T, on bool) *containerworkspace.Provider {
 	return provider
 }
 
+// bridgeLinkLocal listens on the host's link-local address of the place's bridge, where it has one,
+// and returns it as the workspace would dial it.
+func bridgeLinkLocal(t *testing.T, engine *client.Client) []string {
+	t.Helper()
+	res, err := engine.NetworkInspect(t.Context(), "garam-"+networkPlace+".net", client.NetworkInspectOptions{})
+	require.NoError(t, err)
+	bridge := "br-" + res.Network.ID[:12]
+	iface, err := net.InterfaceByName(bridge)
+	if err != nil {
+		t.Logf("no interface %s here, so no link-local target: %v", bridge, err)
+		return nil
+	}
+	addresses, err := iface.Addrs()
+	require.NoError(t, err)
+	for _, address := range addresses {
+		ip := address.(*net.IPNet).IP
+		if ip.To4() != nil || !ip.IsLinkLocalUnicast() {
+			continue
+		}
+		listener, err := net.Listen("tcp6", "["+ip.String()+"%"+bridge+"]:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+
+		return []string{"[" + ip.String() + "%eth0]:" + port}
+	}
+	t.Logf("%s has no link-local address, so no link-local target", bridge)
+
+	return nil
+}
+
 // TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost holds ADR 0055 against
 // a real engine. It needs a host that reaches the public internet.
 func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t *testing.T) {
@@ -76,6 +107,11 @@ func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t
 	}
 	require.NotEmpty(t, hostTargets)
 
+	engine, err := client.New(client.FromEnv)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.Close() })
+	sixth := append([]string{"[fc00::1]:80", "[fd00:ec2::254]:80"}, bridgeLinkLocal(t, engine)...)
+
 	connect := func(args ...string) v1alpha1.ExecResult {
 		t.Helper()
 		res, err := provider.Exec(ctx, name, v1alpha1.ExecRequest{Command: append([]string{"connect"}, args...)})
@@ -98,18 +134,23 @@ func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t
 				assert.Contains(t, string(res.Stderr), "no route to host", "%s: connect %v", stage, args)
 			}
 		}
+		// Why it fails is not asserted: an engine that leaves eth0 no IPv6 fails these before the
+		// filter does. cmd/workspacefile reads the filter's IPv6 refusal back.
+		for _, target := range sixth {
+			res := connect(target)
+			assert.Equal(t, int32(1), res.ExitCode, "%s: connect %s: %s", stage, target, res.Stderr)
+		}
 	}
 	check("after Create")
 
-	engine, err := client.New(client.FromEnv)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = engine.Close() })
 	holder := "garam-" + networkPlace + "-" + string(name) + ".net"
 	inspected, err := engine.ContainerInspect(ctx, holder, client.ContainerInspectOptions{})
 	require.NoError(t, err)
 	endpoint := inspected.Container.NetworkSettings.Networks["garam-"+networkPlace+".net"]
 	require.NotNil(t, endpoint)
-	// Nothing reaches the workspace's port from the network, though it listens on every address.
+	// Nothing reaches the workspace's port from the network, though it listens on every address. The
+	// output rules stop the reply to a private source too, so this does not fail on the input chain
+	// alone.
 	_, err = net.DialTimeout("tcp4", net.JoinHostPort(endpoint.IPAddress.String(), "7"), 2*time.Second)
 	assert.Error(t, err, "the workspace's port from the host")
 
@@ -119,9 +160,11 @@ func TestPublicNetwork_ReachesTheInternetAndNothingPrivateLinkLocalOrOfTheHost(t
 	require.NoError(t, err)
 	check("after Stop and Start")
 
-	_, err = networkProvider(t, false).Start(ctx, name)
+	off := networkProvider(t, false)
+	require.NoError(t, off.CutOffNetworks(ctx))
+	assert.NotZero(t, connect("1.1.1.1:443").ExitCode, "the running workspace is cut off")
+	_, err = off.Start(ctx, name)
 	require.ErrorIs(t, err, v1alpha1.ErrConflict, "the place turned the network off")
-	assert.NotZero(t, connect("1.1.1.1:443").ExitCode, "the workspace is cut off")
 
 	require.NoError(t, provider.Delete(ctx, name))
 	_, err = engine.ContainerInspect(ctx, holder, client.ContainerInspectOptions{})

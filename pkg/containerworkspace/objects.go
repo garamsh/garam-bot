@@ -37,9 +37,12 @@ func (p *Provider) objectName(name v1alpha1.Name) string {
 	return "garam-" + p.cfg.Place + "-" + string(name)
 }
 
-// holderName is the name of the container whose network namespace a networked workspace joins. A
-// workspace's name holds no dot, so no workspace's object has it.
-func (p *Provider) holderName(name v1alpha1.Name) string { return p.objectName(name) + ".net" }
+// holderSuffix ends a holder's name. A workspace's name holds no dot, so no workspace's object
+// has it.
+const holderSuffix = ".net"
+
+// holderName is the name of the container whose network namespace a networked workspace joins.
+func (p *Provider) holderName(name v1alpha1.Name) string { return p.objectName(name) + holderSuffix }
 
 // networkName is the name of the bridge network the place's holders are on.
 func (p *Provider) networkName() string { return "garam-" + p.cfg.Place + ".net" }

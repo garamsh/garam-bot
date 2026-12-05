@@ -16,9 +16,9 @@ A harness that signs in with the user's own login has to reach its model, and th
 - **In** come loopback and the replies to what went out. The provider's `Dial` goes through exec, as before.
 - **DNS** is `1.1.1.1` and `8.8.8.8`. The host's resolver is often a router at a private address, which the filter refuses.
 - **The workspace starts after the filter.** The provider starts the holder, runs the helper's `block` in it to its end, with the addresses the host has then, and only then starts the workspace. The holder has no restart policy, so after the host restarts no workspace joins it before the provider's `Start` has filtered it again.
-- **Off** is the default and is `NetworkMode none`. A networked workspace met while the setting is off has its holder stopped and is refused with `ErrConflict`, because an engine moves no container to another namespace.
+- **Off** is the default and is `NetworkMode none`. A networked workspace met while the setting is off has its holder stopped and is refused with `ErrConflict`, because an engine moves no container to another namespace. A daemon that starts with the setting off stops the place's running holders, so a running workspace loses its network then and not at its next Start.
 
-In interface 3 this is `Capabilities.PublicNetwork` and the NET-1 of release 0.7.0. The container provider reports the field once the root module requires an `api/` tag that holds it.
+In interface 3 this is `Capabilities.PublicNetwork` and the NET-1 of release 0.7.0. It is a release and not a new version because a caller meets the change only where the place's operator turned the network on, the default still sends nothing out, and the capability that reports it is an addition. The container provider reports the field once the root module requires an `api/` tag that holds it (garam-bot#1441).
 
 Rejected:
 
@@ -33,6 +33,7 @@ Rejected:
 - A name that resolves only on the user's own network is not found, and a service there is not reached. An allowlist of private ranges is not built.
 - The host's addresses are read where the daemon runs, so the daemon and its engine are on one host. They are read again at each `Start`; an address the host gains meanwhile is refused only if it is in a refused range.
 - A public address that reaches the host or its network from outside, such as a router's, is not one of the host's addresses and is not refused.
+- The filter needs the host kernel's `nf_tables`, `nft_reject_inet` and connection tracking in the container's namespace. Without them every networked Create fails at installing the filter.
 - It has run against rootful Docker on Linux. Rootless Podman has not been tried.
 
 ## Signs the decision was wrong

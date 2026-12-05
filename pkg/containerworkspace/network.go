@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
+	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -192,13 +194,51 @@ func (p *Provider) refuseNetwork(ctx context.Context, name v1alpha1.Name, c cont
 	return fmt.Errorf("%w: %s was made with a network, which the place has turned off: delete it", v1alpha1.ErrConflict, name)
 }
 
-func (p *Provider) stopHolder(ctx context.Context, name v1alpha1.Name) error {
-	_, err := p.engine.ContainerStop(ctx, p.holderName(name), client.ContainerStopOptions{})
-	if err != nil && !cerrdefs.IsNotModified(err) && !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("stop container %s: %w", p.holderName(name), err)
+// CutOffNetworks stops the place's running holders where its network is off, so that a workspace
+// made with one loses it while it still runs. Where the network is on it does nothing.
+func (p *Provider) CutOffNetworks(ctx context.Context) error {
+	if p.cfg.PublicNetwork {
+		return nil
+	}
+	listed, err := p.engine.ContainerList(ctx, client.ContainerListOptions{Filters: make(client.Filters).Add("label", labelPlace+"="+p.cfg.Place)})
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	for _, item := range listed.Items {
+		holder := item.Labels[labelWorkspace] == "" && slices.ContainsFunc(item.Names, func(n string) bool { return strings.HasSuffix(n, holderSuffix) })
+		if !holder {
+			continue
+		}
+		if err := p.stopContainer(ctx, item.ID); err != nil {
+			return err
+		}
 	}
 
 	return nil
+}
+
+func (p *Provider) stopHolder(ctx context.Context, name v1alpha1.Name) error {
+	return p.stopContainer(ctx, p.holderName(name))
+}
+
+// stopContainer stops a container, which is not an error when it is stopped or gone.
+func (p *Provider) stopContainer(ctx context.Context, id string) error {
+	_, err := p.engine.ContainerStop(ctx, id, client.ContainerStopOptions{})
+	if err != nil && !cerrdefs.IsNotModified(err) && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("stop container %s: %w", id, err)
+	}
+
+	return nil
+}
+
+// networkMode is the network mode of a new workspace's container: none, its loopback alone, unless
+// the place's network is on, and then its holder's namespace, which this makes.
+func (p *Provider) networkMode(ctx context.Context, name v1alpha1.Name) (container.NetworkMode, error) {
+	if !p.cfg.PublicNetwork {
+		return "none", nil
+	}
+
+	return p.buildNetwork(ctx, name)
 }
 
 func (p *Provider) removeHolder(ctx context.Context, name v1alpha1.Name) error {

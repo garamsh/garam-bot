@@ -1,9 +1,14 @@
 package containerworkspace
 
 import (
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"path"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -52,6 +57,49 @@ func TestHolderFor_HoldsOneCapabilityOnThePlacesNetworkAndNeverRestartsItself(t 
 	assert.True(t, host.ReadonlyRootfs)
 	assert.Empty(t, host.RestartPolicy.Name)
 	assert.Equal(t, resolvers, host.DNS)
+}
+
+func TestNetworkMode_IsNoneWhileThePlacesNetworkIsOff(t *testing.T) {
+	p := provider(t)
+
+	mode, err := p.networkMode(t.Context(), "ws")
+	require.NoError(t, err, "off, no engine is asked for anything")
+	assert.Equal(t, container.NetworkMode("none"), mode)
+
+	// The control: on, a network is made, which this engine cannot answer.
+	p.cfg.PublicNetwork = true
+	_, err = p.networkMode(t.Context(), "ws")
+	assert.Error(t, err)
+}
+
+func TestCutOffNetworks_StopsThePlacesRunningHoldersOnlyWhileItsNetworkIsOff(t *testing.T) {
+	var stopped []string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.52")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			assert.Contains(t, r.URL.Query().Get("filters"), labelPlace+"=test")
+			_, _ = io.WriteString(w, `[
+				{"Id":"holder","Names":["/garam-test-ws.net"],"Labels":{"`+labelPlace+`":"test"}},
+				{"Id":"workspace","Names":["/garam-test-ws"],"Labels":{"`+labelPlace+`":"test","`+labelWorkspace+`":"ws"}},
+				{"Id":"installer","Names":["/quirky_hopper"],"Labels":{"`+labelPlace+`":"test"}}]`)
+		case strings.HasSuffix(r.URL.Path, "/stop"):
+			stopped = append(stopped, path.Base(path.Dir(r.URL.Path)))
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(engine.Close)
+	p, err := New(Config{Host: "tcp://" + engine.Listener.Addr().String(), Place: "test", HelperImage: helperImage})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+
+	p.cfg.PublicNetwork = true
+	require.NoError(t, p.CutOffNetworks(t.Context()))
+	assert.Empty(t, stopped, "on, every holder stays")
+
+	p.cfg.PublicNetwork = false
+	require.NoError(t, p.CutOffNetworks(t.Context()))
+	assert.Equal(t, []string{"holder"}, stopped)
 }
 
 func TestRefuseNetwork_PassesWhereTheNetworkIsOnOrTheWorkspaceHasNone(t *testing.T) {
