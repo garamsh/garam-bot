@@ -64,8 +64,11 @@ type TokenSource struct {
 	// trust is the connector's trust as last read, and client the client verifying against it.
 	trust  placeTrust
 	client *http.Client
-	// htu and nonce are what the connector last answered to sign a proof with.
-	htu, nonce string
+	// endpoint is where the place has the controller's token endpoint reached, for Exchange.
+	endpoint exchangeEndpoint
+	// attempted is closed once the first attempt to obtain a token ended, when htu is known.
+	attempted     chan struct{}
+	attemptedOnce sync.Once
 
 	// renew wakes Run to obtain a token now, the one held having been refused.
 	renew chan struct{}
@@ -75,6 +78,9 @@ type TokenSource struct {
 	obtainedAt time.Time
 	expiresAt  time.Time
 	stale      bool
+	// htu and nonce are what the connector last answered to sign a proof with, htu the controller's
+	// token endpoint.
+	htu, nonce string
 }
 
 // NewTokenSource returns a source obtaining the token from the connector at url, bound to the process's
@@ -93,6 +99,7 @@ func NewTokenSource(url, trustFile, credentialFile string, key *ecdsa.PrivateKey
 	return &TokenSource{
 		url: strings.TrimRight(url, "/"), trust: placeTrust{file: trustFile}, credentialFile: credentialFile,
 		now: now, sleep: wait, key: key, renew: make(chan struct{}, 1),
+		attempted: make(chan struct{}),
 	}, nil
 }
 
@@ -137,6 +144,7 @@ func (s *TokenSource) Run(ctx context.Context, report func(error)) {
 	wait := firstWait
 	for {
 		next, err := s.obtain(ctx)
+		s.attemptedOnce.Do(func() { close(s.attempted) })
 		s.mu.Lock()
 		s.stale = err != nil
 		s.mu.Unlock()
@@ -184,7 +192,7 @@ func (s *TokenSource) obtain(ctx context.Context) (time.Duration, error) {
 			return 0, fmt.Errorf("read the place credential: %w", err)
 		}
 		proof := ""
-		if s.htu != "" {
+		if htu, _ := s.signing(); htu != "" {
 			if proof, err = s.proof(); err != nil {
 				return 0, err
 			}
@@ -204,7 +212,9 @@ func (s *TokenSource) obtain(ctx context.Context) (time.Duration, error) {
 		if answer.refusal.Code != codeUseNonce || answer.refusal.HTU == "" {
 			return 0, answer.refusal
 		}
+		s.mu.Lock()
 		s.htu, s.nonce = answer.refusal.HTU, answer.nonce
+		s.mu.Unlock()
 	}
 	return 0, errors.New("the connector asked for a nonce once more than it is answered")
 }
@@ -228,9 +238,22 @@ func (s *TokenSource) readTrust() error {
 
 // proof is a DPoP proof for the connector's htu and nonce, signed with the process's key (PROOF-1).
 func (s *TokenSource) proof() (string, error) {
-	claims := map[string]any{"htm": http.MethodPost, "htu": s.htu}
-	if s.nonce != "" {
-		claims["nonce"] = s.nonce
+	htu, nonce := s.signing()
+	return s.signPost(htu, nonce)
+}
+
+// signing answers the token endpoint and nonce last answered.
+func (s *TokenSource) signing() (htu, nonce string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.htu, s.nonce
+}
+
+// signPost is a DPoP proof of a POST of htu, presenting no access token in its header.
+func (s *TokenSource) signPost(htu, nonce string) (string, error) {
+	claims := map[string]any{"htm": http.MethodPost, "htu": htu}
+	if nonce != "" {
+		claims["nonce"] = nonce
 	}
 	return s.sign(claims)
 }
@@ -275,10 +298,16 @@ type refusal struct {
 	Status int    `json:"-"`
 	Code   string `json:"error"`
 	HTU    string `json:"htu"`
+	// by names who refused, the connector where empty.
+	by string
 }
 
 func (r *refusal) Error() string {
-	return fmt.Sprintf("the connector refused the token: %d %s", r.Status, r.Code)
+	by := r.by
+	if by == "" {
+		by = "the connector"
+	}
+	return fmt.Sprintf("%s refused the token: %d %s", by, r.Status, r.Code)
 }
 
 // waitError is a refusal that names how long to wait (REN-3).

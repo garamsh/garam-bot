@@ -253,11 +253,19 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 		}
 		token.bot = s.botHeader
 	}
+	var identity ServiceExchanger
+	if token != nil {
+		// The controller's token endpoint is reached where the place configured its controller, as the
+		// mailbox is (ADR 0054 decision 2).
+		token.ExchangeAt(o.MailboxURL, o.MailboxOrigin, o.GaramRootFile)
+		identity = token
+	}
 	var space *Workspace
 	if o.WorkspaceCredentialFile != "" && len(bot.Spec.Workspaces) > 0 {
 		space, err = NewWorkspace(WorkspaceConfig{
 			URL: o.ConnectorURL, TrustFile: o.ConnectorTrustFile, CredentialFile: o.WorkspaceCredentialFile,
 			SubjectDir: o.ToolSubjectDir, Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep, Bot: s.botHeader,
+			Services: bot.Spec.Permissions.Services, Identity: identity,
 		})
 		if err != nil {
 			return nil, nil, err

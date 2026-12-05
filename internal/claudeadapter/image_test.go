@@ -51,6 +51,12 @@ func TestImage_PassesTheConformanceSuite(t *testing.T) {
 	}
 	c.waitReady(t, "adapter-token")
 
+	t.Run("the image carries ch on the harness's PATH", func(t *testing.T) {
+		out, err := exec.Command("docker", "exec", c.name, "ch", "--version").CombinedOutput()
+		require.NoError(t, err, string(out))
+		assert.Contains(t, string(out), "ch ")
+	})
+
 	t.Run("the suite", func(t *testing.T) {
 		conformance.Run(t, conformance.Subject{BaseURL: c.url, Token: "adapter-token", Session: spec, Timeout: 3 * time.Minute})
 	})

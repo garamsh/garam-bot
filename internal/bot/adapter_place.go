@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 
+	"github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 )
 
@@ -18,6 +19,8 @@ type AdapterPlace interface {
 	// Session answers the session's model gateway and tools, and whether the session's tokens are
 	// written, so a session can be opened on them.
 	Session() (access.Workspace, bool)
+	// Services answers the declared services a session names (interface 1's SVC-2).
+	Services() []v1alpha1.ServicePermission
 	// Rewrite asks for the workspace's tokens to be written again at once: the adapter refused both
 	// tokens, as a restarted one whose token directory is empty does.
 	Rewrite()
