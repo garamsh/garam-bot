@@ -187,8 +187,12 @@ func writesOnlyShortLivedTokens(t *testing.T, c Caller) {
 			{Name: "memory", URL: "https://tools.example/memory", TokenFile: "/run/garam-bot/tools/memory/token"},
 			{Name: "mail", URL: "https://tools.example/mail", TokenFile: "/run/garam-bot/tools/mail/token"},
 		},
+		Services: []v1alpha1.Service{{
+			Name: v1alpha1.ServiceCodehub, URL: "https://codehub.example",
+			TokenFile: v1alpha1.ServiceTokenDir + v1alpha1.ServiceCodehub + "/token",
+		}},
 	}
-	named := []string{v1alpha1.TokenPath, spec.Model.TokenFile, spec.Tools[0].TokenFile, spec.Tools[1].TokenFile}
+	named := []string{v1alpha1.TokenPath, spec.Model.TokenFile, spec.Tools[0].TokenFile, spec.Tools[1].TokenFile, spec.Services[0].TokenFile}
 	start := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
 	now := start
 	files := &recorder{now: func() time.Time { return now }}

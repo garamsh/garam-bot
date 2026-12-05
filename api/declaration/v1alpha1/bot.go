@@ -14,7 +14,7 @@ import (
 // +kubebuilder:printcolumn:name="Placement",type=string,JSONPath=`.spec.placement`
 // +kubebuilder:printcolumn:name="Running",type=string,JSONPath=`.status.conditions[?(@.type=="Running")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.5.0"
+// +kubebuilder:metadata:annotations="bot.garam.sh/spec-release.v1alpha1=0.6.0"
 type Bot struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -170,7 +170,38 @@ type Permissions struct {
 	// +listMapKey=host
 	// +kubebuilder:validation:MaxItems=64
 	Egress []EgressPermission `json:"egress,omitempty"`
+
+	// Services are the services the bot's workspace reaches with their own clients, each named once
+	// (SVC-1). Added in release 0.6.0.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	Services []ServicePermission `json:"services,omitempty"`
 }
+
+// ServicePermission is one service the bot's workspace reaches directly, under the bot's own
+// identity, with a short-lived token of the service's audience the place obtains (SVC-2).
+type ServicePermission struct {
+	// Name is the service, which says how the workspace presents it.
+	// +kubebuilder:validation:Enum=codehub
+	Name string `json:"name"`
+
+	// Server is the service's deployment: an https URL in the form of a tool's server.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="!self.matches('^https://(([^/:]*[.])?localhost|[^/:]*[.](svc|cluster[.]local|internal))([:/].*)?$')",message="the URL names a host of the place's own network: localhost, *.svc, *.cluster.local or *.internal"
+	// +kubebuilder:validation:Pattern=`^https://([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[-._~%!$&'()*+,;=:@a-zA-Z0-9/]*)?$`
+	Server string `json:"server"`
+
+	// Audience is the audience the deployment accepts, which the place's exchange asks for.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[\x21-\x7e]+$`
+	Audience string `json:"audience"`
+}
+
+// ServiceCodehub is codehub, a code repository the workspace reaches with its CLI ch.
+const ServiceCodehub = "codehub"
 
 // ToolPermission is one tool the bot may call: an MCP server, and the credential the place adds to
 // each call to it (TOOL-1). A tool with no credential is the garam mode.

@@ -9,6 +9,7 @@ The normative specification of garam-bot's interface 2, the agent, at version `v
 - Sessions
 - Tasks and events
 - Model and tools
+- Services
 - Credentials in the workspace
 - Versioning and compatibility
 - Open questions
@@ -92,9 +93,25 @@ The first two implementations the suite runs against are `agentfake` and the cla
 
   A tool is not a resource of its own: there is no Connection kind here or in garam. An organization's installation of garam's app for a service, and each bot's grant to use it, are garam IAM's (`docs/architecture/bot-system.md` §External apps).
 
+## Services
+
+A service is reached by the harness directly, with the service's own client in the workspace, not as an MCP server (ADR 0054): codehub, the bots' code repository, has no MCP server (codehub's ADR 0026).
+
+- **SVC-1.** For each entry of `services`, the adapter MUST present the service to its harness as this table states for its `name`, and MUST NOT give the harness any other credential for it. The token in `tokenFile` is read again for each call, so a rewrite takes effect at the next one.
+
+  | `name` | The adapter presents it as |
+  |---|---|
+  | `codehub` | codehub's CLI `ch` on the harness's `PATH`, with `CH_SERVER` the entry's `url` and `CH_TOKEN_FILE` its `tokenFile` in the harness's environment, and none of `ch`'s exchange settings (`CH_EXCHANGE_*`). The harness may call codehub's HTTP API itself with the same token. |
+
+  - **The token file** is `ServiceTokenDir` followed by the service's name and `/token`, under interface 7's token directory. The caller obtains the token at the place and writes it (CRED-1).
+  - **The service and its object store are reached by the workspace's egress,** as the model gateway is: `ch` moves object bytes to presigned URLs of codehub's object store, so the place's egress rules (interface 3's NET-1) allow that store's host as well as `url`'s.
+- **SVC-2.** `info` answers in `services` the names the adapter presents, and the adapter MUST refuse with 400 `invalid` a session naming any other. A caller names a service only to an adapter that answers it.
+  - **A caller sends `services`** only to an adapter whose `specRelease` is 0.5.0 or later.
+
 ## Credentials in the workspace
 
-- **CRED-1.** The caller puts no secret into a workspace. The caller MUST NOT write any credential into it but the tokens this protocol names: the adapter's token, the model token and the tool tokens. Each MUST live at most an hour, and the caller rewrites it before it expires. The bot's own token is an RFC 8693 exchange made at the place (`docs/architecture/bot-system.md` §Authentication, garam-bot#1208), and stays there.
+- **CRED-1.** The caller puts no secret into a workspace. The caller MUST NOT write any credential into it but the tokens this protocol names: the adapter's token, the model token, the tool tokens and the service tokens. Each MUST live at most an hour, and the caller rewrites it before it expires. The bot's own token is an RFC 8693 exchange made at the place (`docs/architecture/bot-system.md` §Authentication, garam-bot#1208), and stays there.
+  - **A service token** is a token of the service's audience alone, under the bot's own identity, which the bot's process obtains at the place by a further RFC 8693 exchange of its controller token at the controller binding's token endpoint (ADR 0054). It is bound to no key, and it lives no longer than the controller token.
 - **A user's login** (MODEL-1) is the user's own, at a PC alone. Where the harness needs it inside the workspace, the user's setup puts it there, never the caller or the adapter, so CRED-1 does not bound its lifetime.
 
 ## Versioning and compatibility
@@ -103,6 +120,7 @@ The first two implementations the suite runs against are `agentfake` and the cla
   - **Release 0.2.0** adds `model.trustFile`, an optional member of a request (MODEL-2).
   - **Release 0.3.0** adds a tool's `trustFile`, an optional member of a request (TOOL-2).
   - **Release 0.4.0** adds `model.userLogin`, an optional member of a request, whose absence keeps the gateway. With it, `model.baseUrl` and `model.tokenFile` are absent (MODEL-1).
+  - **Release 0.5.0** adds `services`, an optional member of a request (SVC-1), `info`'s `services`, a member of an answer (SVC-2), and the service tokens of CRED-1.
 - **A new version is required** to remove or rename anything, make a member required, tighten a rule of `check.go`, or change what an operation means, its idempotency or the state it leaves after a failure. A new version is served at a new path, beside the earlier one while callers move.
 - **VER-1.** Each release has a number, `SpecRelease` in this package, from `0.1.0`, which `info` answers, and the `api/` module's tag moves with every release.
 - **VER-2.** A caller MUST skip an event type it does not know, and read a session state it does not know as `unknown`. This is what makes adding either a compatible release.

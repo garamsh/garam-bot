@@ -3,7 +3,7 @@ package v1alpha1
 import "encoding/json"
 
 // SpecRelease is the release of v1alpha1's specification this package states.
-const SpecRelease = "0.4.0"
+const SpecRelease = "0.5.0"
 
 // Version is the version of the protocol these types speak.
 const Version = "agent/v1alpha1"
@@ -29,6 +29,9 @@ type Info struct {
 	Version string `json:"version"`
 	// SpecRelease is the release of this version the adapter implements.
 	SpecRelease string `json:"specRelease"`
+	// Services are the services the adapter presents to its harness, each one of the release's
+	// service names, and the only ones a session may name (SVC-2). Added in release 0.5.0.
+	Services []string `json:"services,omitempty"`
 }
 
 // SessionSpec is the body of PUT .../sessions/{session}: what one session of the harness runs as.
@@ -42,6 +45,9 @@ type SessionSpec struct {
 	Tools []Tool `json:"tools,omitempty"`
 	// WorkingDir is where the harness works, the workspace's data volume when empty.
 	WorkingDir string `json:"workingDir,omitempty"`
+	// Services are the services the harness reaches with its own client and a token file (SVC-1).
+	// Added in release 0.5.0.
+	Services []Service `json:"services,omitempty"`
 }
 
 // Bot names the bot a session runs for.
@@ -81,6 +87,26 @@ type Tool struct {
 	// against, alone, read again when it changes. Empty, the system's roots verify it (TOOL-2).
 	// Added in release 0.3.0.
 	TrustFile string `json:"trustFile,omitempty"`
+}
+
+// ServiceCodehub is codehub, a code repository the harness reaches with its CLI `ch` (SVC-1).
+const ServiceCodehub = "codehub"
+
+// ServiceNames are the names of the services this release presents (SVC-1).
+var ServiceNames = []string{ServiceCodehub}
+
+// ServiceTokenDir is the directory of the service token files, each named by its service.
+const ServiceTokenDir = "/run/garam-bot/services/"
+
+// Service is one service the harness reaches directly, with its own client, not as an MCP server.
+// Added in release 0.5.0.
+type Service struct {
+	// Name is one of ServiceNames, which says how the adapter presents the service (SVC-1).
+	Name string `json:"name"`
+	// URL is the service's https base URL.
+	URL string `json:"url"`
+	// TokenFile is the workspace file holding the short-lived bearer token the service takes (CRED-1).
+	TokenFile string `json:"tokenFile"`
 }
 
 // SessionState is where a session is.

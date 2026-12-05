@@ -180,7 +180,7 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case len(parts) == 1 && parts[0] == "info" && r.Method == http.MethodGet:
-		answer(w, http.StatusOK, v1alpha1.Info{Harness: Harness, Version: "0", SpecRelease: v1alpha1.SpecRelease})
+		answer(w, http.StatusOK, v1alpha1.Info{Harness: Harness, Version: "0", SpecRelease: v1alpha1.SpecRelease, Services: v1alpha1.ServiceNames})
 	case len(parts) == 2 && parts[0] == "sessions":
 		a.serveSession(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "sessions" && parts[2] == "tasks" && r.Method == http.MethodPost:
@@ -211,7 +211,7 @@ func (a *Adapter) serveSession(w http.ResponseWriter, r *http.Request, id string
 		if !decode(w, r, &spec) {
 			return
 		}
-		if err := v1alpha1.CheckSession(id, spec); err != nil {
+		if err := errors.Join(v1alpha1.CheckSession(id, spec), v1alpha1.CheckPresented(spec, v1alpha1.ServiceNames)); err != nil {
 			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, err.Error())
 			return
 		}

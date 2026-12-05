@@ -93,6 +93,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0051` — garam-bot runs bots without garam, and garam's integration lives in garam behind versioned seams
 - `0052` — Interface 3 has a gRPC wire on a Unix socket that a place reaches at an endpoint it is configured with, so a provider needs no fork
 - `0053` — The daemon's local API is interface 12, HTTP and JSON on a Unix socket its user alone reaches, watched by long poll
+- `0054` — A bot's workspace reaches codehub with a short-lived token its process exchanges for codehub's audience and rewrites into a file `ch` reads
 
 ### Modules
 

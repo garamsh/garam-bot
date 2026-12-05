@@ -15,6 +15,7 @@ func TestOpenAPI_MatchesTheGoTypes(t *testing.T) {
 	c.Struct("Bot", v1alpha1.Bot{})
 	c.Struct("Model", v1alpha1.Model{})
 	c.Struct("Tool", v1alpha1.Tool{})
+	c.Struct("Service", v1alpha1.Service{})
 	c.Struct("Session", v1alpha1.Session{})
 	c.Struct("TaskRequest", v1alpha1.TaskRequest{})
 	c.Struct("Input", v1alpha1.Input{})
