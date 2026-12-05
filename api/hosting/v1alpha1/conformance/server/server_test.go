@@ -395,7 +395,7 @@ func reportTaken(t *testing.T) {
 	assert.Equal(t, availability{Available: true, Reason: "Available", ObservedGeneration: 2, Message: "serving"}, h.availability(t, "mira"))
 	waiting := map[string]any{"available": false, "reason": "WaitingForWorkspace", "since": time.Now().UTC().Format(time.RFC3339)}
 	require.Equal(t, http.StatusNoContent, h.report(t, "mira", waiting).status)
-	assert.Equal(t, availability{Reason: "WaitingForWorkspace"}, h.availability(t, "mira"), "the latest report is the one written")
+	assertUnavailable(t, "WaitingForWorkspace", h.availability(t, "mira"), "the latest report is the one written")
 }
 
 func reportRefused(t *testing.T) {
@@ -441,10 +441,19 @@ func reportUnassigned(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, h.report(t, "mira", available()).status)
 }
 
+// assertUnavailable holds the reason of a condition the place wrote. Its observedGeneration and
+// message are the place's own where no report names them, as interface 12 DMN-1 has a daemon set a
+// generation on every condition.
+func assertUnavailable(t *testing.T, reason string, got availability, label string) {
+	t.Helper()
+	assert.False(t, got.Available, label)
+	assert.Equal(t, reason, got.Reason, label)
+}
+
 func placeStarting(t *testing.T) {
 	h := newHost(t)
 	h.assign(t, "mira")
-	assert.Equal(t, availability{Reason: "Starting"}, h.availability(t, "mira"))
+	assertUnavailable(t, "Starting", h.availability(t, "mira"), "a bot never reported")
 }
 
 func placeUnresponsive(t *testing.T) {
@@ -454,7 +463,7 @@ func placeUnresponsive(t *testing.T) {
 	advanceClock(t, 50*time.Second)
 	assert.True(t, h.availability(t, "mira").Available, "control: a report 50 seconds old stands")
 	advanceClock(t, 15*time.Second)
-	assert.Equal(t, availability{Reason: "Unresponsive"}, h.availability(t, "mira"), "a report 65 seconds old")
+	assertUnavailable(t, "Unresponsive", h.availability(t, "mira"), "a report 65 seconds old")
 	require.Equal(t, http.StatusNoContent, h.report(t, "mira", available()).status)
 	assert.True(t, h.availability(t, "mira").Available, "a fresh report stands again")
 }

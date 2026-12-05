@@ -43,8 +43,9 @@ func NewHandler(svc Service, admitted []int, logger *slog.Logger) http.Handler {
 	route(p+"/objects/{kind}/{name}", map[string]http.HandlerFunc{
 		http.MethodGet: h.getObject, http.MethodPut: h.putObject, http.MethodDelete: h.deleteObject,
 	})
-	route(p+"/objects/Bot/{name}/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopper(true)})
-	route(p+"/objects/Bot/{name}/start", map[string]http.HandlerFunc{http.MethodPost: h.stopper(false)})
+	route(p+"/objects/Bot/{name}/stop", map[string]http.HandlerFunc{http.MethodPost: h.stop})
+	route(p+"/objects/Bot/{name}/start", map[string]http.HandlerFunc{http.MethodPost: h.start})
+	route(p+"/objects/Bot/{name}/activity", map[string]http.HandlerFunc{http.MethodGet: h.activity})
 	route(p+"/workspaces", map[string]http.HandlerFunc{http.MethodGet: h.listWorkspaces})
 	route(p+"/workspaces/{name}", map[string]http.HandlerFunc{http.MethodGet: h.getWorkspace})
 	route(p+"/bindings", map[string]http.HandlerFunc{http.MethodGet: h.listBindings})
@@ -287,16 +288,42 @@ func (h *handler) deleteObject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// stopper sets (stop) or clears a Bot's stop flag (STOP-1).
-func (h *handler) stopper(stop bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		entry, err := h.svc.SetStopped(r.PathValue("name"), stop)
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		answer(w, http.StatusOK, entry)
+// stop stops a Bot, now or after its task in hand (STOP-1, STOP-5).
+func (h *handler) stop(w http.ResponseWriter, r *http.Request) {
+	var entry v1alpha1.Entry
+	var err error
+	switch mode := r.URL.Query().Get("mode"); {
+	case !r.URL.Query().Has("mode") || mode == v1alpha1.StopNow:
+		entry, err = h.svc.SetStopped(r.PathValue("name"), true)
+	case mode == v1alpha1.StopAfterCurrent:
+		entry, err = h.svc.StopAfterCurrent(r.PathValue("name"))
+	default:
+		err = fmt.Errorf("%w: mode is %s or %s", ErrInvalidRequest, v1alpha1.StopNow, v1alpha1.StopAfterCurrent)
 	}
+	h.entry(w, r, entry, err)
+}
+
+// start clears a Bot's stop flag and ends a pending stop (STOP-1, STOP-8).
+func (h *handler) start(w http.ResponseWriter, r *http.Request) {
+	entry, err := h.svc.SetStopped(r.PathValue("name"), false)
+	h.entry(w, r, entry, err)
+}
+
+func (h *handler) entry(w http.ResponseWriter, r *http.Request, entry v1alpha1.Entry, err error) {
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusOK, entry)
+}
+
+func (h *handler) activity(w http.ResponseWriter, r *http.Request) {
+	activity, err := h.svc.Activity(r.PathValue("name"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusOK, activity)
 }
 
 func (h *handler) listWorkspaces(w http.ResponseWriter, _ *http.Request) {

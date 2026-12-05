@@ -15,12 +15,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1/reference"
 	"github.com/garamsh/garam-bot/api/declaration/v1alpha1/manifest"
+	hosting "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
 	"github.com/garamsh/garam-bot/internal/daemon"
 )
 
@@ -65,7 +67,13 @@ type fixturePlace struct {
 	api     http.Handler
 	denied  http.Handler
 	stopRun context.CancelFunc
+	// tasks is the identifier of the task each Bot's host last began.
+	tasks map[string]string
+	// offset moves the place's clock, so a task is recorded as ended in the past.
+	offset atomic.Int64
 }
+
+func (f *fixturePlace) now() time.Time { return time.Now().Add(time.Duration(f.offset.Load())) }
 
 // start starts the place from what dir keeps, its host child running as a new instance each start.
 func (f *fixturePlace) start(ctx context.Context) error {
@@ -76,6 +84,7 @@ func (f *fixturePlace) start(ctx context.Context) error {
 		DeclarationsDir: filepath.Join(f.dir, "declarations"),
 		BindingsDir:     filepath.Join(f.dir, "bindings"),
 		Logger:          f.logger,
+		Now:             f.now,
 	})
 	if err != nil {
 		return err
@@ -88,7 +97,7 @@ func (f *fixturePlace) start(ctx context.Context) error {
 	if f.stopRun != nil {
 		f.stopRun()
 	}
-	f.svc, f.stopRun = svc, stopRun
+	f.svc, f.stopRun, f.tasks = svc, stopRun, map[string]string{}
 	f.api = daemon.NewHandler(svc, []int{os.Geteuid()}, f.logger)
 	f.denied = daemon.NewHandler(svc, nil, f.logger)
 	return nil
@@ -176,6 +185,21 @@ func (f *fixturePlace) control(ctx context.Context) http.Handler {
 		svc.RemoveWorkspace(r.PathValue("name"))
 		done(w, nil)
 	})
+	mux.HandleFunc("POST /task/start", func(w http.ResponseWriter, r *http.Request) {
+		done(w, f.startTask(r.URL.Query().Get("bot"), r.URL.Query().Get("summary")))
+	})
+	mux.HandleFunc("POST /task/end", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var links []v1alpha1.Link
+		for _, link := range q["link"] {
+			links = append(links, v1alpha1.Link{URL: link})
+		}
+		ago, err := time.ParseDuration(q.Get("ago"))
+		if err == nil {
+			err = f.endTask(q.Get("bot"), q.Get("outcome"), links, ago)
+		}
+		done(w, err)
+	})
 	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, _ *http.Request) {
 		done(w, f.start(ctx))
 	})
@@ -246,6 +270,50 @@ func (f *fixturePlace) fileBinding(body io.Reader) error {
 		return errors.New("the place did not admit the binding file; its log names why")
 	}
 	return nil
+}
+
+// startTask is the host child beginning a task of a Bot. A stopped or stopping Bot takes no message.
+func (f *fixturePlace) startTask(bot, summary string) error {
+	svc, _, _ := f.current()
+	entry, err := svc.Object(v1alpha1.KindBot, bot)
+	if err != nil {
+		return err
+	}
+	if entry.Stopped || entry.Stopping {
+		return errors.New("a stopped or stopping Bot takes no new message")
+	}
+	id := "t-" + newFixtureInstance()
+	f.mu.Lock()
+	f.tasks[bot] = id
+	f.mu.Unlock()
+	return f.report(bot, id, hosting.Task{Summary: summary})
+}
+
+// endTask is the host child ending a Bot's task in hand, ago before now.
+func (f *fixturePlace) endTask(bot, outcome string, links []v1alpha1.Link, ago time.Duration) error {
+	svc, _, _ := f.current()
+	activity, err := svc.Activity(bot)
+	if err != nil {
+		return err
+	}
+	if activity.Current == nil {
+		return errors.New("no current task")
+	}
+	f.mu.Lock()
+	id := f.tasks[bot]
+	f.mu.Unlock()
+	f.offset.Store(int64(-ago))
+	defer f.offset.Store(0)
+	return f.report(bot, id, hosting.Task{Summary: activity.Current.Summary, Outcome: outcome, Links: links})
+}
+
+// report takes a task report as interface 9's server does: checked, then handed to the place.
+func (f *fixturePlace) report(bot, id string, task hosting.Task) error {
+	if err := hosting.CheckTask(id, task); err != nil {
+		return err
+	}
+	svc, _, _ := f.current()
+	return svc.ReportTask(svc.Place().Host.Instance, bot, id, task)
 }
 
 // newFixtureInstance names one start's host child, a random version 4 UUID (PLACE-1).

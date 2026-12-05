@@ -117,9 +117,10 @@ func (s *service) scanDeclarationsLocked() bool {
 	for _, key := range slices.Sorted(maps.Keys(s.objects)) {
 		if o := s.objects[key]; o.origin == v1alpha1.OriginFile && desired[key] == nil {
 			delete(s.objects, key)
-			if o.kind == v1alpha1.KindBot && s.stopped[o.name] {
-				delete(s.stopped, o.name)
-				dropped = true
+			if o.kind == v1alpha1.KindBot {
+				_, stopped := s.stops[o.name]
+				dropped = dropped || stopped
+				s.forgetLocked(o.name)
 			}
 			s.changed(v1alpha1.ChangeObject, key)
 		}
