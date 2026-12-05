@@ -4,7 +4,8 @@
 // (ADR 0033, ADR 0042, ADR 0047). "garam-bot workspace" serves a
 // workspace's gRPC data plane (files and exec), whose operations its subcommands call, and its MCP
 // server, the in-workspace tools a harness may be given (ADR 0027, ADR 0028, ADR 0040).
-// "garam-bot daemon" serves one place's local API, interface 12, on its socket (ADR 0051).
+// "garam-bot daemon" serves one place's local API, interface 12, on its socket, and runs its Bots in
+// one host child "garam-bot run" (ADR 0047, ADR 0051).
 package main
 
 import (

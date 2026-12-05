@@ -236,6 +236,9 @@ func (s *service) availableLocked(bot *declaration.Bot) metav1.Condition {
 		condition.Reason, condition.Message = v1alpha1.ReasonStopped, "stopped through the daemon's local API"
 	case s.hostEnded:
 		condition.Reason, condition.Message = v1alpha1.ReasonStopped, "the host child stopped"
+		if s.hostReason != "" {
+			condition.Reason, condition.Message = s.hostReason, s.host.Message
+		}
 	case !reported:
 	default:
 		if latest.body.ObservedGeneration > 0 {

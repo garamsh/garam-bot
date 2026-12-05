@@ -39,6 +39,19 @@ func (s *service) placeLocked() v1alpha1.Place {
 func (s *service) SetHost(state, instance, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.hostReason = ""
+	s.setHostLocked(state, instance, message)
+}
+
+func (s *service) HostTerminated(reason, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hostReason = reason
+	s.setHostLocked(v1alpha1.HostFailed, "", message)
+}
+
+// setHostLocked moves the host child to state. s.mu is held.
+func (s *service) setHostLocked(state, instance, message string) {
 	if state != s.host.State {
 		s.host.Since = s.opts.Now().UTC().Truncate(time.Second)
 	}

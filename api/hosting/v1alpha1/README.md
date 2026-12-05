@@ -35,7 +35,7 @@ The normative specification of garam-bot's interface 9, hosting, at version `v1a
 | Implementation | Place | State |
 |---|---|---|
 | `reference` | none: it issues its own place credentials, models host instances and their restarts, holds each one's assigned Bots, their reports, activity and pending stops in memory, and writes each bot's availability as REP-3 states | the reference implementation, built, passing the server suite |
-| the daemon | a PC or a naru host (ADR 0047 decision 8) | first production implementation: its server, in `internal/daemon/`, passes the server suite; `garam-bot daemon` does not listen for or start a host child yet (garam-bot#1231) |
+| the daemon | a PC or a naru host (ADR 0047 decision 8) | first production implementation: its server, in `internal/daemon/`, passes the server suite; `garam-bot daemon` serves it to its one host child |
 | `operator/cmd/connector` | a user's cluster (garam-bot-operator ADR 0099) | second production implementation; to build |
 
 ## Transport

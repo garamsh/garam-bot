@@ -92,7 +92,15 @@ Governs the runtime that runs one Bot or hosts several: what `garam-bot run` rea
 
 ### A host of several Bots
 
-ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interface 9's reports and the `Garam-Bot` header of interfaces 6 and 7 (garam-bot#1231). No place starts a host with `--hosting-url` yet: the daemon's host child is garam-bot#1231's next step and a BotPool's hosts are garam-bot#1357.
+ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interface 9's reports and the `Garam-Bot` header of interfaces 6 and 7 (garam-bot#1231). `garam-bot daemon` starts a host with `--hosting-url` as its one host child; a BotPool's hosts are garam-bot#1357.
+
+**The daemon's host child** is `garam-bot run` from the daemon's own binary (ADR 0047 decision 8):
+
+- The daemon serves it interface 9 over TLS on loopback. The trust, the credential, the child's status and its termination message are files in `--host-dir`, and the credential is replaced in place before it expires.
+- Each Bot's inbox is under the daemon's state directory, so waiting messages outlive a restart.
+- It runs whether or not the place holds a Bot. A child that ends is started again, as a new instance, after a delay that grows while it keeps ending soon. Its termination reason is each Bot's `Available` reason until the next start.
+- On stop the daemon sends SIGTERM, waits for the child and kills it after a grace period. On Linux the kernel also signals the child where the daemon is gone without stopping it.
+- It is given no connector flags, because the daemon does not serve interfaces 6 and 7 yet (garam-bot#1231): a Bot runs with no workspace and reports `NoWorkspace`.
 
 - **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving more than one of them, or none, fails the start.
   - `--bots-dir` needs `--namespace`, a DNS label: the one namespace the host runs Bots of. A Bot that states no namespace is of the host's; one of another namespace is not started.
