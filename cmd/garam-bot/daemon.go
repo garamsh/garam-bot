@@ -14,6 +14,7 @@ import (
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	"github.com/garamsh/garam-bot/internal/daemon"
+	"github.com/garamsh/garam-bot/pkg/containerworkspace"
 )
 
 // daemonConfig is what the daemon subcommand's flags set.
@@ -23,6 +24,10 @@ type daemonConfig struct {
 	socketGroup int
 	admitUIDs   []int
 	hostDir     string
+	// The container provider the daemon links: none where all are unset.
+	containerHost   string
+	helperImage     string
+	workspaceImages map[string]string
 }
 
 // newDaemonCommand returns the "garam-bot daemon" subcommand: it serves one place's local API,
@@ -50,8 +55,33 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringVar(&cfg.options.Namespace, "namespace", "default", "the one namespace the place holds (OBJ-1)")
 	flags.StringVar(&cfg.options.Kind, "kind", v1alpha1.PlacePC, "the place's kind: pc or naruHost (PLACE-1)")
 	flags.StringVar(&cfg.hostDir, "host-dir", "/run/garam-bot-daemon/host", "the directory of the host child's files: the trust and credential it reaches the daemon with, and its status; the daemon's account's alone")
+	flags.StringVar(&cfg.containerHost, "container-host", "", "the container engine's socket, such as unix:///run/user/1000/podman/podman.sock, that the Bots' workspaces run on")
+	flags.StringVar(&cfg.helperImage, "workspace-helper-image", "", "the workspace file helper's image, repository@sha256:<digest>")
+	flags.StringToStringVar(&cfg.workspaceImages, "workspace-image", nil, "the image of a harness's workspaces, harness=image, repeated for each; with --container-host and --workspace-helper-image, or none of the three, and then the daemon serves no workspaces")
 
 	return command
+}
+
+// workspacesOf links the container provider cfg's flags name for the place, nil where they name none.
+func workspacesOf(cfg daemonConfig, place string) (*daemon.WorkspaceProvider, func() error, error) {
+	set := 0
+	for _, given := range []bool{cfg.containerHost != "", cfg.helperImage != "", len(cfg.workspaceImages) > 0} {
+		if given {
+			set++
+		}
+	}
+	switch set {
+	case 0:
+		return nil, func() error { return nil }, nil
+	case 3:
+	default:
+		return nil, nil, errors.New("--container-host, --workspace-helper-image and --workspace-image are set together")
+	}
+	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage})
+	if err != nil {
+		return nil, nil, fmt.Errorf("link the container provider: %w", err)
+	}
+	return &daemon.WorkspaceProvider{Name: "container", Provider: provider, Images: cfg.workspaceImages}, provider.Close, nil
 }
 
 // runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
@@ -72,7 +102,13 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	if err != nil {
 		return fmt.Errorf("find the host child's executable: %w", err)
 	}
+	workspaces, closeProvider, err := workspacesOf(cfg, svc.Place().ID)
+	if err != nil {
+		return errors.Join(err, listener.Close())
+	}
+	defer func() { _ = closeProvider() }()
 	host, err := daemon.NewHostRunner(svc, daemon.HostRunnerOptions{
+		Workspaces: workspaces,
 		Executable: executable,
 		Dir:        cfg.hostDir,
 		// Messages waiting for a Bot outlive a restart, so they are not among the runtime files.

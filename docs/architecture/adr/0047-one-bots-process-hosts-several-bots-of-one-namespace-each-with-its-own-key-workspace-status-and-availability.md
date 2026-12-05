@@ -93,6 +93,7 @@ Options considered:
    - **A Shared Bot that declares a `federated` tool** runs in a host of one under its own ServiceAccount, since the tool's subject must be that bot's own workload identity and a pool Pod holds only the pool's.
 
 8. **At a PC and a naru host, the daemon runs one host child.** A place there holds one namespace (`bot-system.md` §Execution places), so the daemon runs one host child for all of its Bots. It serves interfaces 6, 7 and 9 to that child, writes each Bot's condition from interface 9's reports, and issues the host's credential as it is decided with the daemon (ADR 0039, garam-bot#1207). This changes ADR 0039 decision 1's child per Bot.
+   - **A session asks its place only for the tokens it needs.** With `model.userLogin`, which a PC's part sets, it needs no model token, since the model credential there is the user's own login, and with no tools it needs no tool token. A part with neither writes its adapter token alone and does not call interface 7's session tokens.
 
 9. **Without garam, the same host.** `garam-bot run --bots-dir` runs several bots under systemd, a container engine or any other manager. They read each bot's status file and its probe, give messages by `garam-bot send --bot`, and serve interface 9 where they want assignment by a call.
 

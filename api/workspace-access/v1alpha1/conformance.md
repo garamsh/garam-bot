@@ -7,7 +7,7 @@ The tests an implementation of `README.md`'s server must pass, each named and ma
 The suite reaches a server only through the protocol and the fixture below, never through its internals. It is `conformance/server/` beside this file, a Go test behind the build tag `conformance`.
 
 - `CONFORMANCE_BASE_URL` is the server's base URL, `CONFORMANCE_TRUST_FILE` a PEM file of the certificates it is trusted by (T-1), and `CONFORMANCE_FIXTURE` the fixture command, split on white space.
-- `go test -tags=conformance ./workspace-access/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-workspace-access`, a stage of `make ci`, runs it against the reference server.
+- `go test -tags=conformance ./workspace-access/v1alpha1/conformance/server/` runs it from `api/`. `make conformance-workspace-access`, a stage of `make ci`, runs it against the reference server and the daemon's server (§The daemon's harness).
 - **The cluster's connector** is to run it with the end-to-end suite on kind (garam-bot#1252).
 - **The cases run one after another**, each with bots, instances and processes of its own. The idle case runs last, because it moves the server's clock past every open dial's idle time.
 - **The server's own choices** are read from the fixture, never assumed: its limits from `limits`, its dial cap put back from what `max-dials` replaced, and its deletion of a gone bot's workspaces by `remove` and `remake`, which return once it is done.
@@ -47,6 +47,13 @@ Each workspace's interface 2 port echoes what it is sent, so a dial's bytes are 
 - **What it models.** It signs each credential with a key the service trusts as the API server's, so `credential`'s flags are its own. Its provider decorates `workspacefake` with the phases `workspace` sets, an incarnation still deleting, and links that a write follows none of. `clock --advance` moves the service's clock. Its tool issuer answers the tools each `bot` declares as the Bot's tool catalog would, `--unavailable-tool` absent and `--federated-tool` with its audience, and the root of a tool proxy as each tool's trust. It answers `cannotModel` to `instance --host`, `assign` and `unassign`: the connector serves no host of Bots until garam-bot#1357.
 - **The sweep.** `remove` and `remake` run the connector's deletion sweep twice through a test hook, the second pass with the sweep's clock past its grace, and return once it has deleted the earlier Bot's workspaces. The sweep reads its Bots from the fixture's map, as a live `GET` of the API server would answer. `exists` reads the provider.
 - **What it leaves to the cluster.** CRED-2's binding to a Pod the Bot's StatefulSet controls, and BOT-1's resolution from it, are read by `internal/workspaceaccess/kube`, which the harness stands in for. Its tests and the suite on kind hold them.
+
+### The daemon's harness
+
+`cmd/garam-bot`'s test binary, run as `access-fixture`, serves `internal/daemon`'s server over its own service and `workspacefake`, and is its fixture. `make conformance-workspace-access-production`, part of `make conformance-workspace-access`, runs the suite against it.
+
+- **What it models.** A daemon's one workload is its host child, so the fixture models the workloads the suite makes over places of one daemon's service each. It answers `cannotModel` to the tool flags and to `issuer --on`: the daemon has no tool proxy and issues no session token.
+- **What it skips.** `BOT-1/a bot made again under its name` and `WS-1/a workspace whose bot is gone` need the deletion sweep, which the daemon does not have.
 
 ### A cluster's fixture
 

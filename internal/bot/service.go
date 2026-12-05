@@ -265,7 +265,7 @@ func (s *service) placeClients(bot *v1alpha1.Bot) (*TokenSource, *Workspace, err
 		space, err = NewWorkspace(WorkspaceConfig{
 			URL: o.ConnectorURL, TrustFile: o.ConnectorTrustFile, CredentialFile: o.WorkspaceCredentialFile,
 			SubjectDir: o.ToolSubjectDir, Attachment: bot.Spec.Workspaces[0].Name, Key: key, Now: o.Now, Sleep: o.Sleep, Bot: s.botHeader,
-			Services: bot.Spec.Permissions.Services, Identity: identity,
+			Services: bot.Spec.Permissions.Services, Identity: identity, UserLogin: s.userLogin,
 		})
 		if err != nil {
 			return nil, nil, err

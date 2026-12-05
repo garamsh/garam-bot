@@ -41,6 +41,9 @@ func (s *service) PutWorkspace(ws v1alpha1.Workspace) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if held, ok := s.workspaces[ws.Name]; ok && held == ws {
+		return nil
+	}
 	s.workspaces[ws.Name] = ws
 	s.changed(v1alpha1.ChangeWorkspace, ws.Name)
 	return nil

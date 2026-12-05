@@ -200,6 +200,8 @@ func (s *service) forgetLocked(name string) {
 	delete(s.stops, name)
 	delete(s.reports, name)
 	delete(s.activity, name)
+	// A Bot made again under the same name is another one, with new workspaces (interface 7's WS-1).
+	delete(s.botUIDs, name)
 }
 
 // ageLocked writes Unresponsive for a Bot whose report is stale (DMN-2) and drops the finished tasks

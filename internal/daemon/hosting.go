@@ -2,15 +2,12 @@ package daemon
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -20,15 +17,12 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/time/rate"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
@@ -105,36 +99,25 @@ type HostingOptions struct {
 
 // hostingServer answers interface 9.
 type hostingServer struct {
-	places  HostingPlaces
-	origin  *url.URL
-	log     *slog.Logger
-	now     func() time.Time
-	started time.Time
-
-	mu     sync.Mutex
-	pins   map[string]string
-	proofs map[string]time.Time
-	limits map[string]*rate.Limiter
+	places HostingPlaces
+	log    *slog.Logger
+	now    func() time.Time
+	auth   *placeAuth
 }
 
 // NewHostingHandler serves interface 9. A credential issued before this call is refused (CRED-2).
 func NewHostingHandler(opts HostingOptions) (http.Handler, error) {
-	origin, err := url.Parse(opts.Origin)
-	if err != nil || origin.Scheme != "https" || origin.Host == "" {
-		return nil, fmt.Errorf("the hosting origin %q is not an https URL", opts.Origin)
-	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &hostingServer{
-		places: opts.Places, origin: origin, log: opts.Logger, now: opts.Now,
-		// A credential's iat is in whole seconds.
-		started: opts.Now().Truncate(time.Second),
-		pins:    map[string]string{}, proofs: map[string]time.Time{}, limits: map[string]*rate.Limiter{},
+	auth, err := newPlaceAuth(opts.Origin, HostingAudience, opts.Places.Trust, rate.Every(HostingEvery), HostingBurst, opts.Now)
+	if err != nil {
+		return nil, err
 	}
+	s := &hostingServer{places: opts.Places, log: opts.Logger, now: opts.Now, auth: auth}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+hosting.AssignmentPath, s.authenticated(s.assignment))
 	mux.HandleFunc("PUT "+hosting.BotsPath+"{name}"+hosting.AvailabilitySuffix, s.authenticated(s.report))
@@ -183,12 +166,12 @@ func (s *hostingServer) authenticated(next func(http.ResponseWriter, *http.Reque
 		if !bearer {
 			credential = ""
 		}
-		subject, err := s.verify(credential)
+		subject, err := s.auth.verify(credential)
 		if err != nil {
 			challenge(w, hosting.CodeInvalidCredential, "the place's credential does not hold")
 			return
 		}
-		if !s.limiter(subject).AllowN(s.now(), 1) {
+		if !s.auth.limiter(subject).AllowN(s.now(), 1) {
 			w.Header().Set(hosting.HeaderRetryAfter, "1")
 			refuseHost(w, http.StatusTooManyRequests, hosting.CodeTemporarilyUnavailable, "the instance's request limit")
 			return
@@ -203,128 +186,17 @@ func (s *hostingServer) authenticated(next func(http.ResponseWriter, *http.Reque
 			challenge(w, hosting.CodeInvalidCredential, "the credential's instance does not run")
 			return
 		}
-		thumbprint, err := s.proofKey(r, credential)
+		thumbprint, err := s.auth.proofKey(r, credential)
 		if err != nil {
 			challenge(w, hosting.CodeInvalidDPoPProof, err.Error())
 			return
 		}
-		s.mu.Lock()
-		pinned, held := s.pins[session.Pin]
-		if !held {
-			s.pins[session.Pin] = thumbprint
-		}
-		s.mu.Unlock()
-		if held && pinned != thumbprint {
+		if !s.auth.pin(session.Pin, thumbprint) {
 			challenge(w, hosting.CodeInvalidKey, "another key is pinned to the instance")
 			return
 		}
 		next(w, r, session)
 	}
-}
-
-// verify answers the instance a credential names, where it is one the place signed for this server
-// since it started, lives an hour at most, and has not expired (CRED-2).
-func (s *hostingServer) verify(credential string) (string, error) {
-	token, err := jwt.ParseSigned(credential, []jose.SignatureAlgorithm{jose.ES256})
-	if err != nil {
-		return "", err
-	}
-	issuer, keys := s.places.Trust()
-	var claims jwt.Claims
-	if err := token.Claims(keys, &claims); err != nil {
-		return "", err
-	}
-	// No leeway: CRED-2 takes no credential past its exp.
-	expected := jwt.Expected{Issuer: issuer, AnyAudience: jwt.Audience{HostingAudience}, Time: s.now()}
-	if err := claims.ValidateWithLeeway(expected, 0); err != nil {
-		return "", err
-	}
-	switch {
-	case len(claims.Audience) != 1:
-		return "", errors.New("the credential names more than one audience")
-	case claims.Expiry == nil || claims.IssuedAt == nil || claims.Subject == "":
-		return "", errors.New("the credential names no instance, or no exp or iat")
-	case claims.Expiry.Time().Sub(claims.IssuedAt.Time()) > hosting.MaxCredentialLife:
-		return "", errors.New("the credential lives longer than an hour")
-	case claims.IssuedAt.Time().Before(s.started):
-		return "", errors.New("the credential was issued before the server started")
-	}
-	return claims.Subject, nil
-}
-
-// proofKey verifies the request's one proof for its method, URL and credential, and answers its key's
-// thumbprint (PROOF-1).
-func (s *hostingServer) proofKey(r *http.Request, credential string) (string, error) {
-	proofs := r.Header.Values(hosting.HeaderProof)
-	if len(proofs) != 1 || len(proofs[0]) > maxProofBytes {
-		return "", errors.New("not one proof")
-	}
-	signed, err := jose.ParseSignedCompact(proofs[0], []jose.SignatureAlgorithm{jose.ES256})
-	if err != nil || len(signed.Signatures) != 1 {
-		return "", errors.New("not one ES256 signature")
-	}
-	header := signed.Signatures[0].Header
-	if header.JSONWebKey == nil || !header.JSONWebKey.IsPublic() || header.ExtraHeaders[jose.HeaderType] != "dpop+jwt" {
-		return "", errors.New("no public jwk, or not a dpop+jwt")
-	}
-	if _, ok := header.JSONWebKey.Key.(*ecdsa.PublicKey); !ok {
-		return "", errors.New("the jwk is not an EC key")
-	}
-	payload, err := signed.Verify(header.JSONWebKey)
-	if err != nil {
-		return "", errors.New("the proof does not verify")
-	}
-	var claims struct {
-		HTM string `json:"htm"`
-		HTU string `json:"htu"`
-		IAT int64  `json:"iat"`
-		JTI string `json:"jti"`
-		ATH string `json:"ath"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return "", errors.New("the proof's claims are not JSON")
-	}
-	htu, err := url.Parse(claims.HTU)
-	if err != nil || htu.Scheme != s.origin.Scheme || htu.Host != s.origin.Host || htu.Path != r.URL.Path || htu.RawQuery != "" {
-		return "", errors.New("the proof names another URL")
-	}
-	digest := sha256.Sum256([]byte(credential))
-	now := s.now()
-	switch {
-	case claims.HTM != r.Method:
-		return "", errors.New("the proof names another method")
-	case claims.ATH != base64.RawURLEncoding.EncodeToString(digest[:]):
-		return "", errors.New("the proof names another credential")
-	case claims.JTI == "" || now.Sub(time.Unix(claims.IAT, 0)).Abs() > hosting.ProofWindow:
-		return "", errors.New("the proof has no jti, or is outside its window")
-	}
-	sum, err := header.JSONWebKey.Thumbprint(crypto.SHA256)
-	if err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for jti, seen := range s.proofs {
-		if now.Sub(seen) > hosting.ProofMemory {
-			delete(s.proofs, jti)
-		}
-	}
-	if _, seen := s.proofs[claims.JTI]; seen {
-		return "", errors.New("the proof's jti was seen")
-	}
-	s.proofs[claims.JTI] = now
-	return base64.RawURLEncoding.EncodeToString(sum), nil
-}
-
-func (s *hostingServer) limiter(subject string) *rate.Limiter {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l, ok := s.limits[subject]
-	if !ok {
-		l = rate.NewLimiter(rate.Every(HostingEvery), HostingBurst)
-		s.limits[subject] = l
-	}
-	return l
 }
 
 // assignment answers at once where the cursor asked after is not the current one, and otherwise holds

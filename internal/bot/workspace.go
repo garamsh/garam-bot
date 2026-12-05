@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -69,6 +70,8 @@ type WorkspaceConfig struct {
 	SubjectDir string
 	// Bot is the name a host's requests carry in Garam-Bot (BOT-2), empty for a host of one.
 	Bot string
+	// UserLogin has the session use the user's own login for the model, so it needs no model token.
+	UserLogin bool
 	// Attachment is the Bot's attachment whose workspace is driven.
 	Attachment string
 	// Key is the process's key, which every proof is signed with (KEY-1).
@@ -254,7 +257,7 @@ func (w *Workspace) pass(ctx context.Context, acquired *bool, report func(error)
 				return 0, err
 			}
 		}
-		adapter, files, _, err := tokenFiles(nil, access.Workspace{})
+		adapter, files, _, err := tokenFiles(nil, access.Workspace{}, false)
 		if err != nil {
 			return 0, err
 		}
@@ -391,10 +394,14 @@ func knownPhase(phase workspace.Phase) workspace.Phase {
 	}
 }
 
-// writeTokens reads the workspace, obtains the session's tokens, and writes them with a fresh adapter
-// token and the model's and the tools' trust as that read answered it (TOK-2, TRUST-2). So a root the
-// gateway or the tool proxy takes on reaches the workspace within one renewal. It answers how long they
-// stand before
+// writeTokens writes the tokens the session needs and asks the place for those alone: the model's
+// unless the session uses the user's login, and each tool's. Needing none, it makes no session tokens
+// call.
+//
+// It reads the workspace, obtains the session's tokens, and writes them with a fresh adapter token and
+// the model's and the tools' trust as that read answered it (TOK-2, TRUST-2). So a root the gateway or
+// the tool proxy takes on reaches the workspace within one renewal. It answers how long they stand
+// before
 // they are written again: 40 minutes, or two thirds of the shortest token's life where that is sooner.
 // The service tokens are written with them. A failed exchange writes no file for its service, is
 // reported, and brings the next write forward by a back-off; it holds no other token back.
@@ -418,26 +425,22 @@ func (w *Workspace) writeTokens(ctx context.Context, report func(error)) (time.D
 	w.mu.Lock()
 	w.answer = space
 	w.mu.Unlock()
-	body, err := w.subjects(space.Tools)
+	var tokens *access.SessionTokens
+	if !w.cfg.UserLogin || len(space.Tools) > 0 {
+		if tokens, err = w.sessionTokens(ctx, space.Tools); err != nil {
+			return 0, err
+		}
+	} else {
+		w.mu.Lock()
+		w.status.WaitingForGateway = false
+		w.mu.Unlock()
+	}
+	adapter, files, stand, err := tokenFiles(tokens, space, !w.cfg.UserLogin)
 	if err != nil {
 		return 0, err
 	}
-	answer, _, err := w.call(ctx, http.MethodPost, access.TokensSuffix, body)
-	var refused *refusal7
-	waiting := errors.As(err, &refused) && refused.Code == access.CodeWaitingForGateway
-	w.mu.Lock()
-	w.status.WaitingForGateway = waiting
-	w.mu.Unlock()
-	if err != nil {
-		return 0, err
-	}
-	var tokens access.SessionTokens
-	if err := json.Unmarshal(answer, &tokens); err != nil {
-		return 0, errors.New("the connector answered no session tokens")
-	}
-	adapter, files, stand, err := tokenFiles(&tokens, space)
-	if err != nil {
-		return 0, err
+	if tokens == nil {
+		stand = renewEvery
 	}
 	serviceFiles, serviceStand, serviceErr := w.exchangeServices(ctx)
 	if err := w.write(ctx, adapter, append(files, serviceFiles...)); err != nil {
@@ -461,6 +464,29 @@ func (w *Workspace) writeTokens(ctx context.Context, report func(error)) (time.D
 		retry = min(max(retry, asked.after), lastWait)
 	}
 	return min(stand, retry), nil
+}
+
+// sessionTokens makes the session tokens call for tools, and keeps whether the place's gateway is
+// waited for.
+func (w *Workspace) sessionTokens(ctx context.Context, tools []access.Tool) (*access.SessionTokens, error) {
+	body, err := w.subjects(tools)
+	if err != nil {
+		return nil, err
+	}
+	answer, _, err := w.call(ctx, http.MethodPost, access.TokensSuffix, body)
+	var refused *refusal7
+	waiting := errors.As(err, &refused) && refused.Code == access.CodeWaitingForGateway
+	w.mu.Lock()
+	w.status.WaitingForGateway = waiting
+	w.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var tokens access.SessionTokens
+	if err := json.Unmarshal(answer, &tokens); err != nil {
+		return nil, errors.New("the connector answered no session tokens")
+	}
+	return &tokens, nil
 }
 
 // subjects are the session tokens call's body: for each tool the workspace names federated, the bot's
@@ -513,27 +539,30 @@ func readSubject(name string) (string, error) {
 }
 
 // tokenFiles are the files of one renewal of the workspace's tokens: a fresh adapter token, at least
-// 128 random bits (AUTH-1), first, then the session's tokens where given, each with its trust where
-// space answers one, and how long they stand before they are written again (TOK-2, TRUST-2). A tool whose name gives no
-// token file under TokenDir is refused.
-func tokenFiles(tokens *access.SessionTokens, space access.Workspace) (string, []access.File, time.Duration, error) {
+// 128 random bits (AUTH-1), first, then the session's tokens where given, the model's only where model
+// is set, each with its trust where space answers one, and how long they stand before they are written
+// again (TOK-2, TRUST-2). A tool whose name gives no token file under TokenDir is refused.
+func tokenFiles(tokens *access.SessionTokens, space access.Workspace, model bool) (string, []access.File, time.Duration, error) {
 	adapter := rand.Text() + rand.Text()
 	files := []access.File{{Path: agent.TokenPath, Content: []byte(adapter)}}
 	if tokens == nil {
 		return adapter, files, 0, nil
 	}
-	if tokens.Model.Token == "" || tokens.Model.ExpiresIn <= 0 {
-		return "", nil, 0, errors.New("the connector answered no model token")
-	}
-	files = append(files, access.File{Path: ModelTokenPath, Content: []byte(tokens.Model.Token)})
-	if space.Model.Trust != "" {
-		files = append(files, access.File{Path: ModelTrustPath, Content: []byte(space.Model.Trust)})
+	shortest := int64(math.MaxInt32)
+	if model {
+		if tokens.Model.Token == "" || tokens.Model.ExpiresIn <= 0 {
+			return "", nil, 0, errors.New("the connector answered no model token")
+		}
+		files = append(files, access.File{Path: ModelTokenPath, Content: []byte(tokens.Model.Token)})
+		if space.Model.Trust != "" {
+			files = append(files, access.File{Path: ModelTrustPath, Content: []byte(space.Model.Trust)})
+		}
+		shortest = tokens.Model.ExpiresIn
 	}
 	trusts := make(map[string]string, len(space.Tools))
 	for _, tool := range space.Tools {
 		trusts[tool.Name] = tool.Trust
 	}
-	shortest := tokens.Model.ExpiresIn
 	tools := make([]string, 0, len(tokens.Tools))
 	for name := range tokens.Tools {
 		tools = append(tools, name)

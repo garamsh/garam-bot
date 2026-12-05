@@ -101,7 +101,9 @@ ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interf
 - Each Bot's inbox is under the daemon's state directory, so waiting messages outlive a restart.
 - It runs whether or not the place holds a Bot. A child that ends is started again, as a new instance, after a delay that grows while it keeps ending soon. Its termination reason is each Bot's `Available` reason until the next start.
 - On stop the daemon sends SIGTERM, waits for the child and kills it after a grace period. On Linux the kernel also signals the child where the daemon is gone without stopping it.
-- It is given no connector flags, because the daemon does not serve interfaces 6 and 7 yet (garam-bot#1231): a Bot runs with no workspace and reports `NoWorkspace`.
+- **Workspaces.** With `--container-host`, `--workspace-helper-image` and `--workspace-image HARNESS=IMAGE`, given together, the daemon links the container provider and serves the child interface 7 on the same listener, under the same trust, with a second credential of the audience `garam-workspace`, replaced as the first is. With none of them the child is given no connector flags, and a Bot runs with no workspace and reports `NoWorkspace`. Giving some of them fails the start.
+- **What that server does not serve yet.** It has no model gateway, so its model base URL is empty and only a PC's user's login reaches a model. It has no tool proxy, so a Bot with tools waits for the gateway. It issues no session token. It deletes no workspace of a Bot that is gone. The container provider gives a workspace no network.
+- The daemon serves no interface 6 (garam-bot#1231).
 
 - **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving more than one of them, or none, fails the start.
   - `--bots-dir` needs `--namespace`, a DNS label: the one namespace the host runs Bots of. A Bot that states no namespace is of the host's; one of another namespace is not started.

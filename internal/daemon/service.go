@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
+	declaration "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	"github.com/garamsh/garam-bot/api/declaration/v1alpha1/manifest"
 	hosting "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
 )
@@ -93,6 +94,13 @@ type Service interface {
 	PutWorkspace(ws v1alpha1.Workspace) error
 	// RemoveWorkspace forgets a workspace.
 	RemoveWorkspace(name string)
+	// AccessBot is a Bot the host child is assigned, as interface 7's server reads it, and false for
+	// one it is not assigned.
+	AccessBot(name string) (AccessBot, bool, error)
+	// WorkspaceClass is the spec of the place's WorkspaceClass name.
+	WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool)
+	// SetProvider records a workspace provider the daemon links, and whether it answers (PLACE-1).
+	SetProvider(provider v1alpha1.Provider)
 	// SetHost records the host child's state and, while one runs, its instance (PLACE-1).
 	SetHost(state, instance, message string)
 	// HostTerminated records a host child that ended on its own, as failed. reason is its termination
@@ -134,6 +142,8 @@ type service struct {
 	hostEnded     bool
 	hostReason    string
 	workspaces    map[string]v1alpha1.Workspace
+	botUIDs       map[string]string
+	providers     map[string]v1alpha1.Provider
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
 	keys          []*signingKey
@@ -195,6 +205,8 @@ func NewService(opts Options) (Service, error) {
 		reports:       map[string]report{},
 		activity:      map[string]*activity{},
 		workspaces:    map[string]v1alpha1.Workspace{},
+		botUIDs:       map[string]string{},
+		providers:     map[string]v1alpha1.Provider{},
 		bindings:      map[string]v1alpha1.Binding{},
 		registrations: map[string]*registration{},
 		changes:       map[changeKey]changeMark{},
@@ -234,6 +246,11 @@ func (s *service) start() error {
 	dropped = s.scanDeclarationsLocked() || dropped
 	dropped = s.restoreObjectsLocked(kept.Objects) || dropped
 	dropped = s.restoreStoppedLocked(kept.Stopped) || dropped
+	for name, uid := range kept.BotUIDs {
+		if _, ok := s.objects[v1alpha1.KindBot+"/"+name]; ok {
+			s.botUIDs[name] = uid
+		}
+	}
 	if kept.PlaceID == "" || dropped {
 		if err := s.saveLocked(); err != nil {
 			return err

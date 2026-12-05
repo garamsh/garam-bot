@@ -24,6 +24,8 @@ type kept struct {
 	Objects  []keptObject       `json:"objects"`
 	Stopped  []string           `json:"stopped"`
 	Bindings []v1alpha1.Binding `json:"bindings"`
+	// BotUIDs is the identity of each Bot by its name, which names its workspaces.
+	BotUIDs map[string]string `json:"botUids,omitempty"`
 }
 
 // keptObject is one object of origin api: its file form as it was written, which is admitted again
@@ -76,6 +78,14 @@ func (s *service) saveLocked() error {
 		if b := s.bindings[name]; b.Origin == v1alpha1.OriginAPI {
 			b.Origin, b.Revision = "", ""
 			k.Bindings = append(k.Bindings, b)
+		}
+	}
+	for name, uid := range s.botUIDs {
+		if _, ok := s.objects[v1alpha1.KindBot+"/"+name]; ok {
+			if k.BotUIDs == nil {
+				k.BotUIDs = map[string]string{}
+			}
+			k.BotUIDs[name] = uid
 		}
 	}
 	data, err := json.Marshal(k)
