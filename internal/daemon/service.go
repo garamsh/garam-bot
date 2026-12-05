@@ -95,6 +95,9 @@ type Service interface {
 	RemoveWorkspace(name string)
 	// SetHost records the host child's state and, while one runs, its instance (PLACE-1).
 	SetHost(state, instance, message string)
+	// HostTerminated records a host child that ended on its own, as failed. reason is its termination
+	// reason, empty where it gave none (DMN-2).
+	HostTerminated(reason, message string)
 	// Rescan reads the declarations and bindings directories again (DMN-5).
 	Rescan()
 
@@ -126,8 +129,10 @@ type service struct {
 	stops    map[string]stop
 	reports  map[string]report
 	activity map[string]*activity
-	// hostEnded is set while a host child that ran no longer does.
+	// hostEnded is set while a host child that ran no longer does, and hostReason holds the
+	// termination reason it gave.
 	hostEnded     bool
+	hostReason    string
 	workspaces    map[string]v1alpha1.Workspace
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
@@ -202,7 +207,7 @@ func NewService(opts Options) (Service, error) {
 }
 
 // start begins a start of the daemon: a new boot, so every cursor and revision before it expires
-// (WATCH-5), a new signing key (CRED-3), no registrations (REG-6) and no host child yet. It then reads
+// (WATCH-5), a new signing key (CRED-3), no registrations (REG-6) and no host child running. It then reads
 // what DMN-4 kept, under the directories' objects and bindings (OBJ-6, BIND-3).
 func (s *service) start() error {
 	s.boot = randomHex(8)
@@ -213,7 +218,7 @@ func (s *service) start() error {
 	s.keys = []*signingKey{key}
 	s.host = v1alpha1.Host{
 		State: v1alpha1.HostStopped, Since: s.opts.Now().UTC().Truncate(time.Second),
-		Message: "the daemon runs no host child yet",
+		Message: "the host child has not started",
 	}
 	kept, err := s.load()
 	if err != nil {

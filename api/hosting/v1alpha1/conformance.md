@@ -1,6 +1,6 @@
 # Hosting v1alpha1 conformance
 
-The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, AUTH-2, ASSIGN-3, REP-2, REN-1, TASK-2, TASK-3, DRAIN-1 and the client's part of PLACE-1 are the client's; no client suite is built yet, and the daemon's host client (garam-bot#1231) is the first client to hold them. CRED-2's binding to a place's own workload, PIN-1's binding cache and HOST-1's resolution from what a place runs need a place that runs workloads; the fixture models them, and each production server's own tests hold them for its place.
+The tests an implementation of `README.md`'s server must pass, each named and mapped to the requirements it holds. KEY-1, AUTH-2, ASSIGN-3, REP-2, REN-1, TASK-2, TASK-3, DRAIN-1 and the client's part of PLACE-1 are the client's; no client suite is built yet, and the host client in `internal/bot/` is the first client to hold them. CRED-2's binding to a place's own workload, PIN-1's binding cache and HOST-1's resolution from what a place runs need a place that runs workloads; the fixture models them, and each production server's own tests hold them for its place.
 
 ## The suite
 
@@ -56,5 +56,5 @@ Each case is a subtest of `TestServer`.
 | PLACE-1 | `PLACE-1/the assignment of a host at a PC says so, and no other does` |
 | LIMIT-1 | `LIMIT-1/an instance past its request limit is answered 429, refused requests counted`, with another instance as its control |
 | SEC-1 | `SEC-1/a refusal carries no credential`. What a server logs is the production servers' tests' |
-| KEY-1, AUTH-2, ASSIGN-3, REP-2, REN-1, TASK-2, TASK-3, DRAIN-1, PLACE-1's client rule | the client's. No client suite is built yet: the daemon's host client (garam-bot#1231) holds them in its own tests until one is |
+| KEY-1, AUTH-2, ASSIGN-3, REP-2, REN-1, TASK-2, TASK-3, DRAIN-1, PLACE-1's client rule | the client's. No client suite is built yet: the host client in `internal/bot/` holds them in its own tests until one is |
 | VER-1 | `SpecRelease` in this package, read by review: the release is a constant, not behaviour |

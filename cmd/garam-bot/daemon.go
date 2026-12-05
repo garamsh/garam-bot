@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -20,6 +22,7 @@ type daemonConfig struct {
 	apiSocket   string
 	socketGroup int
 	admitUIDs   []int
+	hostDir     string
 }
 
 // newDaemonCommand returns the "garam-bot daemon" subcommand: it serves one place's local API,
@@ -28,7 +31,7 @@ func newDaemonCommand() *cobra.Command {
 	var cfg daemonConfig
 	command := &cobra.Command{
 		Use:   "daemon",
-		Short: "Serve one place's local API on its socket, from its declarations directory and what it keeps",
+		Short: "Serve one place's local API on its socket, and run its Bots in one host child \"garam-bot run\"",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(command.Context(), syscall.SIGTERM, syscall.SIGINT)
@@ -46,12 +49,14 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringVar(&cfg.options.BindingsDir, "bindings-dir", "/etc/garam-bot-daemon/bindings", "the directory of binding files, one JSON binding each, read again as it changes (BIND-3)")
 	flags.StringVar(&cfg.options.Namespace, "namespace", "default", "the one namespace the place holds (OBJ-1)")
 	flags.StringVar(&cfg.options.Kind, "kind", v1alpha1.PlacePC, "the place's kind: pc or naruHost (PLACE-1)")
+	flags.StringVar(&cfg.hostDir, "host-dir", "/run/garam-bot-daemon/host", "the directory of the host child's files: the trust and credential it reaches the daemon with, and its status; the daemon's account's alone")
 
 	return command
 }
 
 // runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
-// made, so that a client never reaches a socket whose place is not read yet.
+// made, so that a client never reaches a socket whose place is not read yet. It returns once the host
+// child has ended too.
 func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	svc, err := daemon.NewService(cfg.options)
 	if err != nil {
@@ -61,8 +66,33 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	if err != nil {
 		return fmt.Errorf("make the socket %s: %w", cfg.apiSocket, err)
 	}
+	// Made after the socket, whose directory the default host directory is in: making that one first
+	// would give the socket's the host directory's mode.
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find the host child's executable: %w", err)
+	}
+	host, err := daemon.NewHostRunner(svc, daemon.HostRunnerOptions{
+		Executable: executable,
+		Dir:        cfg.hostDir,
+		// Messages waiting for a Bot outlive a restart, so they are not among the runtime files.
+		InboxDir: filepath.Join(cfg.options.StateDir, "inbox"),
+		Output:   os.Stderr,
+		Logger:   cfg.options.Logger,
+	})
+	if err != nil {
+		return errors.Join(err, listener.Close())
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	hosted := make(chan struct{})
+	go func() {
+		defer close(hosted)
+		host.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-hosted
+	}()
 	go svc.Run(ctx)
 	admitted := append([]int{os.Geteuid()}, cfg.admitUIDs...)
 	return daemon.Serve(ctx, listener, daemon.NewHandler(svc, admitted, cfg.options.Logger))
