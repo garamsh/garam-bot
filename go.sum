@@ -33,6 +33,8 @@ github.com/fxamacker/cbor/v2 v2.9.1 h1:2rWm8B193Ll4VdjsJY28jxs70IdDsHRWgQYAI80+r
 github.com/fxamacker/cbor/v2 v2.9.1/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/garamsh/garam-bot/api v0.15.0 h1:s6fzCXi6VN6idetyJAGamsco6uAOx6ROmzXvsarHw5Y=
 github.com/garamsh/garam-bot/api v0.15.0/go.mod h1:t4Jb1KTh56MwZWr48m52HtvasRx2Z6NjOnxaxl4Yors=
+github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.2 h1:x0g2SVZbxcipZKIxJS0cUkc+Li7EEWkRkYsuZSto0fs=
+github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.2/go.mod h1:8t2aW3JKdSjTUh5gF7F+8riZwxdh5Zv5UMKmmT0XftU=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261204231715-2307b7df5640 h1:72OdSxGgN7N3c3op9HvXn3XTd9ZgZh1XLbIn3z78Q8I=
 github.com/garamsh/naru/lib/machineapi v0.0.0-20261204231715-2307b7df5640/go.mod h1:weQo9k6m2qn5apvT7JKHyWnZmTzvjJh3DJmQur7C4sM=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=
