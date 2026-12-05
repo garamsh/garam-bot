@@ -16,7 +16,11 @@ const apiVersion = "bot.garam.sh/v1alpha1"
 
 // botStatus is what `garam-bot status` prints: the status file of docs/architecture/runtime.md.
 type botStatus struct {
-	State     string `json:"state"`
+	State string `json:"state"`
+	Token *struct {
+		ObtainedAt string `json:"obtainedAt"`
+		Stale      bool   `json:"stale"`
+	} `json:"token"`
 	Workspace *struct {
 		Phase           string `json:"phase"`
 		TokensWrittenAt string `json:"tokensWrittenAt"`
@@ -103,6 +107,18 @@ var _ = Describe("the connector chart on kind, against the reference server", Or
 			return fmt.Errorf("the report holds no garam-owned Bot garam-bot-one")
 		}).Should(Succeed())
 		eventually(5*time.Minute, env.running("garam-bot-one")).Should(Succeed())
+
+		By("obtaining its garam token through the connector's exchange")
+		eventually(3*time.Minute, func() error {
+			s, err := env.status("garam-bot-one")
+			if err != nil {
+				return err
+			}
+			if s.Token == nil || s.Token.ObtainedAt == "" || s.Token.Stale {
+				return fmt.Errorf("the Bot holds no garam token: %+v", s.Token)
+			}
+			return nil
+		}).Should(Succeed())
 	})
 
 	It("shows a Bot applied by kubectl in garam as cluster-owned within a minute", func() {
