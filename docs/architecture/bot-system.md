@@ -378,9 +378,9 @@ A key made in code from a template that names it in no document or script is out
 | aurora | `garam-trust` in `cowork` and `codehub` | rendered from the policy CA's and the server root's certificates in KV | hand-placed trust | trust-manager's `aurora-internal-ca` | aurora#864 |
 | aurora | the Transit key `aurora-garam-machine`, with the `garam-machine` role and policy | `platform/openbao/garam-machine.tf` | declared, read by nothing | used by garam, or removed (aurora `secrets.md`'s open question) | aurora#864 |
 | aurora | the Transit keys `garam-kek`, `garam-issuer`, `garam-policy-feed`, `garam-message`, `codehub-authzen`, `cowork-deployment` | `platform/openbao/transit.tf`, aurora ADR 0037 | built, read by nothing until the switch | read by their consumers through roles from the PM's map | aurora#864 |
-| aurora | RustFS's pairs `rustfs/user/root`, `rustfs/user/codehub`, `rustfs/user/qnt-github-actions` | OpenBao KV, each pair made by a person (aurora `secrets.md` §RustFS's credentials) | hand-made credentials | generated in place and rotated | aurora#864 |
+| aurora | RustFS's pairs `aurora/rustfs/user/root`, `codehub/rustfs/user/codehub`, `qnt/rustfs/user/qnt-github-actions` | OpenBao KV, each pair made by a person (aurora `secrets.md` §RustFS's credentials) | hand-made credentials | generated in place and rotated | aurora#864 |
 | aurora | OpenBao's unseal and recovery output | sauce's USB, `clusters/aurora/openbao-init.txt` | emergency keys | stay offline on USB (comment 19858505) | — |
-| aurora | `github/token/aurora-argocd`, `proxmox/api-token/infra`, `cloudflare/token/aurora-cert-manager`, `minimax/api-key/garam`, `google/client/garam-console-dev` | AWS Secrets Manager and OpenBao | external service tokens | stay, handled by people | — |
+| aurora | `aurora/github/token/aurora-argocd`, `aurora/proxmox/api-token/infra`, `aurora/cloudflare/token/aurora-cert-manager`, `garam-bot/minimax/api-key/garam`, `garam/google/oauth-client/console-dev` | AWS Secrets Manager and OpenBao | external service tokens | stay, handled by people | — |
 
 - **sauce-level items, listed and not filed:**
   - the KMS root's key policy, which names who may sign and decrypt with it;
