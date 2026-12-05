@@ -9,8 +9,11 @@ import (
 // message, and the task in hand runs to its end; clearing it resumes. The zero value is clear, and a
 // Drain is safe for use by several goroutines.
 //
-// A mailbox's message is acknowledged by the poll after it, so the last one done while the flag is set
-// is acknowledged once polling resumes. A process that ends first is handed it again.
+// A message is done with before its task's end is reported, and for an Inbox that removes it. A Mailbox
+// cannot commit it then: garam acknowledges only by the cursor of a poll, which goes on to take a
+// message. So the last message done while the flag is set is acknowledged once polling resumes, and
+// where the process ends first, as a stop after the current task ends it, garam hands it out again and
+// its task runs a second time.
 type Drain struct {
 	mu      sync.Mutex
 	set     bool

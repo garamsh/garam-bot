@@ -3,9 +3,12 @@ package bot_test
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -190,4 +193,37 @@ func TestDriver_EndsAWaitForAMessageWhenDrainedAndAsksAgainOnceResumed(t *testin
 
 	drain.Set(false)
 	require.Eventually(t, func() bool { return len(told.all()) == 2 }, 5*time.Second, time.Millisecond)
+}
+
+// The inbox alone: a Mailbox cannot acknowledge without taking a message (see bot.Drain).
+func TestDriver_RemovesAnInboxMessageBeforeReportingItsEndSoAStopWhileDrainedRedeliversNothing(t *testing.T) {
+	p := startAdapter(t)
+	dir, drain := t.TempDir(), &bot.Drain{}
+	writeFile(t, filepath.Join(dir, "1"), agentfake.HoldText)
+	told := &endedWith{file: filepath.Join(dir, "1")}
+	stop := startReporting(t, p, bot.NewInbox(dir, time.Millisecond, nil, nil), told, drain)
+	require.Eventually(t, taskRunning(p, "1"), 5*time.Second, time.Millisecond)
+	drain.Set(true)
+	stopTask(t, p, "1")
+	require.Eventually(t, func() bool { return len(told.all()) == 2 }, 5*time.Second, time.Millisecond)
+	stop()
+
+	assert.False(t, told.heldAtEnd.Load(), "the end was reported before the message was removed")
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	m, err := bot.NewInbox(dir, time.Millisecond, nil, nil).Next(ctx)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the next process is handed %q again", m.ID)
+}
+
+// endedWith records whether file was still there as a task's end was reported.
+type endedWith struct {
+	taskReports
+	file      string
+	heldAtEnd atomic.Bool
+}
+
+func (e *endedWith) TaskEnded(outcome bot.TaskOutcome, links []bot.TaskLink) {
+	_, err := os.Stat(e.file)
+	e.heldAtEnd.Store(err == nil)
+	e.taskReports.TaskEnded(outcome, links)
 }

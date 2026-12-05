@@ -49,7 +49,8 @@ type DriverConfig struct {
 	Messages MessageSource
 	// Tasks is told of each message handled. Nil, no one is.
 	Tasks TaskReporter
-	// Drain stops the driver taking messages while it is set. Nil, it never is.
+	// Drain stops the driver taking messages while it is set. Nil, it never is. A Mailbox's last
+	// message done is not yet acknowledged while it is set (see Drain).
 	Drain  *Drain
 	Sleep  func(ctx context.Context, d time.Duration) error
 	Logger *slog.Logger
