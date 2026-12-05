@@ -163,7 +163,7 @@ The naru Machine provider is a client of `machines/v1alpha1` (`garamsh/naru` `li
 | `Delete` | `DELETE .../machines/{name}`, 202. Its volumes go, its snapshots stay, and the name is held until the volumes are gone |
 | `Exec` | `POST .../machines/{name}/exec`: `command`, `timeoutSeconds`. The Machine API takes no input (naru ADR 0118), so `Capabilities.Stdin` is false and a non-empty `Stdin` is `ErrUnsupported` (EXEC-2). `Timeout` is rounded up to whole seconds, and 0 is naru's bound, 600 seconds; above it the 422 `invalid` is `ErrInvalid`. A command ended at its timeout or by a signal is a result: its `exitCode` is 128 plus the signal |
 | `ReadFile`, `WriteFile` | `GET`, `PUT .../machines/{name}/files?path=`. The Machine API promises nothing about links, so the provider does not hold FILE-3 until naru#455 asks it of the file write |
-| `Dial(port)` | TLS to naru-proxy with the SNI `m-p<port>--<id>.<zone>`, the service's stable name, under the zone of the Machine's `address.name`, `m-<id>.<zone>` (naru ADR 0120), then plain TCP to the Machine |
+| `Dial(port)` | TLS to naru-proxy with the SNI of the port's service, then plain TCP to the Machine. The first of `spec.Ports` is the Machine's default service, named by the Machine's `address.name`, `m-<id>.<zone>`; another is `m-p<port>--<id>.<zone>` under the same zone (naru ADR 0120) |
 | `Snapshot(name, of)` | `PUT .../snapshots/{name}` with `machine`. Phases map one to one, and `DiskBytes` is the snapshot spec's one volume's `sizeBytes` |
 | `GetSnapshot`, `DeleteSnapshot` | `GET`, `DELETE .../snapshots/{name}` |
 | `Capabilities.Snapshot` | true: `capabilities.snapshot` always holds `volumes` |

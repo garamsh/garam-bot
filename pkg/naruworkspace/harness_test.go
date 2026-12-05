@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -321,8 +320,8 @@ func (p *proxyDouble) serve(c net.Conn) {
 	_, _ = io.Copy(conn, conn)
 }
 
-// routes reports whether sni is m-<service>--<id>.<zone> of a running Machine's tcp service, or an
-// alias of a running Machine.
+// routes reports whether sni is the stable name of a running Machine's tcp service, m-<id>.<zone>
+// for its first and m-<service>--<id>.<zone> for another, or an alias of a running Machine.
 func (p *proxyDouble) routes(sni string) bool {
 	list, err := p.caller.Machines(context.Background())
 	if err != nil {
@@ -336,10 +335,14 @@ func (p *proxyDouble) routes(sni string) bool {
 		if aliasErr == nil && alias.Machine == m.Name {
 			return true
 		}
-		if slices.ContainsFunc(m.Spec.Services, func(s machineapi.Service) bool {
-			return s.Protocol == machineapi.ServiceTCP && sni == machineapi.StableName(m.ID, s.Name, zone)
-		}) {
-			return true
+		for i, s := range m.Spec.Services {
+			service := s.Name
+			if i == 0 {
+				service = ""
+			}
+			if s.Protocol == machineapi.ServiceTCP && sni == machineapi.StableName(m.ID, service, zone) {
+				return true
+			}
 		}
 	}
 

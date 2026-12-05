@@ -90,16 +90,20 @@ func diskBytes(m machineapi.Spec) uint64 {
 // serviceName is the Machine service a workspace port is: p<port>.
 func serviceName(port uint16) string { return "p" + strconv.Itoa(int(port)) }
 
-// serviceHost is the name naru-proxy routes a Machine's service by, the SNI Dial sends:
-// m-<service>--<id>.<zone> (naru ADR 0120). The zone is the one the Machine's stable name,
-// m-<id>.<zone>, is under.
-func serviceHost(id string, address machineapi.Address, port uint16) (string, error) {
+// serviceHost is the name naru-proxy routes a Machine's service by, the SNI Dial sends. The first of
+// ports is the Machine's default service, m-<id>.<zone>; another is m-p<port>--<id>.<zone> (naru ADR
+// 0120). The zone is the one the Machine's stable name is under.
+func serviceHost(id string, address machineapi.Address, ports []uint16, port uint16) (string, error) {
 	zone, ok := strings.CutPrefix(address.Name, machineapi.StableName(id, "", ""))
 	if !ok || zone == "" {
 		return "", fmt.Errorf("the Machine's stable name %q is not m-<id>.<zone>", address.Name)
 	}
+	service := serviceName(port)
+	if len(ports) > 0 && port == ports[0] {
+		service = ""
+	}
 
-	return machineapi.StableName(id, serviceName(port), zone), nil
+	return machineapi.StableName(id, service, zone), nil
 }
 
 // phase is the workspace phase a Machine phase maps to (README §Mapping onto naru's Machine API).
