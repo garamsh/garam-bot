@@ -75,7 +75,7 @@ func newRunCommand() *cobra.Command {
 	var terminationLog string
 	command := &cobra.Command{
 		Use:   "run",
-		Short: "Run the one Bot in --bot-file, or host each Bot in --bots-dir, until SIGTERM",
+		Short: "Run the one Bot in --bot-file, or host each Bot in --bots-dir or assigned at --hosting-url, until SIGTERM",
 		RunE: func(command *cobra.Command, _ []string) error {
 			logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 			options.Logger = logger
@@ -88,8 +88,8 @@ func newRunCommand() *cobra.Command {
 			// Not cobra's required flag: its refusal would exit before the termination message is
 			// written, and a container started with no --bot-file would report no reason.
 			var err error
-			if options.BotFile == "" && options.BotsDir == "" {
-				err = fmt.Errorf("%w: neither --bot-file nor --bots-dir given", bot.ErrBotInvalid)
+			if options.BotFile == "" && options.BotsDir == "" && options.HostingURL == "" {
+				err = fmt.Errorf("%w: none of --bot-file, --bots-dir and --hosting-url given", bot.ErrBotInvalid)
 			} else {
 				err = bot.NewService(options).Run(ctx)
 			}
@@ -107,9 +107,12 @@ func newRunCommand() *cobra.Command {
 		},
 	}
 	flags := command.Flags()
-	flags.StringVar(&options.BotFile, "bot-file", "", "file holding the one Bot to run; it or --bots-dir is required")
+	flags.StringVar(&options.BotFile, "bot-file", "", "file holding the one Bot to run; it, --bots-dir or --hosting-url is required")
 	flags.StringVar(&options.BotsDir, "bots-dir", "", "directory of Bot files, one Bot each, hosted a part each and read again every 5 seconds; it excludes --bot-file")
 	flags.StringVar(&options.Namespace, "namespace", "", "the one namespace a host of --bots-dir runs Bots of; a Bot of another is not started")
+	flags.StringVar(&options.HostingURL, "hosting-url", "", "https base URL of the place's server of interface 9, which assigns the host its Bots; it excludes --bot-file, --bots-dir and --namespace")
+	flags.StringVar(&options.HostingTrustFile, "hosting-trust-file", "", "file holding the certificates the --hosting-url server is trusted by, read again as it changes")
+	flags.StringVar(&options.HostingCredentialFile, "hosting-credential-file", "", "file holding the place's credential naming the host, read again for each request")
 	flags.StringVar(&options.ConnectorURL, "connector-url", "", "base URL of the place's connector, which answers the bot's garam token and serves its workspace; unset runs the bot with neither")
 	flags.StringVar(&options.ConnectorTrustFile, "connector-trust-file", "", "file holding the certificates the connector is trusted by, read again as it changes")
 	flags.StringVar(&options.CredentialFile, "credential-file", "", "file holding the place's credential naming the bot for its garam token, read again for each request; unset runs the bot with no garam identity")

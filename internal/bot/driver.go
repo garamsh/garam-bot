@@ -51,9 +51,12 @@ type DriverConfig struct {
 	Tasks TaskReporter
 	// Drain stops the driver taking messages while it is set. Nil, it never is. A Mailbox's last
 	// message done is not yet acknowledged while it is set (see Drain).
-	Drain  *Drain
-	Sleep  func(ctx context.Context, d time.Duration) error
-	Logger *slog.Logger
+	Drain *Drain
+	// UserLogin has the session's harness use the user's own login in place of the model gateway
+	// (interface 2's MODEL-1), as a host at a PC sets it (interface 9's PLACE-1).
+	UserLogin bool
+	Sleep     func(ctx context.Context, d time.Duration) error
+	Logger    *slog.Logger
 }
 
 // Driver is interface 2's caller for the Bot (ADR 0043 decision 7): it checks the adapter's harness,
@@ -206,6 +209,12 @@ func (d *Driver) serve(ctx context.Context, progressed func()) error {
 		d.setReason(ReasonHarnessMismatch)
 		return fmt.Errorf("the adapter runs the harness %q, and the Bot names %q", info.Harness, d.cfg.Bot.Spec.Agent.Harness)
 	}
+	// An adapter before 0.4.0 refuses the member (WIRE-1), and without it the session would not use
+	// the login the place asks for.
+	if d.cfg.UserLogin && !releaseAtLeast(info.SpecRelease, 0, 4) {
+		d.setReason(ReasonAdapterUnavailable)
+		return fmt.Errorf("the adapter of release %q takes no user's login, added in 0.4.0", info.SpecRelease)
+	}
 	space, ready := d.cfg.Place.Session()
 	if !ready {
 		d.setReason(ReasonWaitingForWorkspace)
@@ -239,6 +248,9 @@ func (d *Driver) spec(space access.Workspace, release string) agent.SessionSpec 
 	}
 	if space.Model.Trust != "" && releaseAtLeast(release, 0, 2) {
 		spec.Model.TrustFile = ModelTrustPath
+	}
+	if d.cfg.UserLogin {
+		spec.Model = agent.Model{UserLogin: true}
 	}
 	for _, tool := range space.Tools {
 		spec.Tools = append(spec.Tools, agent.Tool{Name: tool.Name, URL: tool.URL, TokenFile: ToolTokenPath(tool.Name)})

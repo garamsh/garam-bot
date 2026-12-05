@@ -811,3 +811,31 @@ func TestDriver_NamesTheModelsTrustFileToAnAdapterThatKnowsTheMemberAlone(t *tes
 		})
 	}
 }
+
+func TestDriver_AsksForTheUsersOwnLoginOfAnAdapterThatKnowsItAlone(t *testing.T) {
+	for release, opens := range map[string]bool{"0.4.0": true, "1.0.0": true, "0.3.0": false} {
+		t.Run(release, func(t *testing.T) {
+			p := startAdapter(t)
+			p.release.Store(&release)
+			p.space.Model.Trust = "a root"
+			driver, err := bot.NewDriver(bot.DriverConfig{
+				Bot: driverBot(agentfake.Harness), Place: p, Messages: newFakeMailbox(), UserLogin: true, Sleep: (&sleeps{}).sleep,
+			})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); driver.Run(ctx) }()
+			defer func() { cancel(); <-done }()
+			opened := func() bool { _, ok := p.session(); return ok }
+			if !opens {
+				// Long enough for an adapter that is asked to open it; the other releases do in less.
+				time.Sleep(200 * time.Millisecond)
+				assert.False(t, opened())
+				return
+			}
+			require.Eventually(t, opened, 5*time.Second, time.Millisecond)
+			session, _ := p.session()
+			assert.Equal(t, agent.Model{UserLogin: true}, session.Spec.Model)
+		})
+	}
+}

@@ -39,9 +39,12 @@ type HostStatus struct {
 	Heartbeat time.Time   `json:"heartbeat"`
 	Namespace string      `json:"namespace"`
 	Bots      []HostedBot `json:"bots"`
+	// AwaitingAssignment is a host of an assignment that has read none yet.
+	AwaitingAssignment bool `json:"awaitingAssignment,omitempty"`
 }
 
-// HostedBot is one file of a host of several's directory and the part that runs its Bot.
+// HostedBot is one file of a host of several's directory and the part that runs its Bot. For a host of
+// an assignment, File is the assigned Bot's name, or its place in the assignment where it has none.
 type HostedBot struct {
 	File       string `json:"file"`
 	Name       string `json:"name,omitempty"`
@@ -152,6 +155,12 @@ type host struct {
 
 	mu    sync.Mutex
 	slots map[string]*slot
+
+	// Set by a host of an assignment alone: whether it has read none yet, what it gives each part, and
+	// who is told of a Bot whose part does not run.
+	awaiting bool
+	prepare  func(part *service, bot *v1alpha1.Bot)
+	failed   func(name string, generation int64, reason Reason, message string)
 }
 
 // slot is one Bot file and the part running its Bot, if any.
@@ -262,6 +271,9 @@ func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 	}
 	if err != nil {
 		h.markLocked(sl, string(ReasonFailed), err.Error())
+		if h.failed != nil {
+			h.failed(bot.Name, bot.Generation, ReasonFailed, err.Error())
+		}
 		return
 	}
 	sl.State = PartStarting
@@ -272,6 +284,10 @@ func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 		<-done
 	}
 	runner := &service{options: part, started: func() { h.mark(sl, PartRunning, "") }}
+	if h.prepare != nil {
+		h.prepare(runner, bot)
+	}
+	failed := h.failed
 	go func() {
 		defer close(done)
 		err := runner.runBot(ctx, bot)
@@ -280,6 +296,9 @@ func (h *host) startLocked(ctx context.Context, sl *slot, bot *v1alpha1.Bot) {
 		}
 		// runBot returns before ctx ends only on a start that failed.
 		h.mark(sl, string(ReasonOf(err)), fmt.Sprint(err))
+		if failed != nil {
+			failed(bot.Name, bot.Generation, ReasonOf(err), fmt.Sprint(err))
+		}
 		part.Logger.Error("bot not started", "reason", ReasonOf(err), "error", err)
 	}()
 }
@@ -319,7 +338,7 @@ func (h *host) markLocked(sl *slot, state, message string) {
 // write replaces the host's status file.
 func (h *host) write(state State) error {
 	h.mu.Lock()
-	status := HostStatus{State: state, Heartbeat: h.options.Now(), Namespace: h.options.Namespace, Bots: []HostedBot{}}
+	status := HostStatus{State: state, Heartbeat: h.options.Now(), Namespace: h.options.Namespace, Bots: []HostedBot{}, AwaitingAssignment: h.awaiting}
 	for _, file := range slices.Sorted(maps.Keys(h.slots)) {
 		status.Bots = append(status.Bots, h.slots[file].HostedBot)
 	}
@@ -365,6 +384,17 @@ func ProbeHosting(path string, now time.Time) error {
 	bots, several, err := hostedBots(path)
 	if err != nil || !several {
 		return err
+	}
+	var status HostStatus
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &status)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: status unreadable: %w", ErrNotRunning, err)
+	}
+	if status.AwaitingAssignment {
+		return fmt.Errorf("%w: no assignment read yet", ErrNotHosting)
 	}
 	var waiting []string
 	for _, b := range bots {

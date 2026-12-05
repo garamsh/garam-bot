@@ -92,29 +92,32 @@ Governs the runtime that runs one Bot or hosts several: what `garam-bot run` rea
 
 ### A host of several Bots
 
-ADR 0047. `--bots-dir` is built (garam-bot#1355); `--hosting-url`, interface 9's reports and the `Garam-Bot` header of interfaces 6 and 7 are decided, not built (garam-bot#1356).
+ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interface 9's reports and the `Garam-Bot` header of interfaces 6 and 7 (garam-bot#1231). No place starts a host with `--hosting-url` yet: the daemon's host child is garam-bot#1231's next step and a BotPool's hosts are garam-bot#1357.
 
-- **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving `--bot-file` and `--bots-dir` together, or neither, fails the start.
+- **Its Bots, of one namespace,** come from exactly one of `--bot-file`, a host of one as above, `--bots-dir`, a directory of Bot files read again every 5 seconds, or `--hosting-url`, interface 9's assignment from its connector. Giving more than one of them, or none, fails the start.
   - `--bots-dir` needs `--namespace`, a DNS label: the one namespace the host runs Bots of. A Bot that states no namespace is of the host's; one of another namespace is not started.
   - Each regular file of the directory is one Bot, read with `manifest.Parse`, following links and skipping a name starting with `.`, so a writer can rename a file into place.
   - Two files of one Bot name: the file whose name sorts first runs it, and the other is not started.
   - A directory that cannot be read at start fails the start; one that cannot be read later leaves every part as it is.
+  - `--hosting-url` needs `--hosting-trust-file` and `--hosting-credential-file`, takes its namespace from the assignment and refuses `--namespace`. The host makes its own key at start, apart from every part's, and long-polls the assignment. An assignment it cannot read leaves every part as it is.
   - `--mailbox-url` and its flags, and `--tool-subject-dir`, name one bot's mailbox and tool subjects, so they fail the start of a host of several. A Bot with a federated tool, or that garam declared, runs in a host of one until interface 11 gives each part its own (garam-bot#1365).
 - **A part per Bot.** Each part makes its own key and holds its own token, workspace, driver, message source and status, with every other flag as the host was given it:
   - its inbox is `<--inbox-dir>/<name>`, made by the part, and `garam-bot send --bot NAME ID` gives it a message;
-  - each request to its connector is to name it in `Garam-Bot`, beside the host's credential (garam-bot#1356); until then every part presents the host's credential alone;
+  - each request to its connector names it in `Garam-Bot`, beside the host's credential, where the host takes its Bots from `--hosting-url`; a part of a `--bots-dir` host presents the credential alone;
   - an added Bot starts a part, and a removed one stops it, as SIGTERM stops a host of one;
   - a changed Bot, its generation or anything else it states, restarts the part with a new key, and a part whose Bot is unchanged runs on;
   - a part that cannot start stays `BotInvalid` or `Failed` while the others run, and is started again only once its file changes.
 
+  Of an assignment, a part is restarted where its Bot or its binding changed, and a change of `drain` reaches the running part, which then takes no new message and finishes the task in hand. Where the place is a PC, each part's session asks for the user's own login (interface 2's `model.userLogin`), and an adapter of a release before 0.4.0 is opened no session.
+
   A fault the runtime cannot catch ends the host and every part.
 - **Status.**
-  - `--status-file` holds the host's `state` and `heartbeat`, its `namespace`, and its `bots`: each file read, with the `name` and `generation` of its Bot, the `state` of its part, `Starting`, `Running`, `Stopped` or the reason it could not start, its `message`, and `since`, when it entered that state. It is written every 5 seconds, replacing it by a rename.
+  - `--status-file` holds the host's `state` and `heartbeat`, its `namespace`, and its `bots`: each file read, or each Bot assigned, with the `name` and `generation` of its Bot, the `state` of its part, `Starting`, `Running`, `Stopped` or the reason it could not start, its `message`, and `since`, when it entered that state. It is written every 5 seconds, replacing it by a rename. A host of an assignment that has read none yet says `awaitingAssignment`.
   - Each bot's status, in the format above, is `bots/<name>/status.json` beside it, `/run/garam-bot/bots/<name>/status.json` by default, and `garam-bot status --bot NAME` prints it.
-  - Each part is to report its `availability` to its connector by interface 9, on each change and at least every 30 seconds (garam-bot#1356).
+  - A host of an assignment reports each assigned bot's `availability` by interface 9, on each change and every 20 seconds, and a Bot it cannot run with that reason. It reports each task's start and end in order, repeating one the server did not take, and a stopping host spends 5 seconds at most on those still queued. garam's mailbox cannot acknowledge a message without claiming it, so a drained part leaves its mailbox unread (garam#2185).
 - **Probes.**
   - `garam-bot probe` is liveness: the host runs, with a heartbeat at most 30 seconds old.
-  - `garam-bot probe --hosting` is readiness: a part also runs for every Bot file, so a file that cannot start keeps the host unready and is named. A host of one runs its one part while it runs.
+  - `garam-bot probe --hosting` is readiness: a part also runs for every Bot file or assigned Bot, so one that cannot start keeps the host unready and is named. A host of an assignment is not ready before it has read one. A host of one runs its one part while it runs.
   - `garam-bot probe --available --bot NAME` answers one bot from its status file. A host of several refuses `--available` without `--bot`, and a host of one refuses a `--bot` other than its own. `--bot` without `--available`, or `--available` with `--hosting`, is refused.
 
   One unavailable bot changes neither the liveness nor the readiness probe, and only its own condition goes `False`.

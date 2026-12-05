@@ -34,6 +34,8 @@ Options considered:
    - `--bots-dir`, a directory of Bot files in interface 1's file form, one Bot to a file, read again every 5 seconds;
    - `--hosting-url`, interface 9 from its place's connector (decision 5).
 
+   `--hosting-url` is the server's `https` base URL. It needs `--hosting-trust-file`, the certificates that server is trusted by, and `--hosting-credential-file`, the place's credential of the host instance, each read again as interface 9 says. The host's key has no flag: the process makes it at start and holds it in memory alone (interface 9 KEY-1). The daemon's host child and a BotPool's Pods are given the same three flags. The namespace is the assignment's, so `--namespace` is refused beside them.
+
    A host runs Bots of one namespace only, so it never mixes organizations (ADR 0031). A Bot of another namespace is not started, and the host's status names it. The host's own flags are as now: the connector, its trust and the host's credential files, and the controller bindings of the place (ADR 0051 decision 2).
 
 2. **Each hosted Bot runs in a part of its own.** A part holds:
