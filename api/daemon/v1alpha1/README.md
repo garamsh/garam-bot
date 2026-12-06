@@ -6,7 +6,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 ## Status and tier
 
-- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.2.0 (VER-1). 0.2.0 adds a Bot's activity (ACT-1 to ACT-8) and stopping after the current task (STOP-5 to STOP-10).
+- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.3.0 (VER-1). 0.2.0 adds a Bot's activity (ACT-1 to ACT-8) and stopping after the current task (STOP-5 to STOP-10). 0.3.0 lets the admitted uids change while the daemon runs (T-4) and lets an admitted uid reach the socket by a POSIX ACL entry (T-3).
 - **Implementations it must admit from the start:**
 
   | Side | Production | Reference |
@@ -14,7 +14,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
   | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | `ReferenceClient` in `conformance/client/`, the client suite's own control |
 
-  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.2.0; it starts its host child and serves it no workspace yet (goal 5.4). No production client is built.
+  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.3.0; it starts its host child and serves it no workspace yet (goal 5.4). No production client is built.
 
 - **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
 
@@ -41,10 +41,12 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   - mode 0600, owned by the daemon's account;
   - mode 0660, owned by the daemon's account and a group its configuration names.
 
-  The directory that holds the socket MUST NOT be writable by any other account, and MUST NOT be enterable by any account outside the daemon's account and that group. The daemon MUST refuse to start when it cannot set these.
+  The daemon MAY also let an account its configuration admits (T-4) reach the socket by a POSIX ACL entry for that uid: search on the directory, and read and write on the socket. The modes then show the ACL's mask as the group's permission.
+
+  The directory that holds the socket MUST NOT be writable by any other account, and MUST NOT be enterable by any account outside the daemon's account, that group and the uids so admitted. The daemon MUST refuse to start when it cannot set these.
 - **T-4. The peer check.**
   - On every accepted connection, the daemon MUST read the peer's uid from the kernel: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS.
-  - It MUST admit only its own effective uid and the uids its configuration lists.
+  - It MUST admit only its own effective uid and the uids its configuration lists. The list MAY change while the daemon runs, and a peer whose uid left it is refused from its next request.
   - For any other peer, it MUST answer the first request with 403 `forbidden_peer` and close the connection. It MUST NOT act on that request.
 - **T-5.** Every admitted peer has the same rights. This version has no authentication beyond T-3 and T-4, and no `Authorization` header.
 - **T-6.** Requests are HTTP/1.1. The `Host` header is ignored, and a client sends `localhost`.
@@ -87,7 +89,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
   | Member | Type | What |
   |---|---|---|
-  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.2.0"}` |
+  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.3.0"}` |
   | `daemon.version` | string | The daemon's own build version, display text |
   | `declaration.versions` | list | Interface 1's versions the daemon reads, each with the `specRelease` it reads |
 

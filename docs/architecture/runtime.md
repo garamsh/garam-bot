@@ -99,6 +99,7 @@ ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interf
 
 - The daemon serves it interface 9 over TLS on loopback. The trust, the credential, the child's status and its termination message are files in `--host-dir`, and the credential is replaced in place before it expires.
 - Each Bot's inbox is under the daemon's state directory, so waiting messages outlive a restart.
+- **Who reaches the daemon.** Its own uid, each `--admit-uid`, and each uid that has a file in `--admit-dir`, named by the uid. The directory is read every second, so admitting and revoking need no restart; it names nobody unless it and its parent are directories only root or the daemon's account may change, and 500 uids at most. Each uid of the directory is let reach the socket by a POSIX ACL entry, which a session that is already running holds at once; a revoked peer is refused from its next request. `garam-bot admit` writes the files of the packaged `/etc/garam-bot/admit.d` (ADR 0057).
 - It runs whether or not the place holds a Bot. A child that ends is started again, as a new instance, after a delay that grows while it keeps ending soon. Its termination reason is each Bot's `Available` reason until the next start.
 - On stop the daemon sends SIGTERM, waits for the child and kills it after a grace period. On Linux the kernel also signals the child where the daemon is gone without stopping it.
 - **Workspaces.** With `--container-host`, `--workspace-helper-image` and `--workspace-image HARNESS=IMAGE`, given together, the daemon links the container provider and serves the child interface 7 on the same listener, under the same trust, with a second credential of the audience `garam-workspace`, replaced as the first is. With none of them the child is given no connector flags, and a Bot runs with no workspace and reports `NoWorkspace`. Giving some of them fails the start. A WorkspaceClass the daemon serves names `provider: container`; any other is answered `unsupported`. On a Linux PC the three are set in the package's `/etc/garam-bot/daemon.env`, which leaves them unset, and the package ships a class ([daemon-linux.md](../operations/daemon-linux.md)).
@@ -159,6 +160,7 @@ ADR 0047. `--bots-dir` is built (garam-bot#1355), as are `--hosting-url`, interf
 - ADR 0042: why the process holds the key its token is bound to, and obtains the token from its connector rather than from a file.
 - ADR 0043: why it reaches its workspace through its connector, and how it drives interface 2.
 - ADR 0046: why the process states its availability in the status file, and why liveness means running.
+- ADR 0057: why people are admitted to the daemon by a directory of uids and an ACL rather than a group.
 - ADR 0047: why one process hosts several Bots of one namespace in parts of their own, and why readiness means hosting while each bot's availability is reported.
 - ADR 0049: why the host records each task's result, and why `garam-bot a2a` serves a host's bots by A2A from their inboxes and results.
 

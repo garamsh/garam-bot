@@ -52,7 +52,7 @@ The precedents:
 
 2. **The transport is HTTP/1.1 with JSON bodies on a Unix stream socket.**
    - There is no TLS and no bearer token.
-   - The socket is the authorization. It has mode 0600 and is owned by the daemon's account, or mode 0660 with one configured group. It sits in a directory no other account may write or enter. Its default path is `/run/garam-bot-daemon/api.sock`, which is kept apart from the host child's `/run/garam-bot/`.
+   - The socket is the authorization. It has mode 0600 and is owned by the daemon's account, or mode 0660 with one configured group. It sits in a directory no other account may write or enter, apart from an admitted uid that a POSIX ACL entry lets reach it (ADR 0057). Its default path is `/run/garam-bot-daemon/api.sock`, which is kept apart from the host child's `/run/garam-bot/`.
    - The daemon also checks the peer's credentials on every connection (`SO_PEERCRED`, and `LOCAL_PEERCRED` on a Mac). It admits its own uid and the uids its configuration lists, and refuses any other uid with 403.
    - Every admitted peer has the same rights.
    - Rejected alternatives:

@@ -9,13 +9,15 @@ The packages are built from a checkout of this repository and installed on a mac
 | Path | What it is |
 |---|---|
 | `/usr/bin/garam-bot` | The binary |
-| `/usr/lib/garam-bot/daemon-start` | The unit's start script, which gives the daemon its socket group and admitted uids |
+| `/usr/lib/garam-bot/daemon-start` | The unit's start script, which gives the daemon its socket group and the uids of the group's members |
 | `/usr/lib/systemd/system/garam-bot-daemon.service` | The system unit, `garam-bot-daemon.service` |
 | `/etc/garam-bot/daemon.env` | The daemon's flags |
 | `/etc/garam-bot/declarations/workspaceclass-standard.yaml` | The WorkspaceClass `standard`, provider `container` |
 | `/etc/garam-bot/bindings/` | The daemon's bindings directory, empty |
+| `/etc/garam-bot/admit.d/` | Who is admitted: one file per uid |
+| `/usr/share/polkit-1/actions/sh.garam.bot.admit.policy` | The polkit action that lets `pkexec` run `garam-bot admit` |
 
-It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
+It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`, and admits `garam-connector`, the account of garam's host connector, where that account exists already, on the first install alone. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
 
 A member of `docker` can act as root on the machine, so the daemon can, and so can whoever takes it over. The unit's hardening does not change that.
 
@@ -88,24 +90,40 @@ systemctl status garam-bot-daemon
 journalctl -u garam-bot-daemon
 ```
 
-## Add yourself to the group
+## Admit yourself
 
-The package adds nobody. A person reaches the daemon's socket as a member of `garam-bot-users`:
+The package admits no person. Admit one, by name or uid:
 
 ```sh
-sudo usermod -aG garam-bot-users "$USER"
-sudo systemctl restart garam-bot-daemon
+sudo garam-bot admit "$USER"
 ```
 
-Then log out and in again, so your session holds the group.
+The running daemon admits them, or takes it back, within about a second: no restart, and no logging out. A request already in flight, a long poll included, still finishes. A desktop app runs `pkexec garam-bot admit <uid>` instead, which asks for an administrator's password. To take it back:
 
-The restart is needed because the daemon admits a peer by its uid ([interface 12](../../api/daemon/v1alpha1/README.md) T-4): the unit's start script reads the group's members and passes each one's uid, once, at start. A person removed from the group stays admitted until the next restart. An account whose primary group is `garam-bot-users` is not among the members the script reads, and root is not admitted unless it is a member.
+```sh
+sudo garam-bot admit --revoke "$USER"
+```
 
-Check the socket with:
+An admitted person can do everything the daemon's API does ([interface 12](../../api/daemon/v1alpha1/README.md) T-5).
+
+The command writes or removes the file `/etc/garam-bot/admit.d/<uid>`, whose content is not read. The daemon takes only names that are a uid in decimal, 500 at most, and nobody unless the directory and `/etc/garam-bot` are directories, not links, owned by root or `garam-bot`, that neither group nor others may write. The command refuses uid 0, and a uid no local account has unless `--force` is given, which an account known only to a directory service needs. It lets each such uid reach the socket by a POSIX ACL entry, which `getfacl /run/garam-bot-daemon/api.sock` shows (ADR 0057).
+
+Check the socket, as the admitted person, with:
 
 ```sh
 curl --unix-socket /run/garam-bot-daemon/api.sock http://localhost/daemon/versions
 ```
+
+### The group, for scripts
+
+A member of `garam-bot-users` reaches the socket by the group. The unit's start script reads the members once, so add one, restart the daemon, and start a new login session for that account:
+
+```sh
+sudo usermod -aG garam-bot-users <name>
+sudo systemctl restart garam-bot-daemon
+```
+
+A member stays admitted until the next restart after leaving the group, whatever `--revoke` removed. An account whose primary group is `garam-bot-users` is not among the members the script reads.
 
 ## Uninstall
 
@@ -114,7 +132,7 @@ sudo apt-get remove garam-bot-daemon   # Debian, Ubuntu; purge also removes /etc
 sudo dnf remove garam-bot-daemon       # Fedora
 ```
 
-Removal stops and disables the service. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
+Removal stops and disables the service. A purge of the Debian package, and the removal of the rpm, also forget who was admitted. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
 
 ```sh
 sudo rm -rf /var/lib/garam-bot-daemon
@@ -127,4 +145,4 @@ Leave `docker` where an engine is installed.
 
 ## Test the packages
 
-`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, and removes the package. It configures no workspaces.
+`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package. It configures no workspaces.

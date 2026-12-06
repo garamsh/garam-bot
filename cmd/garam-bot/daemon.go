@@ -24,6 +24,7 @@ type daemonConfig struct {
 	apiSocket   string
 	socketGroup int
 	admitUIDs   []int
+	admitDir    string
 	hostDir     string
 	// The container provider the daemon links: none where all are unset.
 	containerHost   string
@@ -58,6 +59,7 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringVar(&cfg.apiSocket, "api-socket", v1alpha1.DefaultSocket, "the socket the local API is served on (T-2)")
 	flags.IntVar(&cfg.socketGroup, "socket-group", -1, "the group the socket is shared with, mode 0660; unset, the socket is the daemon's account's alone, mode 0600 (T-3)")
 	flags.IntSliceVar(&cfg.admitUIDs, "admit-uid", nil, "a uid admitted to the socket besides the daemon's own, repeated for each (T-4)")
+	flags.StringVar(&cfg.admitDir, "admit-dir", "", "a directory of one file per admitted uid, named by the uid, read again every second; each such uid is also let reach the socket by a POSIX ACL (T-3, T-4)")
 	flags.StringVar(&cfg.options.StateDir, "state-dir", "/var/lib/garam-bot-daemon", "the directory what the place keeps across a restart is written to, the daemon's account's alone (DMN-4)")
 	flags.StringVar(&cfg.options.DeclarationsDir, "declarations-dir", "/etc/garam-bot-daemon/declarations", "the directory of declaration files, one object each, read again as it changes (DMN-5)")
 	flags.StringVar(&cfg.options.BindingsDir, "bindings-dir", "/etc/garam-bot-daemon/bindings", "the directory of binding files, one JSON binding each, read again as it changes (BIND-3)")
@@ -166,6 +168,11 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	if err != nil {
 		return fmt.Errorf("start the place: %w", err)
 	}
+	if cfg.admitDir != "" {
+		if err := daemon.UnshareSocketDir(cfg.apiSocket, cfg.socketGroup >= 0); err != nil {
+			return err
+		}
+	}
 	listener, err := v1alpha1.Listen(cfg.apiSocket, cfg.socketGroup)
 	if err != nil {
 		return fmt.Errorf("make the socket %s: %w", cfg.apiSocket, err)
@@ -204,6 +211,15 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 		<-hosted
 	}()
 	go svc.Run(ctx)
-	admitted := append([]int{os.Geteuid()}, cfg.admitUIDs...)
-	return daemon.Serve(ctx, listener, daemon.NewHandler(svc, admitted, cfg.options.Logger))
+	admission := daemon.NewAdmission(daemon.AdmissionOptions{
+		Dir:         cfg.admitDir,
+		Static:      append([]int{os.Geteuid()}, cfg.admitUIDs...),
+		Socket:      cfg.apiSocket,
+		SocketGroup: cfg.socketGroup >= 0,
+		Logger:      cfg.options.Logger,
+	})
+	// Read before the first request, so that a restart admits as the directory does.
+	admission.Refresh()
+	go admission.Run(ctx)
+	return daemon.Serve(ctx, listener, daemon.NewHandler(svc, admission.UIDs, cfg.options.Logger))
 }

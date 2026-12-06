@@ -71,20 +71,20 @@ func serve(t *testing.T, h http.Handler, method, path string, body []byte) answe
 
 func TestAPanicIsAnswered500(t *testing.T) {
 	f := newFixture(t)
-	h := daemon.NewHandler(failing{Service: f.start(t)}, []int{os.Geteuid()}, f.opts.Logger)
+	h := daemon.NewHandler(failing{Service: f.start(t)}, ownUID, f.opts.Logger)
 	a := serve(t, h, http.MethodGet, v1alpha1.Prefix+"/place", nil)
 	assert.Equal(t, http.StatusInternalServerError, a.status, a.raw)
 	assert.Equal(t, v1alpha1.ErrTemporarilyUnavailable, a.body.Error, "T-8 gives the server one code")
 	assert.Contains(t, f.logs.String(), `"panic":"the place broke"`, "the panic is logged")
 	// Control: the same place's own Place is answered.
-	h = daemon.NewHandler(f.start(t), []int{os.Geteuid()}, f.opts.Logger)
+	h = daemon.NewHandler(f.start(t), ownUID, f.opts.Logger)
 	assert.Equal(t, http.StatusOK, serve(t, h, http.MethodGet, v1alpha1.Prefix+"/place", nil).status)
 }
 
 func TestAFailureIsAnsweredByItsSentinel(t *testing.T) {
 	f := newFixture(t)
 	answer := func(err error) answered {
-		h := daemon.NewHandler(failing{Service: f.start(t), err: err}, []int{os.Geteuid()}, f.opts.Logger)
+		h := daemon.NewHandler(failing{Service: f.start(t), err: err}, ownUID, f.opts.Logger)
 		return serve(t, h, http.MethodGet, v1alpha1.Prefix+"/objects/Bot/mira", nil)
 	}
 
@@ -110,7 +110,7 @@ func TestAFailureIsAnsweredByItsSentinel(t *testing.T) {
 func TestARequestIsLoggedWithoutItsBody(t *testing.T) {
 	f := newFixture(t)
 	svc := f.start(t)
-	h := daemon.NewHandler(svc, []int{os.Geteuid()}, f.opts.Logger)
+	h := daemon.NewHandler(svc, ownUID, f.opts.Logger)
 	const role = "a-role-no-log-may-hold"
 	a := serve(t, h, http.MethodPut, v1alpha1.Prefix+"/objects/Bot/mira", bot("mira", "", role))
 	require.Equal(t, http.StatusCreated, a.status, a.raw)
@@ -130,3 +130,6 @@ func TestARequestIsLoggedWithoutItsBody(t *testing.T) {
 	assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, line.TraceID)
 	assert.NotContains(t, f.logs.String(), role, "no body is logged (DMN-6)")
 }
+
+// ownUID admits the test's own account.
+func ownUID() []int { return []int{os.Geteuid()} }

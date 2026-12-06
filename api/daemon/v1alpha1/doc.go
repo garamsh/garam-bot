@@ -7,7 +7,7 @@ package v1alpha1
 import "time"
 
 // SpecRelease is the release of this version's specification that this package implements (VER-1).
-const SpecRelease = "0.2.0"
+const SpecRelease = "0.3.0"
 
 // Version is this version's name, as discovery answers it (VER-2).
 const Version = "v1alpha1"
