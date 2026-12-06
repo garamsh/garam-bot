@@ -130,6 +130,11 @@ func (s *service) restore(key string, old *object) {
 func (s *service) writeStatus(o *object) {
 	if bot, ok := o.value.(*declaration.Bot); ok {
 		meta.SetStatusCondition(&bot.Status.Conditions, s.availableLocked(bot))
+		if condition, wide := s.egressLocked(bot); wide {
+			meta.SetStatusCondition(&bot.Status.Conditions, condition)
+		} else {
+			meta.RemoveStatusCondition(&bot.Status.Conditions, ConditionEgressNarrowed)
+		}
 		bot.Status.ObservedGeneration = bot.Generation
 	}
 	s.changed(v1alpha1.ChangeObject, o.key())

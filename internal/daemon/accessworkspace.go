@@ -57,7 +57,11 @@ func (s *accessServer) targetOf(c caller) (target, error) {
 		return target{}, unsupported(fmt.Sprintf("the daemon runs no %q provider", class.Provider))
 	}
 	sum := sha256.Sum256([]byte(c.place.Place().ID + "/" + c.name + "/" + c.bot.UID + "/" + c.attachment))
-	return target{name: workspace.Name("gb-" + hex.EncodeToString(sum[:])[:40]), class: attachment.Template.Class, spec: class}, nil
+	prefix := namePrefix
+	if s.workspace.Isolated != nil && !c.bot.Egress {
+		prefix = isolatedNamePrefix
+	}
+	return target{name: workspace.Name(prefix + hex.EncodeToString(sum[:])[:40]), class: attachment.Template.Class, spec: class}, nil
 }
 
 // acquire creates, starts or recovers the workspace, and answers its state (WS-1).
@@ -77,6 +81,11 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 		return err
 	}
 	ctx := r.Context()
+	if s.workspace.Isolated != nil {
+		if err := s.dropOtherRoute(ctx, c, t.name); err != nil {
+			return err
+		}
+	}
 	provider := s.workspace.Provider
 	caps, err := provider.Capabilities(ctx)
 	if err != nil {

@@ -13,9 +13,8 @@ type AccessBot struct {
 	UID         string
 	Harness     string
 	Attachments []declaration.WorkspaceAttachment
-	// Tools reports whether the Bot declares any of permissions.tools. Its permissions.egress is not
-	// read: the workspace's egress is the place's for the provider, as the cluster connector gives it.
-	Tools bool
+	// Egress and Tools report whether the Bot declares any of permissions.egress and permissions.tools.
+	Egress, Tools bool
 }
 
 func (b AccessBot) attachment(name string) (declaration.WorkspaceAttachment, bool) {
@@ -47,7 +46,7 @@ func (s *service) AccessBot(name string) (AccessBot, bool, error) {
 	}
 	return AccessBot{
 		UID: uid, Harness: bot.Spec.Agent.Harness, Attachments: slices.Clone(bot.Spec.Workspaces),
-		Tools: len(bot.Spec.Permissions.Tools) > 0,
+		Egress: len(bot.Spec.Permissions.Egress) > 0, Tools: len(bot.Spec.Permissions.Tools) > 0,
 	}, true, nil
 }
 
