@@ -48,8 +48,6 @@ func (s *accessServer) targetOf(c caller) (target, error) {
 		return target{}, unsupported("the daemon serves no Workspace by reference")
 	case attachment.Template.Lifetime != declaration.LifetimeBot:
 		return target{}, unsupported("the daemon serves the Bot lifetime alone")
-	case c.bot.Egress:
-		return target{}, unsupported("the daemon serves no permissions.egress")
 	}
 	class, ok := c.place.WorkspaceClass(attachment.Template.Class)
 	switch {

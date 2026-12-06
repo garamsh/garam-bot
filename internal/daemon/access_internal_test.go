@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -52,14 +53,20 @@ func (p *onePlace) Resolve(subject string) (AccessSession, error) {
 	return AccessSession{Pin: subject, Place: p, Assigned: func(string) (string, bool) { return p.uid, p.uid != "" }}, nil
 }
 
-func (p *onePlace) AccessBot(string) (AccessBot, bool, error) {
+func (p *onePlace) AccessBot(name string) (AccessBot, bool, error) {
+	if p.Service != nil {
+		return p.Service.AccessBot(name)
+	}
 	return AccessBot{
 		UID: p.uid, Harness: "claude-code",
 		Attachments: []declaration.WorkspaceAttachment{{Name: "main", Template: &declaration.WorkspaceTemplate{Class: "standard", Lifetime: declaration.LifetimeBot}}},
 	}, p.uid != "", nil
 }
 
-func (p *onePlace) WorkspaceClass(string) (declaration.WorkspaceClassSpec, bool) {
+func (p *onePlace) WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool) {
+	if p.Service != nil {
+		return p.Service.WorkspaceClass(name)
+	}
 	one := resource.MustParse("1Gi")
 	return declaration.WorkspaceClassSpec{Provider: "container", Resources: declaration.WorkspaceResources{
 		CPU: resource.MustParse("1"), Memory: one, Disk: one,
@@ -223,4 +230,36 @@ func TestAccessServer_ClosesOnlyTheDialsOfAWorkspaceTheProviderSaysStopped(t *te
 		left = append(left, d.workspace)
 	}
 	assert.ElementsMatch(t, []workspace.Name{"unread", "stalled", "running"}, left)
+}
+
+// A Bot the place owns and that declares permissions.egress gets its workspace as one of garam's
+// does: the cluster connector gives it the provider's egress and reads no host of the Bot's own, so
+// the daemon refusing it left the Bot waiting for a workspace.
+func TestAccessServer_AcquiresTheWorkspaceOfAPlaceOwnedBotThatDeclaresEgress(t *testing.T) {
+	s, place, provider := newTestAccess(t, &bytes.Buffer{})
+	dir := t.TempDir()
+	svc, err := NewService(Options{
+		StateDir: filepath.Join(dir, "state"), DeclarationsDir: filepath.Join(dir, "declarations"),
+		BindingsDir: filepath.Join(dir, "bindings"),
+	})
+	require.NoError(t, err)
+	place.Service = svc
+	_, _, err = svc.PutObject(v1alpha1.KindWorkspaceClass, "standard", []byte(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"WorkspaceClass",`+
+		`"metadata":{"name":"standard"},"spec":{"provider":"container","resources":{"cpu":"1","memory":"1Gi","disk":"1Gi"}}}`), Precondition{})
+	require.NoError(t, err)
+	_, _, err = svc.PutObject(v1alpha1.KindBot, "ada", []byte(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":"ada"},`+
+		`"spec":{"persona":{"role":"Helper"},"agent":{"harness":"claude-code"},"permissions":{"egress":[{"host":"example.com"}]},`+
+		`"workspaces":[{"name":"main","template":{"class":"standard","lifetime":"Bot"}}]}}`), Precondition{})
+	require.NoError(t, err)
+	held, ok, err := svc.AccessBot("ada")
+	require.NoError(t, err)
+	require.True(t, ok)
+	place.uid = held.UID
+
+	status, code := acquire(t, s, place, newKey(t))
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	made, err := provider.Provider.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, made, 1)
+	assert.Empty(t, made[0].Spec.Egress, "the egress is the place's for the provider, and the container provider has none")
 }
