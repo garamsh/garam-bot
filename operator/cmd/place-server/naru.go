@@ -18,7 +18,7 @@ import (
 	"github.com/garamsh/garam-bot/pkg/naruworkspace/secret"
 )
 
-// naruOptions configure interface 3's naru Machine provider, which the connector runs where a naru
+// naruOptions configure interface 3's naru Machine provider, which the place server runs where a naru
 // fleet is reached (garam-bot#1209). With url empty it is off, and every other option must be too.
 type naruOptions struct {
 	url           string
@@ -46,8 +46,8 @@ func (o *naruOptions) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.proxyRootFile, "naru-proxy-root-file", "",
 		"PEM file holding the root naru-proxy's certificate chains to. Empty, the system's roots.")
 	fs.Uint64Var(&o.rootDiskBytes, "naru-root-disk-bytes", 0, "The root disk of every workspace's Machine, in bytes.")
-	fs.StringVar(&o.deployment, "connector-deployment", "",
-		"The connector's Deployment in the release namespace, which a Warning Event the provider raises names.")
+	fs.StringVar(&o.deployment, "place-server-deployment", "",
+		"The place server's Deployment in the release namespace, which a Warning Event the provider raises names.")
 }
 
 // set reports whether any option is given.
@@ -56,7 +56,7 @@ func (o naruOptions) set() bool {
 }
 
 // naruProvider builds the naru Machine provider from o, or answers nil where it is off. A partial
-// configuration is refused, so the connector does not start on one.
+// configuration is refused, so the place server does not start on one.
 func naruProvider(
 	o naruOptions, kube kubernetes.Interface, namespace string, log *slog.Logger,
 ) (*naruworkspace.Provider, error) {
@@ -69,7 +69,7 @@ func naruProvider(
 	if o.rootFile == "" || o.tokenFile == "" || o.callerSecret == "" || o.proxyAddress == "" || o.rootDiskBytes == 0 ||
 		o.deployment == "" {
 		return nil, errors.New("with --naru-url, --naru-root-file, --naru-registration-token-file, --naru-caller-secret, " +
-			"--naru-proxy-address, --naru-root-disk-bytes and --connector-deployment are all required")
+			"--naru-proxy-address, --naru-root-disk-bytes and --place-server-deployment are all required")
 	}
 	roots, err := readRoots(o.rootFile)
 	if err != nil {
@@ -115,7 +115,7 @@ func readRoots(path string) (*x509.CertPool, error) {
 // naruWarningReason is the reason of the Warning Event the naru Machine provider raises.
 const naruWarningReason = "NaruCallerCertificate"
 
-// deploymentEvents raises the provider's warnings as Warning Events on the connector's Deployment,
+// deploymentEvents raises the provider's warnings as Warning Events on the place server's Deployment,
 // where the cluster's operator sees them.
 type deploymentEvents struct {
 	kube       kubernetes.Interface
@@ -137,7 +137,7 @@ func (d deploymentEvents) warn(message string) {
 		Reason:         naruWarningReason,
 		Message:        message,
 		Type:           corev1.EventTypeWarning,
-		Source:         corev1.EventSource{Component: "garam-connector"},
+		Source:         corev1.EventSource{Component: "garam-place-server"},
 		FirstTimestamp: now,
 		LastTimestamp:  now,
 		Count:          1,

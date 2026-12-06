@@ -24,7 +24,6 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	access "github.com/garamsh/garam-bot/api/workspace-access/v1alpha1"
 	"github.com/garamsh/garam-bot/operator/internal/bottoken"
 )
 
@@ -35,7 +34,6 @@ const (
 	offRelease     = "garam-system"
 	offReleaseName = "garam"
 	offWatched     = "bots"
-	offWorkspaces  = "bot-workspaces"
 	offService     = "garam-connector"
 )
 
@@ -69,7 +67,7 @@ func startAPIServer(t *testing.T) kubernetes.Interface {
 	kube, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
 	ctx := context.Background()
-	for _, name := range []string{offRelease, offWatched, offWorkspaces} {
+	for _, name := range []string{offRelease, offWatched} {
 		_, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{Name: name},
 			metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -81,11 +79,6 @@ func startAPIServer(t *testing.T) kubernetes.Interface {
 	_, err = kube.CoordinationV1().Leases(offWatched).Create(ctx, &coordinationv1.Lease{
 		Name: "garam-connector-claim",
 		Spec: coordinationv1.LeaseSpec{HolderIdentity: ptr.To(offRelease + "/" + offReleaseName)},
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	// envtest runs no ServiceAccount controller, so the workspace namespace's default is made here.
-	_, err = kube.CoreV1().ServiceAccounts(offWorkspaces).Create(ctx, &corev1.ServiceAccount{
-		Name: "default",
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	return kube
@@ -137,7 +130,7 @@ func answered(t *testing.T, client *http.Client, method, url, credential string)
 	return response.StatusCode, body.Error
 }
 
-func TestRun_ServesTheWorkspacesAndNoBotTokenWithGaramOff(t *testing.T) {
+func TestRun_ServesNoBotTokenWithGaramOff(t *testing.T) {
 	kube := startAPIServer(t)
 	address := freeAddress(t)
 	o := options{
@@ -145,12 +138,6 @@ func TestRun_ServesTheWorkspacesAndNoBotTokenWithGaramOff(t *testing.T) {
 		rotationPeriod: time.Hour, identitySecret: "garam-connector-identity",
 		botTokenAddress: address, botTokenService: offService, botTokenAudience: bottoken.DefaultAudience,
 		trustConfigMap: "garam-connector-trust",
-		workspaces: workspaceOptions{
-			namespace: offWorkspaces, audience: "garam-workspace",
-			helperImage:       "registry.invalid/helper:1@sha256:" + sixtyFourZeros,
-			podEnforcesEgress: true, podModelURL: "https://gateway.invalid", podToolProxyURL: "https://tools.invalid",
-			maxDials: 8,
-		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -168,15 +155,6 @@ func TestRun_ServesTheWorkspacesAndNoBotTokenWithGaramOff(t *testing.T) {
 	status, code := answered(t, client, http.MethodPost, base+bottoken.Path, "any-credential")
 	assert.Equal(t, http.StatusForbidden, status, "interface 6 with garam off")
 	assert.Equal(t, "unknown_bot", code)
-	// Interface 7 answers on the same listener: a call without a credential is refused by it, not
-	// answered 404 as a path nothing serves.
-	status, _ = answered(t, client, http.MethodGet, base+access.WorkspacesPath+"main", "")
-	assert.Equal(t, http.StatusUnauthorized, status, "interface 7 is served")
-	account, err := kube.CoreV1().ServiceAccounts(offWorkspaces).Get(context.Background(), "default", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, ptr.To(false), account.AutomountServiceAccountToken, "the workspace namespace's default is unmounted")
-	_, err = kube.CoreV1().Secrets(offRelease).Get(context.Background(), o.identitySecret, metav1.GetOptions{})
+	_, err := kube.CoreV1().Secrets(offRelease).Get(context.Background(), o.identitySecret, metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "nothing is registered: the identity Secret is never read or made, %v", err)
 }
-
-const sixtyFourZeros = "0000000000000000000000000000000000000000000000000000000000000000"

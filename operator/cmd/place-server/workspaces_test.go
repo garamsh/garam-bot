@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"net/http"
@@ -26,7 +27,6 @@ import (
 
 	modelgateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
-	"github.com/garamsh/garam-bot/operator/internal/bottoken"
 	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
 	"github.com/garamsh/garam-bot/operator/internal/toolcatalog"
@@ -97,22 +97,22 @@ func TestEgressRules_ReadsCanonicalPrefixesProtocolsAndPorts(t *testing.T) {
 }
 
 func TestOriginsOf_NamesTheServicesNamesAtThePortTheServerListensOn(t *testing.T) {
-	origins, err := originsOf("garam-connector", namespace, ":8443")
+	origins, err := originsOf("garam-place-server", namespace, ":8443")
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"https://garam-connector.garam-system.svc:8443", "https://garam-connector.garam-system.svc.cluster.local:8443",
+		"https://garam-place-server.garam-system.svc:8443", "https://garam-place-server.garam-system.svc.cluster.local:8443",
 	}, origins)
 
-	origins, err = originsOf("garam-connector", namespace, "0.0.0.0:443")
+	origins, err = originsOf("garam-place-server", namespace, "0.0.0.0:443")
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"https://garam-connector.garam-system.svc:443",
-		"https://garam-connector.garam-system.svc",
-		"https://garam-connector.garam-system.svc.cluster.local:443",
-		"https://garam-connector.garam-system.svc.cluster.local",
+		"https://garam-place-server.garam-system.svc:443",
+		"https://garam-place-server.garam-system.svc",
+		"https://garam-place-server.garam-system.svc.cluster.local:443",
+		"https://garam-place-server.garam-system.svc.cluster.local",
 	}, origins, "the default port is named either way")
 
-	_, err = originsOf("garam-connector", namespace, "8443")
+	_, err = originsOf("garam-place-server", namespace, "8443")
 	assert.Error(t, err, "an address with no port")
 }
 
@@ -121,7 +121,7 @@ func TestWorkspaceAccess_IsOffWithoutTheNamespaceAndRefusesAPartialConfiguration
 		rest:    &rest.Config{Host: "https://kube.invalid"},
 		release: workspaceaccess.Release{Namespace: namespace, Name: "garam"}, namespaces: []string{watchedTeam},
 		keys: placeStub{}, pods: placeStub{}, bots: placeStub{}, liveBots: placeStub{},
-		service: "garam-connector", address: ":8443",
+		service: "garam-place-server", address: ":8443",
 	}
 	complete := workspaceOptions{
 		namespace: workspaces, helperImage: "registry.invalid/helper@sha256:" + digest,
@@ -388,11 +388,20 @@ func TestPlaceAudiences_AreTheSharedSetOfInterface7sTheBotTokenServersAndTheAPIS
 	o := workspaceOptions{
 		audience: workspaceaccess.DefaultAudience, apiAudiences: stringList{"https://kubernetes.default.svc", "api"},
 	}
-	audiences := placeAudiences(o, workspaceEnv{botTokenAudience: bottoken.DefaultAudience})
+	audiences := placeAudiences(o, workspaceEnv{botTokenAudience: botAudience})
 	assert.Equal(t, []string{
-		workspaceaccess.DefaultAudience, bottoken.DefaultAudience, "garam-model-gateway", "garam-tool-proxy",
+		workspaceaccess.DefaultAudience, botAudience, "garam-model-gateway", "garam-tool-proxy",
 		"https://kubernetes.default.svc", "api",
 	}, audiences)
 	// The manager reads the same set (ADR 0106), so the two refuse one list.
-	assert.Equal(t, ownaudience.Of(workspaceaccess.DefaultAudience, bottoken.DefaultAudience, o.apiAudiences), audiences)
+	assert.Equal(t, ownaudience.Of(workspaceaccess.DefaultAudience, botAudience, o.apiAudiences), audiences)
+}
+
+// rootOf writes server's certificate to a PEM file, as the root a deployer configures.
+func rootOf(t *testing.T, server *httptest.Server) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "root.pem")
+	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	require.NoError(t, os.WriteFile(path, encoded, 0o600))
+	return path
 }
