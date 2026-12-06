@@ -1,6 +1,7 @@
 package client
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ type reply struct {
 type request struct {
 	method, path string
 	query        map[string][]string
+	body         string
 }
 
 // daemon is the suite's scripted daemon, on a socket the environment names (T-2). Each route answers
@@ -100,8 +102,9 @@ func (d *daemon) otherwise(route string, r reply) {
 
 func (d *daemon) serve(w http.ResponseWriter, r *http.Request) {
 	route := r.Method + " " + r.URL.Path
+	body, _ := io.ReadAll(io.LimitReader(r.Body, v1alpha1.MaxBody))
 	d.mu.Lock()
-	d.requests = append(d.requests, request{method: r.Method, path: r.URL.Path, query: r.URL.Query()})
+	d.requests = append(d.requests, request{method: r.Method, path: r.URL.Path, query: r.URL.Query(), body: string(body)})
 	answer, scripted := reply{}, false
 	if script := d.scripts[route]; len(script) > 0 {
 		answer, d.scripts[route], scripted = script[0], script[1:], true

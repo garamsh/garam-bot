@@ -6,7 +6,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
 ## Status and tier
 
-- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.3.0 (VER-1). 0.2.0 adds a Bot's activity (ACT-1 to ACT-8) and stopping after the current task (STOP-5 to STOP-10). 0.3.0 lets the admitted uids change while the daemon runs (T-4) and lets an admitted uid reach the socket by a POSIX ACL entry (T-3).
+- **Version:** `v1alpha1`, pre-stable. `SpecRelease` is 0.4.0 (VER-1). 0.2.0 adds a Bot's activity (ACT-1 to ACT-8) and stopping after the current task (STOP-5 to STOP-10). 0.3.0 lets the admitted uids change while the daemon runs (T-4) and lets an admitted uid reach the socket by a POSIX ACL entry (T-3). 0.4.0 adds the place's logins to its harnesses' own accounts and the sessions that sign them in (LOGIN-1 to LOGIN-9, ADR 0058).
 - **Implementations it must admit from the start:**
 
   | Side | Production | Reference |
@@ -14,7 +14,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   | Server | `garam-bot daemon` (goal 5.4) | An in-memory server in `reference/` beside this file, which serves a fixture place |
   | Client | The PC app (garam#2128), garam's host connector (garam#2134), the `garam-bot` CLI | `ReferenceClient` in `conformance/client/`, the client suite's own control |
 
-  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.3.0; it starts its host child and serves it no workspace yet (goal 5.4). No production client is built.
+  The two references are built and pass their suites. The production server, `garam-bot daemon` (`internal/daemon/`), passes the server suite for release 0.3.0 and serves no login, so the suite's login cases skip it; it starts its host child and serves it no workspace yet (goal 5.4). No production client is built.
 
 - **What `v1` needs:** two server implementations and two production client implementations that pass the suites.
 
@@ -76,6 +76,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 | 409 | `already_claimed` | The registration was claimed before (REG-4) |
 | 409 | `unknown_binding` | The object's owner is neither `cluster` nor a binding the place holds (OBJ-4) |
 | 409 | `namespace_mismatch` | The object names a namespace other than the place's (OBJ-3) |
+| 409 | `login_in_progress` | A session of the harness's login is running (LOGIN-4) |
+| 409 | `login_not_waiting` | No session of the given `id` waits for a code (LOGIN-6) |
 | 410 | `cursor_expired` | The cursor is from another start of the daemon or was purged (WATCH-5) |
 | 412 | `precondition_failed` | `If-Match` names a revision the resource no longer has (OBJ-7) |
 | 413 | `request_too_large` | T-7 |
@@ -89,7 +91,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
 
   | Member | Type | What |
   |---|---|---|
-  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.3.0"}` |
+  | `versions` | list | Each version served: `{"version": "v1alpha1", "specRelease": "0.4.0"}` |
   | `daemon.version` | string | The daemon's own build version, display text |
   | `declaration.versions` | list | Interface 1's versions the daemon reads, each with the `specRelease` it reads |
 
@@ -242,6 +244,42 @@ A registration hands a controller's one-time token from the client that has it, 
 - **REG-5.** `report` carries `state`, `Registered` or `Failed`, and a `message`. It is accepted only for a `Claimed` registration and answers 200. In any other state it is answered 409 `already_claimed`.
 - **REG-6.** The daemon keeps a registration in a final state (`Registered`, `Failed` or `Expired`) for at least 24 hours, then removes it. Registrations live in memory alone: a restart of the daemon drops them all, and with them any token.
 
+## Logins
+
+`GET /daemon/v1alpha1/logins`, `GET /daemon/v1alpha1/logins/{harness}`, `POST` and `DELETE` on `/daemon/v1alpha1/logins/{harness}/session`, and `POST /daemon/v1alpha1/logins/{harness}/session/code`. Since 0.4.0.
+
+A login is the place's sign-in to a harness's own account, such as a Claude account for the `claude-code` harness, which a PC's Bots use in place of the model gateway (interface 2's `model.userLogin`). An admitted peer signs the place in through a session: the daemon runs the harness's own login in the harness's image against the place's login store, answers the address the harness prints, and hands the harness the code the person pastes. Where the store lives and how Bots use it is ADR 0058's.
+
+- **LOGIN-1.** A read answers each login the place keeps, one for each harness whose Bots it runs with the user's login, with these members. A list answers `{"items": [...]}`, sorted by `harness`. A place that keeps none answers an empty list, and a harness it keeps no login for is answered 404 `not_found` on every route above.
+
+  | Member | Type | What |
+  |---|---|---|
+  | `harness` | string | The harness, as interface 2 names it, such as `claude-code` |
+  | `state` | string, open | `loggedIn`, `missing`, `expired` or `unknown` (LOGIN-2) |
+  | `account` | string | The account signed in, as the harness reports it, absent when it reports none. Display text |
+  | `checkedAt` | RFC 3339 time | When the daemon last checked the login, absent before the first check |
+  | `message` | string | Display text |
+  | `session` | object | The latest session (LOGIN-3), absent when none was started since the daemon's start |
+
+- **LOGIN-2.** `state` is what the harness's own check of its login last found: `loggedIn`, signed in and usable; `missing`, never signed in or signed out; `expired`, signed in once but no longer usable without a new sign-in. A daemon MUST answer `unknown`, never `missing` or `expired`, for a login it has not checked or whose check failed. It checks each login at its start, after each session ends, and at least every 15 minutes. A change of any member of a login is a change of type `login` in the watch (WATCH-2).
+- **LOGIN-3.** A session carries these members:
+
+  | Member | Type | What |
+  |---|---|---|
+  | `id` | string | A UUID the daemon makes |
+  | `state` | string, open | `starting`, `waitingForCode`, `verifying`, `succeeded`, `failed`, `cancelled` or `expired`. The first three are the session running |
+  | `url` | URL | The address the person opens to sign in, present only while `waitingForCode` (LOGIN-5) |
+  | `message` | string | Display text, such as why the session failed |
+  | `createdAt`, `updatedAt` | RFC 3339 times | |
+  | `expiresAt` | RFC 3339 time | When a session waiting for its code expires (LOGIN-8), present only while `waitingForCode` |
+
+- **LOGIN-4.** `POST …/session`, with no body, starts a session of the harness's login and answers 201 with the login, its new `session` in it. The daemon MUST hold the answer up to 60 seconds for the session to leave `starting`, and answers it still `starting` past that; the watch then carries the rest. It MUST answer 409 `login_in_progress` while a session of the harness is running, whoever started it. A session changes the place's login store only when it succeeds: until then, the login a Bot uses is the one before it.
+- **LOGIN-5.** The daemon MUST take `url` from what the harness's login prints, and from nothing a client sends. It MUST answer only an absolute `https` URL of at most 4096 bytes. Where the harness prints none such, the session fails, and the daemon answers no address.
+- **LOGIN-6.** `POST …/session/code` carries `{"id": <session id>, "code": <the code the person pasted>}`. A `code` empty, longer than 1024 bytes, or holding a line break MUST be answered 400 `invalid_request`. Where the harness's latest session is not that `id`, or is not `waitingForCode`, the daemon MUST answer 409 `login_not_waiting`, so a session takes one code. Otherwise it hands the harness the code, holds the answer up to 60 seconds while the session is `verifying`, and answers 200 with the login. A code the harness refuses ends the session `failed`. A person who mistyped the code starts a new session.
+- **LOGIN-7.** The daemon MUST keep a code in memory alone, until it hands it to the harness, and MUST NOT write it to a disk, a log, an answer or the watch. No answer and no change in the watch carries any part of the login's credentials, which stay in the place's store (ADR 0058). `account` is display text and no credential.
+- **LOGIN-8.** A session still `waitingForCode` 10 minutes after its address was answered becomes `expired`, and the daemon ends the harness's login. `DELETE …/session` ends a running session as `cancelled` and answers 200 with the login. It answers 200 and changes nothing for a session that has ended, and 404 `not_found` where the harness has had no session since the daemon's start. A session that ends other than `succeeded` leaves the store as it was.
+- **LOGIN-9.** The daemon keeps sessions in memory alone: a restart drops them, and a running one with them. The login outlives the restart, since it is in the store, and the daemon checks it again at its start (LOGIN-2).
+
 ## Place credentials
 
 `GET /daemon/v1alpha1/credentials/jwks`
@@ -268,12 +306,13 @@ The daemon issues the place's credentials to the host child (ADR 0047), which pr
   - `workspaces`, as WS-1;
   - `bindings`, as BIND-1;
   - `registrations`, as REG-1;
+  - `logins`, as LOGIN-1, since 0.4.0;
   - `cursor`, an opaque string.
 
   The snapshot is consistent: it holds every change up to `cursor` and none after it.
 - **WATCH-2.** `changes` answers `{"cursor": <cursor>, "changes": [...]}`. Each change carries these members:
-  - `type`: `place`, `object`, `workspace`, `binding` or `registration`. This is an open enumeration, and a client MUST skip a change whose `type` it does not know.
-  - `key`: `place`; `<kind>/<name>` for an object; or the resource's name or `id`.
+  - `type`: `place`, `object`, `workspace`, `binding`, `registration` or, since 0.4.0, `login`. This is an open enumeration, and a client MUST skip a change whose `type` it does not know.
+  - `key`: `place`; `<kind>/<name>` for an object; a login's `harness`; or the resource's name or `id`.
   - Either `value`, the resource as `state` answers it, or `deleted: true`.
 - **WATCH-3.** The changes are coalesced. An answer names each key at most once, with its value at the time of the answer. It names every key that changed after `after`.
 - **WATCH-4.** When a change exists after `after`, the daemon MUST answer at once. Otherwise it MUST hold the request for up to `wait` seconds and answer as soon as a change is made. An answer with no change carries the same cursor and an empty `changes`. `wait` is from 0 to 50 and defaults to 50.
@@ -293,6 +332,9 @@ These are what the client suite tests.
 - **CLI-6.** A client MUST NOT repeat a `claim` after any answer, or after no answer. It reports the failure and waits for a new registration. A connector reports every registration it claims, as `Registered` or `Failed` (REG-5).
 - **CLI-7.** A client MUST NOT write a registration's token to a disk or a log. The client that created the registration drops its copy once the daemon answers 201.
 - **CLI-8.** A writer writes no field newer than VER-4 allows.
+- **CLI-9.** A client that signs a login in requires release 0.4.0 (VER-3). It MUST hand the person a session's `url` only where it is an absolute `https` URL, and otherwise reports the session as failed.
+- **CLI-10.** A client MUST send a session's code once, and MUST NOT send it again after any answer or after no answer: it starts a new session instead. It MUST NOT write a code to a disk or a log, and drops it once sent.
+- **CLI-11.** A controller MUST NOT start, answer or cancel a login's session. A login is the person's, and the client that signs it in is one the person uses, such as the PC app or the CLI.
 
 ## Daemon obligations
 
@@ -308,7 +350,8 @@ What `garam-bot daemon` (goal 5.4) must do beyond serving the routes above. The 
 - **DMN-3.** The daemon writes each Workspace object's `Ready` condition as ADR 0050 derives it, with its reasons (`Running`, `Pending`, `Asleep`, `ClassNotFound`, `ProviderUnavailable`, `Failed`).
 - **DMN-4.** The daemon keeps objects of origin `api`, stop flags and bindings of origin `api` across its restarts. It stores them in a directory that only its account may read, and keeps no secret value in them: interface 1 names a secret only by reference (SEC-1).
 - **DMN-5.** The daemon re-reads its declarations directory on a change to it, and at least every 60 seconds. It applies the same admission to the directory's objects as OBJ-3 does. A file that fails admission is left out, and the daemon logs it by name.
-- **DMN-6.** The daemon logs no request body and no `Authorization`-like value. It logs no registration token (REG-2).
+- **DMN-6.** The daemon logs no request body and no `Authorization`-like value. It logs no registration token (REG-2), and no login code (LOGIN-7).
+- **DMN-8.** The daemon runs a login's sessions, its checks and the refresh of its credentials against the place's login store one at a time, and gives Bots the login as ADR 0058 says.
 
 ## How a third party drives it
 
@@ -330,4 +373,6 @@ The API needs no garam and no garam-bot library:
 - Different rights for different peers, for example a read-only client.
 - A stop flag on a BotPool, and a flag that applies to all of a controller's Bots at once.
 - An OpenAPI document beside this file, should a client generator need one.
+- How a person chooses between the harness's own ways to sign in, such as a Claude subscription or a Console account, where the harness asks; this release takes the harness's default.
+- A route that signs a login out. Until one exists, ending a session leaves the store as it was, and a person signs out with the harness's own command against the store.
 - A TCP listener for a client that cannot reach a Unix socket, such as a sandboxed desktop app. It would need authentication of its own.

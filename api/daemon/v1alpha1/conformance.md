@@ -23,6 +23,9 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `task start BOT SUMMARY` | Tells the daemon, as `BOT`'s host does, that a task began (ACT-1). | `done` |
 | `task end BOT OUTCOME [--link URL] [--ago DURATION]` | Tells the daemon that `BOT`'s current task ended with `OUTCOME`, `DURATION` before now, now by default. | `done` |
 | `credential AUDIENCE [--lifetime DURATION]` | Issues the place's credential for `AUDIENCE`, living `DURATION`, 10 minutes by default (CRED-2). | `credential` |
+| `login check HARNESS STATE` | Has the harness's check of its login find `STATE`, as the harness itself would report it, and the daemon take it (LOGIN-2). `unknown` is a check that failed. | `done` |
+| `login url HARNESS URL` | Has the harness's next login print `URL` as its address (LOGIN-5). | `done` |
+| `login code HARNESS` | Names the code the harness takes for its session waiting for one, as the person would read it from the address. | `code` |
 | `denied-socket` | Names a socket serving the same place that admits no peer at all (T-4). | `socket` |
 
 ## Server suite
@@ -71,8 +74,17 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `server/watch/refuses-a-wait-out-of-range` | WATCH-4 |
 | `server/watch/holds-16-requests-at-once` | WATCH-7 |
 | `server/restart/expires-cursors-keys-and-registrations` | WATCH-5, REG-6's drop, CRED-3, PLACE-1, DMN-4 |
+| `server/logins/answers-each-login` | LOGIN-1, its 404 |
+| `server/logins/reports-what-the-harness-check-finds` | LOGIN-2, each state and its change in the watch |
+| `server/logins/a-session-answers-a-url-then-takes-the-code` | LOGIN-3, LOGIN-4, LOGIN-6, WATCH-1's `logins` |
+| `server/logins/refuses-a-second-session-until-the-first-ends` | LOGIN-4's 409, LOGIN-8's cancel |
+| `server/logins/takes-one-code-of-the-current-session` | LOGIN-6: another session's `id`, a second code, a code out of bounds |
+| `server/logins/a-refused-code-fails-the-session-and-leaves-the-login` | LOGIN-4, LOGIN-6, LOGIN-8 |
+| `server/logins/never-answers-the-code` | LOGIN-7, in every answer and the watch |
+| `server/logins/answers-an-https-url-alone` | LOGIN-5: `http`, `file`, an `https` URL with no host, one past 4096 bytes |
+| `server/logins/a-restart-drops-the-session-and-keeps-the-login` | LOGIN-9 |
 
-The `server/activity/` tests and the `server/stop/` tests of release 0.2.0 skip against a daemon whose discovery names 0.1.
+The `server/activity/` tests and the `server/stop/` tests of release 0.2.0 skip against a daemon whose discovery names 0.1. The `server/logins/` tests skip against a daemon whose discovery names a release before 0.4, or whose place keeps no login, and run on the first login it lists.
 
 Every test that refuses carries its control, the same call that is answered, in the same test.
 
@@ -84,11 +96,12 @@ What the suite does not hold, and why:
 - ACT-1 and DMN-7 name where activity comes from, and STOP-6's 5 seconds need a host child. ACT-3's rule on what a summary holds binds the host that writes it.
 - REG-3's hour and REG-6's 24 hours are not waited out.
 - WATCH-6 is held only as far as the tests wait. WATCH-7's 429 past the daemon's bound is not held: the bound is the daemon's own, and a daemon with none passes.
+- LOGIN-2's checks at the start and every 15 minutes, the 60 seconds LOGIN-4 and LOGIN-6 hold an answer, LOGIN-7's disk and log, and LOGIN-8's 10 minutes, are not waited out or seen at a socket. LOGIN-4's and LOGIN-8's store left as it was, and DMN-8, bind the daemon's harness runs, which its own tests hold.
 - CRED-4 binds the server that verifies a credential, not the daemon. VER-3 to VER-5 bind the client.
 
 ## Client suite
 
-The suite for a client (CLI-1 to CLI-6) is built under `conformance/client/`, beside the server suite. It is a Go package a client plugs into as a `client.Client` and runs with `client.Run`. It serves the client a scripted daemon of its own on a socket it names in `GARAM_BOT_DAEMON_SOCKET`, and a clock it moves, handed to the client as `Place.Now` and `Place.Sleep`: a wait of a minute takes no time, and the suite reads each wait the client asked for. `client.ReferenceClient` is the reference implementation, and `go test ./daemon/v1alpha1/conformance/client/` from `api/` runs the suite against it, as part of `make test`.
+The suite for a client (CLI-1 to CLI-6, CLI-9 and CLI-10) is built under `conformance/client/`, beside the server suite. It is a Go package a client plugs into as a `client.Client` and runs with `client.Run`. It serves the client a scripted daemon of its own on a socket it names in `GARAM_BOT_DAEMON_SOCKET`, and a clock it moves, handed to the client as `Place.Now` and `Place.Sleep`: a wait of a minute takes no time, and the suite reads each wait the client asked for. `client.ReferenceClient` is the reference implementation, and `go test ./daemon/v1alpha1/conformance/client/` from `api/` runs the suite against it, as part of `make test`.
 
 | Test | Holds |
 |---|---|
@@ -101,5 +114,10 @@ The suite for a client (CLI-1 to CLI-6) is built under `conformance/client/`, be
 | `client/CLI-4/a-client-waits-a-Retry-After-at-least` | CLI-4, T-9: a 429's and a 503's `Retry-After` |
 | `client/CLI-5/a-controller's-delete-names-its-binding-as-the-owner` | CLI-5 |
 | `client/CLI-6/a-client-never-repeats-a-claim...` | CLI-6: after a 200, a 409, a 503 and no answer |
+| `client/CLI-1/a-client-signs-in-only-at-a-daemon-of-release-0.4-or-later` | CLI-1, CLI-9, VER-3: a daemon of 0.3 or 0.1 reported unsupported and sent no session |
+| `client/CLI-9/a-client-hands-the-person-an-https-url-alone` | CLI-9: an `http` address never handed to the person |
+| `client/CLI-10/a-client-never-repeats-a-code...` | CLI-10: after a 200 that failed the session, a 409, a 503 and no answer |
 
-CLI-7 and CLI-8 are not held: the suite sees what a client sends, not what it writes to a disk or a log, and the client's `Client` writes no object. The PC app, garam's host connector and the `garam-bot` CLI bind their own clients to the suite where they are built.
+A client that signs no login in skips the last three: it plugs in as a `client.Login` where it does.
+
+CLI-7, CLI-8, CLI-10's disk and log, and CLI-11 are not held: the suite sees what a client sends, not what it writes to a disk or a log, the client's `Client` writes no object, and which client a controller is the suite does not know. The PC app, garam's host connector and the `garam-bot` CLI bind their own clients to the suite where they are built.

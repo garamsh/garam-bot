@@ -30,6 +30,9 @@ const usage = `usage: daemon-reference --dir DIR <subcommand> [arguments]
   task start BOT SUMMARY
   task end BOT OUTCOME [--link URL] [--ago DURATION]
   credential AUDIENCE [--lifetime DURATION]
+  login check HARNESS STATE
+  login url HARNESS URL
+  login code HARNESS
   denied-socket
 `
 
@@ -71,6 +74,8 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		answer, err = noArguments(ctx, *dir, rest, "restart")
 	case "credential":
 		answer, err = credential(ctx, *dir, rest)
+	case "login":
+		answer, err = loginFixture(ctx, *dir, rest)
 	case "denied-socket":
 		if len(rest) > 0 {
 			err = usageError("denied-socket takes no arguments")
@@ -107,6 +112,11 @@ type Socket struct {
 // Done is the answer of a fixture subcommand that changes the place.
 type Done struct {
 	Done bool `json:"done"`
+}
+
+// CodeAnswer is what the login code subcommand prints: the code the stand-in harness takes.
+type CodeAnswer struct {
+	Code string `json:"code"`
 }
 
 // CredentialAnswer is what the credential subcommand prints.
@@ -212,6 +222,20 @@ func (s *Server) control() http.Handler {
 			err = s.EndTask(q.Get("bot"), q.Get("outcome"), links, ago)
 		}
 		done(w, err)
+	})
+	mux.HandleFunc("POST /login/check", func(w http.ResponseWriter, r *http.Request) {
+		done(w, s.CheckLogin(r.URL.Query().Get("harness"), r.URL.Query().Get("state")))
+	})
+	mux.HandleFunc("POST /login/url", func(w http.ResponseWriter, r *http.Request) {
+		done(w, s.SetLoginURL(r.URL.Query().Get("harness"), r.URL.Query().Get("url")))
+	})
+	mux.HandleFunc("POST /login/code", func(w http.ResponseWriter, r *http.Request) {
+		code, err := s.LoginCode(r.URL.Query().Get("harness"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		answer(w, http.StatusOK, CodeAnswer{Code: code})
 	})
 	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, _ *http.Request) {
 		s.Restart()
@@ -345,4 +369,22 @@ func credential(ctx context.Context, dir string, args []string) (any, error) {
 	var answer CredentialAnswer
 	err := call(ctx, dir, http.MethodPost, "/credential?"+query.Encode(), nil, &answer)
 	return answer, err
+}
+
+func loginFixture(ctx context.Context, dir string, args []string) (any, error) {
+	switch {
+	case len(args) == 3 && args[0] == "check":
+		var answer Done
+		err := call(ctx, dir, http.MethodPost, "/login/check?"+url.Values{"harness": {args[1]}, "state": {args[2]}}.Encode(), nil, &answer)
+		return answer, err
+	case len(args) == 3 && args[0] == "url":
+		var answer Done
+		err := call(ctx, dir, http.MethodPost, "/login/url?"+url.Values{"harness": {args[1]}, "url": {args[2]}}.Encode(), nil, &answer)
+		return answer, err
+	case len(args) == 2 && args[0] == "code":
+		var answer CodeAnswer
+		err := call(ctx, dir, http.MethodPost, "/login/code?"+url.Values{"harness": {args[1]}}.Encode(), nil, &answer)
+		return answer, err
+	}
+	return nil, usageError("login takes check HARNESS STATE, url HARNESS URL or code HARNESS")
 }
