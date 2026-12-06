@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -32,7 +33,10 @@ type admissionPlace struct {
 func newAdmissionPlace(t *testing.T, group int) admissionPlace {
 	t.Helper()
 	root := t.TempDir()
-	p := admissionPlace{socket: filepath.Join(root, "run", "api.sock"), dir: filepath.Join(root, "admit.d")}
+	etc := filepath.Join(root, "etc")
+	require.NoError(t, os.Mkdir(etc, 0o755))
+	require.NoError(t, os.Chmod(etc, 0o755))
+	p := admissionPlace{socket: filepath.Join(root, "run", "api.sock"), dir: filepath.Join(etc, "admit.d")}
 	listener, err := v1alpha1.Listen(p.socket, group)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
@@ -48,7 +52,7 @@ func newAdmissionPlace(t *testing.T, group int) admissionPlace {
 func namedUsers(t *testing.T, path string) map[int]int {
 	t.Helper()
 	users := map[int]int{}
-	buf := make([]byte, 1024)
+	buf := make([]byte, 8192)
 	n, err := unix.Getxattr(path, "system.posix_acl_access", buf)
 	if errors.Is(err, unix.ENODATA) {
 		return users
@@ -164,6 +168,56 @@ func TestAdmissionReadsOnlyFilesNamedByAUID(t *testing.T) {
 	p.admission.Refresh()
 
 	assert.Equal(t, []int{4242}, p.admission.UIDs())
+}
+
+// The directory and its parent each have to be a directory only the daemon's account or root may
+// change. The owner is not covered: a test cannot give a directory away.
+func TestAdmissionTakesNobodyThroughALinkOrAParentOthersMayWrite(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, dir string){
+		"the parent is writable by others": func(t *testing.T, dir string) {
+			require.NoError(t, os.Chmod(filepath.Dir(dir), 0o777))
+		},
+		"the directory is a link": func(t *testing.T, dir string) {
+			require.NoError(t, os.Rename(dir, dir+".real"))
+			require.NoError(t, os.Symlink(dir+".real", dir))
+		},
+		"the parent is a link": func(t *testing.T, dir string) {
+			parent := filepath.Dir(dir)
+			require.NoError(t, os.Rename(parent, parent+".real"))
+			require.NoError(t, os.Symlink(parent+".real", parent))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newAdmissionPlace(t, -1)
+			require.NoError(t, daemon.Admit(p.dir, 4242))
+			p.admission.Refresh()
+			require.Equal(t, []int{4242}, p.admission.UIDs(), "the control")
+
+			spoil(t, p.dir)
+			p.admission.Refresh()
+
+			assert.Empty(t, p.admission.UIDs())
+		})
+	}
+}
+
+// Past the bound the lowest uids are admitted, their ACL is written and the log says so.
+func TestAdmissionBoundsTheNumberOfPeople(t *testing.T) {
+	p := newAdmissionPlace(t, -1)
+	var log bytes.Buffer
+	p.admission = daemon.NewAdmission(daemon.AdmissionOptions{
+		Dir: p.dir, Socket: p.socket, Logger: slog.New(slog.NewTextHandler(&log, nil)),
+	})
+	for uid := 1000; uid <= 1500; uid++ {
+		require.NoError(t, daemon.Admit(p.dir, uid))
+	}
+
+	p.admission.Refresh()
+
+	admitted := p.admission.UIDs()
+	require.Len(t, admitted, 500)
+	assert.Equal(t, 1499, admitted[499])
+	assert.Contains(t, log.String(), "500 are admitted at most: 1500 and above are not")
 }
 
 // A directory left with an ACL by an earlier start is one T-3's check refuses until it is taken

@@ -2,7 +2,14 @@
 
 package daemon
 
-import "errors"
+import (
+	"errors"
+	"io/fs"
+	"os"
+)
+
+// ownerUID takes the daemon's account for the owner: nobody is admitted from a directory here.
+func ownerUID(fs.FileInfo) int { return os.Geteuid() }
 
 // shareSocket refuses to admit anyone from a directory where there is no ACL to let them reach the
 // socket with.

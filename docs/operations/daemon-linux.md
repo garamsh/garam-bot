@@ -17,7 +17,7 @@ The packages are built from a checkout of this repository and installed on a mac
 | `/etc/garam-bot/admit.d/` | Who is admitted: one file per uid |
 | `/usr/share/polkit-1/actions/sh.garam.bot.admit.policy` | The polkit action that lets `pkexec` run `garam-bot admit` |
 
-It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`, and admits `garam-connector`, the account of garam's host connector, where that account exists already. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
+It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`, and admits `garam-connector`, the account of garam's host connector, where that account exists already, on the first install alone. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
 
 A member of `docker` can act as root on the machine, so the daemon can, and so can whoever takes it over. The unit's hardening does not change that.
 
@@ -98,7 +98,7 @@ The package admits no person. Admit one, by name or uid:
 sudo garam-bot admit "$USER"
 ```
 
-The running daemon admits them within seconds: no restart, and no logging out. A desktop app runs `pkexec garam-bot admit <uid>` instead, which asks for an administrator's password. To take it back:
+The running daemon admits them, or takes it back, within about a second: no restart, and no logging out. A request already in flight, a long poll included, still finishes. A desktop app runs `pkexec garam-bot admit <uid>` instead, which asks for an administrator's password. To take it back:
 
 ```sh
 sudo garam-bot admit --revoke "$USER"
@@ -106,7 +106,7 @@ sudo garam-bot admit --revoke "$USER"
 
 An admitted person can do everything the daemon's API does ([interface 12](../../api/daemon/v1alpha1/README.md) T-5).
 
-The command writes or removes the file `/etc/garam-bot/admit.d/<uid>`, whose content is not read. The daemon takes only names that are a uid in decimal, and nobody from a directory its group or others may write. It lets each such uid reach the socket by a POSIX ACL entry, which `getfacl /run/garam-bot-daemon/api.sock` shows (ADR 0057).
+The command writes or removes the file `/etc/garam-bot/admit.d/<uid>`, whose content is not read. The daemon takes only names that are a uid in decimal, 500 at most, and nobody unless the directory and `/etc/garam-bot` are directories, not links, owned by root or `garam-bot`, that neither group nor others may write. The command refuses uid 0, and a uid no local account has unless `--force` is given, which an account known only to a directory service needs. It lets each such uid reach the socket by a POSIX ACL entry, which `getfacl /run/garam-bot-daemon/api.sock` shows (ADR 0057).
 
 Check the socket, as the admitted person, with:
 
@@ -132,7 +132,7 @@ sudo apt-get remove garam-bot-daemon   # Debian, Ubuntu; purge also removes /etc
 sudo dnf remove garam-bot-daemon       # Fedora
 ```
 
-Removal stops and disables the service. A purge of the Debian package also forgets who was admitted. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
+Removal stops and disables the service. A purge of the Debian package, and the removal of the rpm, also forget who was admitted. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
 
 ```sh
 sudo rm -rf /var/lib/garam-bot-daemon
@@ -145,4 +145,4 @@ Leave `docker` where an engine is installed.
 
 ## Test the packages
 
-`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks the polkit action, and removes the package. It configures no workspaces.
+`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package. It configures no workspaces.

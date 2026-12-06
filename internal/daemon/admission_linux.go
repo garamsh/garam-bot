@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -28,6 +29,11 @@ const (
 	aclWrite   = 2
 	aclExecute = 1
 )
+
+// ownerUID is the uid that owns what info describes.
+func ownerUID(info fs.FileInfo) int {
+	return int(info.Sys().(*syscall.Stat_t).Uid)
+}
 
 // shareSocket sets the ACLs of the socket and of its directory so that each of uids reaches the
 // socket: search on the directory, read and write on the socket. The owner and the group keep what

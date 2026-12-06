@@ -12,17 +12,18 @@ The socket is the authorization of interface 12 (ADR 0053): its mode lets an acc
 ## Decision
 
 1. **The daemon reads who is admitted from a directory, `--admit-dir`, `/etc/garam-bot/admit.d` as packaged.** It holds one file per uid, named by the uid in decimal, whose content is not read. The daemon reads it again every second.
-2. **The daemon lets each such uid reach the socket by a POSIX ACL entry:** search on the socket's directory, read and write on the socket. An ACL is checked at each `connect`, so a session that is already running reaches the socket at once. Removing the file takes the entry and the admission back; a connection already open is refused from its next request.
-3. **`garam-bot admit <uid|user>`, with `--revoke`, writes and removes the file, and a polkit action lets a desktop app run it through `pkexec` after an administrator authenticates.** The command takes no directory, since it runs as root. The action is bound to the program and its first argument, `admit`.
+2. **The daemon lets each such uid reach the socket by a POSIX ACL entry:** search on the socket's directory, read and write on the socket. An ACL is checked at each `connect`, so a session that is already running reaches the socket at once. Removing the file takes the entry and the admission back within about a second, at the daemon's next read. A request already in flight, a long poll included, still finishes; the connection's next request is refused.
+3. **`garam-bot admit <uid|user>`, with `--revoke`, writes and removes the file, and a polkit action lets a desktop app run it through `pkexec` after an administrator authenticates.** The command takes no directory, since it runs as root. It refuses uid 0, and a uid no account has unless `--force` is given. The action is bound to the program and its first argument, `admit`.
 4. **`garam-bot-users` and `--admit-uid` stay for scripts.** Their members are admitted as before, read at start.
 
 ## Consequences
 
 - Admitting a person needs no restart and no new login.
 - Admission needs an administrator. An admitted person controls the daemon, which runs containers on an engine whose users can act as root.
-- The daemon refuses a directory its group or others may write, and then admits nobody from it.
+- The daemon admits nobody from the directory unless it and its parent are directories, not links, owned by root or the daemon's account, that neither group nor others may write.
+- At most 500 uids are admitted from the directory, so that their ACL entries stay below what an extended attribute holds. The daemon logs the ones past it.
 - The socket's directory has to be on a filesystem with POSIX ACLs. Where an ACL cannot be written, nobody is admitted from the directory.
-- A uid's file outlives its account, so a later account given the same uid is admitted. A purge of the Debian package removes the directory.
+- A uid's file outlives its account, so a later account given the same uid is admitted. A purge of the Debian package, and the removal of the rpm, remove the directory.
 - Admission from a directory is Linux's alone.
 
 Rejected:

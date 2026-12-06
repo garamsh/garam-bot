@@ -9,8 +9,15 @@ getent passwd garam-bot >/dev/null ||
 	useradd --system --gid garam-bot --home-dir /var/lib/garam-bot-daemon --no-create-home \
 		--shell /usr/sbin/nologin garam-bot
 usermod --append --groups docker garam-bot
-# garam's host connector, where it is installed already, reaches the socket as a person does.
-if getent passwd garam-connector >/dev/null; then
+# garam's host connector, where it is installed already, reaches the socket as a person does. On a
+# first install alone, so that an upgrade does not undo a revocation: Debian passes "configure" with
+# no earlier version, rpm passes 1.
+first=
+case "${1:-}" in
+configure) [ -n "${2:-}" ] || first=yes ;;
+1) first=yes ;;
+esac
+if [ -n "$first" ] && getent passwd garam-connector >/dev/null; then
 	/usr/bin/garam-bot admit garam-connector
 fi
 

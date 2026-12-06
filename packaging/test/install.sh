@@ -22,11 +22,21 @@ versions() {
 		--unix-socket "$socket" http://localhost/daemon/versions
 }
 
+# The connector's account, there before the package, is admitted by the first install alone.
+useradd --system garam-connector
+connector=/etc/garam-bot/admit.d/$(id -u garam-connector)
 case $package in
 *.deb) apt-get install -y -q --no-install-recommends "$package" ;;
 *.rpm) dnf install -y -q --setopt=install_weak_deps=False "$package" ;;
 *) fail "$package is neither a .deb nor a .rpm" ;;
 esac
+[ -f "$connector" ] || fail "the first install did not admit garam-connector"
+garam-bot admit --revoke garam-connector
+case $package in
+*.deb) apt-get install -y -q --no-install-recommends --reinstall "$package" ;;
+*.rpm) dnf reinstall -y -q "$package" ;;
+esac
+[ ! -e "$connector" ] || fail "installing again undid the revocation of garam-connector"
 
 systemd-analyze verify "/usr/lib/systemd/system/$unit"
 getent passwd garam-bot >/dev/null || fail "no account garam-bot"
@@ -91,6 +101,7 @@ sleep 2
 runuser -u outsider -- pkexec garam-bot admit "$uid" || fail "pkexec garam-bot admit failed"
 [ -f "/etc/garam-bot/admit.d/$uid" ] || fail "no admission file for $uid"
 answered 200
+! versions outsider >/dev/null 2>&1 || fail "admitting person let outsider reach the socket"
 ! runuser -u outsider -- pkexec garam-bot daemon --help >/dev/null 2>&1 ||
 	fail "the action lets pkexec run another subcommand"
 runuser -u outsider -- pkexec garam-bot admit --revoke "$uid" || fail "pkexec garam-bot admit --revoke failed"
@@ -106,11 +117,37 @@ garam-bot admit --revoke person
 answered 000
 kill "$waiting"
 
+# Revoking also ends the daemon's own admission, not only the ACL: "late" joins the group after the
+# daemon read its members, so the socket lets it in by the group and the daemon alone decides.
+useradd --create-home late
+usermod -aG garam-bot-users late
+answers_late() {
+	for _ in $(seq 20); do
+		code=$(versions late) || fail "late cannot reach the socket by the group"
+		[ "$code" = "$1" ] && return
+		sleep 0.5
+	done
+	fail "late is answered $code, want $1"
+}
+answers_late 403
+garam-bot admit late
+answers_late 200
+garam-bot admit --revoke late
+answers_late 403
+
+garam-bot admit person
 case $package in
 *.deb) apt-get remove -y -q garam-bot-daemon ;;
 *.rpm) dnf remove -y -q garam-bot-daemon ;;
 esac
 ! systemctl is-active --quiet "$unit" || fail "$unit still runs after the removal"
 [ ! -e /usr/bin/garam-bot ] || fail "/usr/bin/garam-bot is left after the removal"
+case $package in
+*.deb)
+	[ -f "/etc/garam-bot/admit.d/$uid" ] || fail "a removal without purge forgot who was admitted"
+	apt-get purge -y -q garam-bot-daemon
+	;;
+esac
+[ ! -e /etc/garam-bot/admit.d ] || fail "who was admitted is left after the purge or rpm removal"
 
 echo "install test: $package passed"

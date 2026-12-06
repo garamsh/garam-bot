@@ -18,6 +18,10 @@ import (
 // "garam-bot admit" writes (ADR 0057).
 const DefaultAdmitDir = "/etc/garam-bot/admit.d"
 
+// maxAdmitted bounds the uids a directory admits, so that their ACL entries stay below what an
+// extended attribute holds: one block, 4 KiB, on ext4.
+const maxAdmitted = 500
+
 // AdmissionOptions is what NewAdmission is given.
 type AdmissionOptions struct {
 	// Dir holds one file per admitted uid, named by the uid in decimal. Its content is not read.
@@ -113,17 +117,15 @@ func (a *Admission) report(err error) {
 
 // readAdmitDir is the uids dir names, sorted. A dir that does not exist names none. An entry whose
 // name starts with "." is skipped; any other that is not a uid is left out and named in the error,
-// beside the uids that were read. A dir another account than its owner may write names none.
+// beside the uids that were read. Past maxAdmitted the highest uids are left out. A dir that it or
+// its parent do not pass trusted names none.
 func readAdmitDir(dir string) ([]int, error) {
-	info, err := os.Stat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return []int{}, nil
-	}
-	if err != nil {
-		return []int{}, err
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return []int{}, fmt.Errorf("%s has mode %v: another account may write it", dir, info.Mode().Perm())
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		if err := trusted(path); errors.Is(err, fs.ErrNotExist) {
+			return []int{}, nil
+		} else if err != nil {
+			return []int{}, err
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -143,7 +145,31 @@ func readAdmitDir(dir string) ([]int, error) {
 		uids = append(uids, uid)
 	}
 	slices.Sort(uids)
+	if len(uids) > maxAdmitted {
+		bad = append(bad, fmt.Errorf("%s names %d uids, and %d are admitted at most: %d and above are not",
+			dir, len(uids), maxAdmitted, uids[maxAdmitted]))
+		uids = uids[:maxAdmitted]
+	}
 	return uids, errors.Join(bad...)
+}
+
+// trusted says whether path is a directory, not a link to one, that no account but root or the
+// daemon's own may change.
+func trusted(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is no directory", path)
+	}
+	if owner := ownerUID(info); owner != 0 && owner != os.Geteuid() {
+		return fmt.Errorf("%s is owned by uid %d, neither root nor the daemon's account", path, owner)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s has mode %v: another account may write it", path, info.Mode().Perm())
+	}
+	return nil
 }
 
 // parseUID reads a uid written in decimal. The largest 32-bit number is no uid.
