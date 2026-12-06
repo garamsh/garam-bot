@@ -34,6 +34,7 @@ import (
 	"github.com/garamsh/garam-bot/operator/internal/clusteridentity/secret"
 	"github.com/garamsh/garam-bot/operator/internal/declaration"
 	kubeobjects "github.com/garamsh/garam-bot/operator/internal/declaration/kube"
+	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
 	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
 	workspacekube "github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
 )
@@ -162,7 +163,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	}
 	env := workspaceEnv{
 		rest: workspaceRest, kube: workspaceKube, release: release, namespaces: namespaces,
-		keys: workspaceKeys{botkube.Keys{Kube: kube}}, pods: workspacekube.Pods{Kube: workspaceKube},
+		keys: workspaceKeys{credentialkube.Keys{Kube: kube}}, pods: workspacekube.Pods{Kube: workspaceKube},
 		bots: workspacekube.Bots{
 			Reader: objects.Reader(), Claims: objects, Release: o.releaseNamespace + "/" + o.releaseName,
 		},
@@ -312,9 +313,9 @@ func (a appliedBots) Applied(bot bottoken.Bot) (bottoken.Applied, bool) {
 	return bottoken.Applied{DeclarationID: applied.DeclarationID, UID: applied.UID}, ok
 }
 
-// workspaceKeys are the API server's keys for interface 7, read as interface 6 reads them.
+// workspaceKeys are the API server's keys for interface 7.
 type workspaceKeys struct {
-	keys botkube.Keys
+	keys credentialkube.Keys
 }
 
 func (k workspaceKeys) Keys(ctx context.Context) (workspaceaccess.Issuer, error) {

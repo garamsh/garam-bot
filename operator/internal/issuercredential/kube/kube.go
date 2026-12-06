@@ -1,4 +1,4 @@
-// Package kube is issuercredential's Pods over a Kubernetes API server.
+// Package kube is issuercredential's Keys and Pods over a Kubernetes API server.
 package kube
 
 import (
