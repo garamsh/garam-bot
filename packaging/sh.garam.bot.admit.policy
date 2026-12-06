@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The action under which pkexec runs "garam-bot admit" (ADR 0057). -->
+<policyconfig>
+  <vendor>garam</vendor>
+  <vendor_url>https://github.com/garamsh/garam-bot</vendor_url>
+  <action id="sh.garam.bot.admit">
+    <description>Admit a person to the garam bot daemon, or take that back</description>
+    <message>Authentication is required to change who controls the bots on this computer</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/garam-bot</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">admit</annotate>
+  </action>
+</policyconfig>

@@ -41,10 +41,12 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them. 
   - mode 0600, owned by the daemon's account;
   - mode 0660, owned by the daemon's account and a group its configuration names.
 
-  The directory that holds the socket MUST NOT be writable by any other account, and MUST NOT be enterable by any account outside the daemon's account and that group. The daemon MUST refuse to start when it cannot set these.
+  The daemon MAY also let an account its configuration admits (T-4) reach the socket by a POSIX ACL entry for that uid: search on the directory, and read and write on the socket. The modes then show the ACL's mask as the group's permission.
+
+  The directory that holds the socket MUST NOT be writable by any other account, and MUST NOT be enterable by any account outside the daemon's account, that group and the uids so admitted. The daemon MUST refuse to start when it cannot set these.
 - **T-4. The peer check.**
   - On every accepted connection, the daemon MUST read the peer's uid from the kernel: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS.
-  - It MUST admit only its own effective uid and the uids its configuration lists.
+  - It MUST admit only its own effective uid and the uids its configuration lists. The list MAY change while the daemon runs, and a peer whose uid left it is refused from its next request.
   - For any other peer, it MUST answer the first request with 403 `forbidden_peer` and close the connection. It MUST NOT act on that request.
 - **T-5.** Every admitted peer has the same rights. This version has no authentication beyond T-3 and T-4, and no `Authorization` header.
 - **T-6.** Requests are HTTP/1.1. The `Host` header is ignored, and a client sends `localhost`.

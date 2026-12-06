@@ -20,10 +20,10 @@ import (
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 )
 
-// NewHandler serves svc as interface 12 to the peers whose uids admitted lists, read by
+// NewHandler serves svc as interface 12 to the peers whose uids admitted lists at each request, read by
 // v1alpha1.ConnContext (T-4). It is the one place a refusal of svc becomes a status and a code
 // (T-8). It logs each request's method, route and status, and never a body (DMN-6).
-func NewHandler(svc Service, admitted []int, logger *slog.Logger) http.Handler {
+func NewHandler(svc Service, admitted func() []int, logger *slog.Logger) http.Handler {
 	h := &handler{svc: svc, log: logger}
 	mux := http.NewServeMux()
 	route := func(pattern string, methods map[string]http.HandlerFunc) {
@@ -64,7 +64,7 @@ func NewHandler(svc Service, admitted []int, logger *slog.Logger) http.Handler {
 		h.fail(w, r, fmt.Errorf("%w: no such path: %s", ErrNotFound, r.URL.Path))
 	})
 	return h.logged(h.recovering(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !v1alpha1.Admitted(r.Context(), admitted) {
+		if !v1alpha1.Admitted(r.Context(), admitted()) {
 			w.Header().Set("Connection", "close")
 			answer(w, http.StatusForbidden, v1alpha1.Error{Error: v1alpha1.ErrForbiddenPeer, Message: "the peer's uid is not admitted"})
 			return

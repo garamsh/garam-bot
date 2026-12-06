@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts "garam-bot daemon" with its socket shared with garam-bot-users and each member of that group
 # admitted by uid, since the daemon checks a peer's uid and not its groups (interface 12 T-4). The
-# members are read once, so a change to the group takes effect at the service's next start.
+# group is for scripts: its members are read once, so a change takes effect at the service's next
+# start. A person is admitted live by "garam-bot admit" instead (ADR 0057).
 set -eu
 
 entry=$(getent group garam-bot-users)

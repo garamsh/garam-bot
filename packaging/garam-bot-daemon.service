@@ -6,14 +6,15 @@ Wants=network-online.target
 
 [Service]
 User=garam-bot
-# The socket's directory and the socket are this group's, which admits a person to the daemon.
+# The socket's directory and the socket are this group's, which admits scripts. A person is admitted
+# by a file in --admit-dir and an ACL entry (ADR 0057).
 Group=garam-bot-users
 # The engine's socket. A member of docker can act as root on the machine.
 SupplementaryGroups=docker
 # Set empty so that a line daemon.env leaves commented is no warning.
 Environment=DAEMON_WORKSPACE_FLAGS= DAEMON_EXTRA_FLAGS=
 EnvironmentFile=/etc/garam-bot/daemon.env
-ExecStart=/usr/lib/garam-bot/daemon-start --declarations-dir=/etc/garam-bot/declarations --bindings-dir=/etc/garam-bot/bindings $DAEMON_WORKSPACE_FLAGS $DAEMON_EXTRA_FLAGS
+ExecStart=/usr/lib/garam-bot/daemon-start --declarations-dir=/etc/garam-bot/declarations --bindings-dir=/etc/garam-bot/bindings --admit-dir=/etc/garam-bot/admit.d $DAEMON_WORKSPACE_FLAGS $DAEMON_EXTRA_FLAGS
 Restart=on-failure
 RestartSec=5
 

@@ -98,8 +98,8 @@ func (f *fixturePlace) start(ctx context.Context) error {
 		f.stopRun()
 	}
 	f.svc, f.stopRun, f.tasks = svc, stopRun, map[string]string{}
-	f.api = daemon.NewHandler(svc, []int{os.Geteuid()}, f.logger)
-	f.denied = daemon.NewHandler(svc, nil, f.logger)
+	f.api = daemon.NewHandler(svc, func() []int { return []int{os.Geteuid()} }, f.logger)
+	f.denied = daemon.NewHandler(svc, func() []int { return nil }, f.logger)
 	return nil
 }
 

@@ -669,8 +669,8 @@ packages:
 # images and their packages.
 DEBIAN_TEST_IMAGE = debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 FEDORA_TEST_IMAGE = fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
-DEBIAN_TEST_SETUP = apt-get update -q && apt-get install -y -q --no-install-recommends systemd curl && exec /lib/systemd/systemd
-FEDORA_TEST_SETUP = dnf install -y -q systemd curl util-linux && exec /usr/lib/systemd/systemd
+DEBIAN_TEST_SETUP = apt-get update -q && apt-get install -y -q --no-install-recommends systemd curl dbus pkexec polkitd && exec /lib/systemd/systemd
+FEDORA_TEST_SETUP = dnf install -y -q systemd curl util-linux polkit && exec /usr/lib/systemd/systemd
 
 # install_test <image> <setup> <package suffix>
 install_test = set -e; \

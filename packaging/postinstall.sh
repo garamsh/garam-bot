@@ -9,6 +9,10 @@ getent passwd garam-bot >/dev/null ||
 	useradd --system --gid garam-bot --home-dir /var/lib/garam-bot-daemon --no-create-home \
 		--shell /usr/sbin/nologin garam-bot
 usermod --append --groups docker garam-bot
+# garam's host connector, where it is installed already, reaches the socket as a person does.
+if getent passwd garam-connector >/dev/null; then
+	/usr/bin/garam-bot admit garam-connector
+fi
 
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
@@ -19,7 +23,5 @@ fi
 cat <<'MESSAGE'
 garam-bot-daemon is installed and not started.
   Start it:      sudo systemctl enable --now garam-bot-daemon
-  Add a person:  sudo usermod -aG garam-bot-users <name>
-                 sudo systemctl restart garam-bot-daemon
-                 then that person logs out and in again.
+  Add a person:  sudo garam-bot admit <name>
 MESSAGE

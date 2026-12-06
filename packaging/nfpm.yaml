@@ -34,6 +34,14 @@ contents:
     type: config|noreplace
     file_info:
       mode: 0644
+  - src: packaging/sh.garam.bot.admit.policy
+    dst: /usr/share/polkit-1/actions/sh.garam.bot.admit.policy
+    file_info:
+      mode: 0644
+  - dst: /etc/garam-bot/admit.d
+    type: dir
+    file_info:
+      mode: 0755
   - dst: /etc/garam-bot/bindings
     type: dir
     file_info:
@@ -43,7 +51,8 @@ scripts:
   preremove: packaging/preremove.sh
   postremove: packaging/postremove.sh
 # The engine is recommended and not required: any package that serves the
-# Docker Engine API on /run/docker.sock does.
+# Docker Engine API on /run/docker.sock does. pkexec is recommended: only a
+# desktop admits a person through it.
 overrides:
   deb:
     depends:
@@ -51,9 +60,11 @@ overrides:
       - passwd
     recommends:
       - docker.io | docker-ce
+      - pkexec
   rpm:
     depends:
       - systemd
       - shadow-utils
     recommends:
       - (moby-engine or docker-ce)
+      - polkit
