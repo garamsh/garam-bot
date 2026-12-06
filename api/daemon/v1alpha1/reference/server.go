@@ -80,6 +80,7 @@ type Server struct {
 	workspaces    map[string]v1alpha1.Workspace
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
+	logins        map[string]*login
 	key           *ecdsa.PrivateKey
 	kid           string
 }
@@ -122,13 +123,17 @@ func New(opts Options) *Server {
 		stopping:   map[string]bool{},
 		workspaces: map[string]v1alpha1.Workspace{},
 		bindings:   map[string]v1alpha1.Binding{},
+		logins:     map[string]*login{},
 	}
+	checked := s.now()
+	s.logins[LoginHarness] = &login{Login: v1alpha1.Login{Harness: LoginHarness, State: v1alpha1.LoginMissing, CheckedAt: &checked}}
 	s.start()
 	return s
 }
 
 // start begins a start of the daemon: a new boot, so every cursor before it expires (WATCH-5), new
-// signing keys (CRED-3), no registrations (REG-6), and a new instance of the host child.
+// signing keys (CRED-3), no registrations (REG-6), no login session (LOGIN-9), and a new instance of
+// the host child.
 func (s *Server) start() {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -140,6 +145,9 @@ func (s *Server) start() {
 	s.wake = make(chan struct{})
 	s.registrations = map[string]*registration{}
 	s.activity = map[string]*v1alpha1.Activity{}
+	for _, l := range s.logins {
+		l.Session, l.code = nil, ""
+	}
 	for name := range s.stopping {
 		s.completeStopLocked(name)
 	}
@@ -200,6 +208,10 @@ func (s *Server) handler(admitted []int) http.Handler {
 	route(p+"/registrations/{id}", map[string]http.HandlerFunc{http.MethodGet: s.getRegistration})
 	route(p+"/registrations/{id}/claim", map[string]http.HandlerFunc{http.MethodPost: s.claim})
 	route(p+"/registrations/{id}/report", map[string]http.HandlerFunc{http.MethodPost: s.report})
+	route(p+"/logins", map[string]http.HandlerFunc{http.MethodGet: s.listLogins})
+	route(p+"/logins/{harness}", map[string]http.HandlerFunc{http.MethodGet: s.getLogin})
+	route(p+"/logins/{harness}/session", map[string]http.HandlerFunc{http.MethodPost: s.startSession, http.MethodDelete: s.cancelSession})
+	route(p+"/logins/{harness}/session/code", map[string]http.HandlerFunc{http.MethodPost: s.answerCode})
 	route(p+"/credentials/jwks", map[string]http.HandlerFunc{http.MethodGet: s.jwks})
 	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: s.state})
 	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: s.watch})
@@ -871,7 +883,7 @@ func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
 	registrations := s.registrationsLocked()
 	answer(w, http.StatusOK, v1alpha1.State{
 		Place: s.placeLocked(), Objects: s.entriesLocked(""), Workspaces: s.workspacesLocked(),
-		Bindings: s.bindingsLocked(), Registrations: registrations, Cursor: s.cursor(),
+		Bindings: s.bindingsLocked(), Registrations: registrations, Logins: s.loginsLocked(), Cursor: s.cursor(),
 	})
 }
 
@@ -892,6 +904,12 @@ func (s *Server) valueLocked(k changeKey) (any, bool) {
 	case v1alpha1.ChangeBinding:
 		b, ok := s.bindings[k.key]
 		return b, ok
+	case v1alpha1.ChangeLogin:
+		l, ok := s.logins[k.key]
+		if !ok {
+			return nil, false
+		}
+		return l.Login, true
 	default:
 		reg, ok := s.registrations[k.key]
 		if !ok {

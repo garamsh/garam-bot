@@ -1,6 +1,6 @@
 # ADR 0056: A PC workspace gets the user's Claude login from a folder of its own, mounted read and write
 
-> Status: accepted
+> Status: accepted; the sign-in, and the mount once each Bot keeps its own records, amended by ADR 0058
 > Date: 2026-12-06
 
 ## Context
@@ -14,21 +14,22 @@ At a PC, interface 2's `model.userLogin` has the harness use the user's own logi
 - mounts the folder at `/claude-login`, **read and write**, and has `CLAUDE_CONFIG_DIR` name it. Claude Code rewrites its credentials file when it refreshes its token, so a read-only folder would stop working when the first token expired.
 - has `HOME` at `/workspace/.home`, on its data volume, so what the harness writes under its home outlives the container.
 
-The user signs in to the folder once, and gives it to the user the workspace image runs as, `65532` ([daemon-linux.md](../../operations/daemon-linux.md)). The engine does the mount, so the daemon's account reads neither the folder nor its path, and the engine refuses a folder that does not exist. The daemon takes the flag at a PC alone.
+The folder is given to the user the workspace image runs as, `65532`, and signed in once: through interface 12's login session, which the daemon runs against it (ADR 0058), or by hand ([daemon-linux.md](../../operations/daemon-linux.md)). The engine does the mount, so the daemon's account reads neither the folder nor its path, and the engine refuses a folder that does not exist. The daemon takes the flag at a PC alone.
 
 A workspace made while the flag was unset, or before it, holds no login. One whose folder the flag no longer names is stopped when the daemon starts and is refused with `ErrConflict`, because an engine takes no mount from a container.
 
 Rejected:
 
 - **The user's `~/.claude`.** It holds the user's own settings, history and other credentials, and the daemon's unit hides `/home` from the daemon.
-- **A read-only folder, or a copy of the credentials per workspace.** A refresh could not be written back, and copies would drift apart once one of them refreshed.
+- **A read-only folder, or a copy of the credentials per workspace, while workspaces refresh.** A refresh could not be written back, and copies would drift apart once one of them refreshed. ADR 0058 takes a copy per Bot once the daemon is the one refresher.
 - **The provider writing the credentials with `WriteFile`.** Neither the caller nor the adapter reads or supplies the login (MODEL-1).
 - **A named volume signed into through a container.** The user could not see or remove it by a path, and it would be one engine's.
 
 ## Consequences
 
 - Every `claude-code` Bot of the place shares one login, and its harness and tools can read it, send it wherever the workspace's network reaches, and change the folder's settings for the others. The user trusts each such Bot with the account.
-- The harness keeps its session files and settings in the folder, which interface 2's `DELETE` does not remove, and workspaces refresh the same credentials with no lock of garam-bot's own.
+- The harness keeps its session files and settings in the folder, which interface 2's `DELETE` does not remove, and workspaces refresh the same credentials with no lock of garam-bot's own. The daemon's login runs hold a lock of their own, which does not reach a workspace (ADR 0058).
+- This mount lasts until each Bot keeps its own records (garam-bot#1450 item 4). From then on no workspace mounts the folder, and each Bot gets a configuration folder of its own under the daemon's state; how it reaches the model then, through the gateway or with an access token the daemon refreshes, is ADR 0058's proposal.
 - The harness reaches its model only where the workspace has the network (ADR 0055).
 - The login stays on the user's computer: garam-bot copies it into no image, volume or message, and the harness alone sends it, to its provider.
 - The workspace's user is the image's, so another image user needs the folder given to it again.

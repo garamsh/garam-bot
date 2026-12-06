@@ -141,6 +141,33 @@ type Report struct {
 	Message string `json:"message,omitempty"`
 }
 
+// Login is a harness's login at the place (LOGIN-1). No member carries a credential (LOGIN-7).
+type Login struct {
+	Harness   string        `json:"harness"`
+	State     string        `json:"state"`
+	Account   string        `json:"account,omitempty"`
+	CheckedAt *time.Time    `json:"checkedAt,omitempty"`
+	Message   string        `json:"message,omitempty"`
+	Session   *LoginSession `json:"session,omitempty"`
+}
+
+// LoginSession is one sign-in to a harness, the latest of its login (LOGIN-3).
+type LoginSession struct {
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	URL       string     `json:"url,omitempty"`
+	Message   string     `json:"message,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+}
+
+// LoginCode is the body that answers a session with the code the person pasted (LOGIN-6).
+type LoginCode struct {
+	ID   string `json:"id"`
+	Code string `json:"code"`
+}
+
 // List is a list's answer.
 type List[T any] struct {
 	Items []T `json:"items"`
@@ -153,6 +180,7 @@ type State struct {
 	Workspaces    []Workspace    `json:"workspaces"`
 	Bindings      []Binding      `json:"bindings"`
 	Registrations []Registration `json:"registrations"`
+	Logins        []Login        `json:"logins"`
 	Cursor        string         `json:"cursor"`
 }
 
