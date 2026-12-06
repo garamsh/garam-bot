@@ -30,8 +30,6 @@ import (
 	interface8 "github.com/garamsh/garam-bot/api/tool-proxy/v1alpha1"
 	proxy "github.com/garamsh/garam-bot/pkg/toolproxy"
 
-	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
-	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
 	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
 	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
 	servingkube "github.com/garamsh/garam-bot/operator/internal/replicaserving/kube"
@@ -212,7 +210,7 @@ func build(o options, d deps) (assembled, error) {
 	_, account, _ := strings.Cut(o.issuer, "/")
 	config := proxy.Config{
 		Place:  toolkube.ToolSecrets{Kube: d.kube, Namespace: o.credentials, Log: d.log},
-		Keys:   toolproxy.Keys{APIServer: apiServerKeys{botkube.Keys{Kube: d.kube}}},
+		Keys:   toolproxy.Keys{APIServer: credentialkube.Keys{Kube: d.kube}},
 		Pods:   toolproxy.Pods{Pods: credentialkube.Pods{Kube: d.kube}, ServiceAccount: account},
 		Issuer: issuerSubject(o.issuer), SigningKey: d.signingKey, Own: o.own, Allowed: o.allowed,
 		BotBurst: o.botBurst, BotEvery: o.botEvery, IssuerBurst: o.issuerBurst, IssuerEvery: o.issuerEvery, Log: d.log,
@@ -268,16 +266,6 @@ func serve(ctx context.Context, listener, issue net.Listener, tools, issues http
 	first := <-served
 	cancel()
 	return cmp.Or(first, <-served)
-}
-
-// apiServerKeys are the API server's keys for the proxy, read as interface 6 reads them.
-type apiServerKeys struct {
-	keys botkube.Keys
-}
-
-func (k apiServerKeys) Keys(ctx context.Context) (issuercredential.Issuer, error) {
-	read, err := k.keys.Keys(ctx)
-	return issuercredential.Issuer{URL: read.URL, Keys: read.Keys}, err
 }
 
 // issuerSubject is the sub of a ServiceAccount's tokens, of the ServiceAccount <namespace>/<name>.

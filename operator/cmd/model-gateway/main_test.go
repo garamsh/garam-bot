@@ -3,9 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -14,24 +11,19 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 
 	gateway "github.com/garamsh/garam-bot/api/model-gateway/v1alpha1"
 
-	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
 	"github.com/garamsh/garam-bot/operator/internal/certificate"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
 )
@@ -110,34 +102,6 @@ func TestRecordUsage_LogsAndCountsTheBotTheModelAndEachCount(t *testing.T) {
 	count, err := testutil.GatherAndCount(registry, "garam_model_gateway_calls_total", "garam_model_gateway_tokens_total")
 	require.NoError(t, err)
 	assert.Equal(t, 5, count, "the call is counted once, and each of its four kinds of tokens")
-}
-
-// TestAPIServerKeys_ReadsTheIssuerAndItsKeysFromTheAPIServersDiscovery runs the adapter over a client
-// of an API server that answers the two documents interface 6 reads them from.
-func TestAPIServerKeys_ReadsTheIssuerAndItsKeysFromTheAPIServersDiscovery(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k", Algorithm: "ES256", Use: "sig"}}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"issuer": "https://kubernetes.default.svc", "jwks_uri": "https://kubernetes.default.svc/openid/v1/jwks",
-			})
-		case "/openid/v1/jwks":
-			_ = json.NewEncoder(w).Encode(set)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	kube, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	require.NoError(t, err)
-	read, err := apiServerKeys{botkube.Keys{Kube: kube}}.Keys(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "https://kubernetes.default.svc", read.URL)
-	assert.NotEmpty(t, read.Keys.Key("k"), "the API server's key is not read")
 }
 
 // named answers each surface with its own name, so a call shows which one served it.

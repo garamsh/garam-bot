@@ -26,8 +26,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
-	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
-	"github.com/garamsh/garam-bot/operator/internal/issuercredential"
 	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
 	"github.com/garamsh/garam-bot/operator/internal/modelgateway"
 	"github.com/garamsh/garam-bot/operator/internal/replicaserving"
@@ -128,7 +126,7 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	cfg.Keys = apiServerKeys{botkube.Keys{Kube: kube}}
+	cfg.Keys = credentialkube.Keys{Kube: kube}
 	cfg.SigningKeys = servingkube.SigningKeys{Kube: kube, Namespace: o.namespace, Name: o.signingSecret}
 	cfg.Pods = credentialkube.Pods{Kube: kube}
 	serving, err := replicaserving.NewServing(replicaserving.ServingConfig{
@@ -243,16 +241,6 @@ func recordUsage(log *slog.Logger, metrics *modelgateway.Metrics) func(modelgate
 			"cacheCreationInputTokens", u.CacheCreationInputTokens, "cacheReadInputTokens", u.CacheReadInputTokens)
 		metrics.Record(u)
 	}
-}
-
-// apiServerKeys are the API server's keys for the gateway, read as interface 6 reads them.
-type apiServerKeys struct {
-	keys botkube.Keys
-}
-
-func (k apiServerKeys) Keys(ctx context.Context) (issuercredential.Issuer, error) {
-	read, err := k.keys.Keys(ctx)
-	return issuercredential.Issuer{URL: read.URL, Keys: read.Keys}, err
 }
 
 // serviceNames are the DNS names a Service is reached by from another namespace.

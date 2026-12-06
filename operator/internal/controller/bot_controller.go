@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
@@ -21,8 +22,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
-
-	"github.com/garamsh/garam-bot/operator/internal/bottoken"
 )
 
 // ClaimLeaseName is the Lease that claims a watched namespace for one release of the connector chart,
@@ -216,7 +215,7 @@ func (r *BotReconciler) refresh() ctrl.Result {
 // garam's root is not published.
 func (r *BotReconciler) mailboxOf(ctx context.Context, management botv1.Management) (*botMailbox, error) {
 	declaration, _ := management.Garam()
-	grn, err := bottoken.BotGRN(declaration.Cluster, declaration.ID)
+	grn, err := botGRN(declaration.Cluster, declaration.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +229,18 @@ func (r *BotReconciler) mailboxOf(ctx context.Context, management botv1.Manageme
 	case root.Data[r.Mailbox.RootKey] == "":
 		return nil, nil
 	}
-	return &botMailbox{grn: string(grn), root: root.Data[r.Mailbox.RootKey]}, nil
+	return &botMailbox{grn: grn, root: root.Data[r.Mailbox.RootKey]}, nil
+}
+
+// botGRN is the GRN of the bot declared by id in the organization of the cluster record, whose GRN is
+// grn:<org>/iam/<type>/<id> and is read for its organization alone.
+func botGRN(record, id string) (string, error) {
+	rest, ok := strings.CutPrefix(record, "grn:")
+	org, resource, found := strings.Cut(rest, "/")
+	if !ok || !found || org == "" || !strings.HasPrefix(resource, "iam/") {
+		return "", fmt.Errorf("the record %q is not a record GRN", record)
+	}
+	return "grn:" + org + "/iam/bot/" + id, nil
 }
 
 // claimed reports whether namespace's claim names Release, and the holder it names.

@@ -34,8 +34,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	botv1 "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
-	bottokenkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
 	"github.com/garamsh/garam-bot/operator/internal/controller"
+	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
 	"github.com/garamsh/garam-bot/operator/internal/ownaudience"
 	// +kubebuilder:scaffold:imports
 )
@@ -403,7 +403,7 @@ func setupTools(mgr ctrl.Manager, r *controller.BotReconciler, bots botOptions) 
 	if err != nil {
 		return fmt.Errorf("the API server's client: %w", err)
 	}
-	keys := bottokenkube.Keys{Kube: kube}
+	keys := credentialkube.Keys{Kube: kube}
 	r.Tools = &controller.Tools{
 		Namespace: bots.toolCredentialsNamespace, Reader: mgr.GetAPIReader(),
 		Audiences: toolAudiences(bots),
