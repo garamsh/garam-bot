@@ -30,13 +30,11 @@ import (
 
 	"github.com/garamsh/garam-bot/operator/internal/bottoken"
 	botkube "github.com/garamsh/garam-bot/operator/internal/bottoken/kube"
+	certkube "github.com/garamsh/garam-bot/operator/internal/certificate/kube"
 	"github.com/garamsh/garam-bot/operator/internal/clusteridentity"
 	"github.com/garamsh/garam-bot/operator/internal/clusteridentity/secret"
 	"github.com/garamsh/garam-bot/operator/internal/declaration"
 	kubeobjects "github.com/garamsh/garam-bot/operator/internal/declaration/kube"
-	credentialkube "github.com/garamsh/garam-bot/operator/internal/issuercredential/kube"
-	"github.com/garamsh/garam-bot/operator/internal/workspaceaccess"
-	workspacekube "github.com/garamsh/garam-bot/operator/internal/workspaceaccess/kube"
 )
 
 // version is the connector's version, sent at registration; a release build sets it with -ldflags -X.
@@ -60,8 +58,6 @@ type options struct {
 	botTokenService  string
 	botTokenAudience string
 	trustConfigMap   string
-	naru             naruOptions
-	workspaces       workspaceOptions
 }
 
 // trustKey is the key of the trust ConfigMap the serving certificates are published under.
@@ -97,10 +93,7 @@ func main() {
 	flag.StringVar(&o.trustConfigMap, "trust-configmap", "garam-connector-trust",
 		"The ConfigMap in the release namespace the serving certificates are published to, under "+trustKey+
 			". The chart creates it empty.")
-	o.naru.register(flag.CommandLine)
-	o.workspaces.register(flag.CommandLine)
 	flag.Parse()
-	o.workspaces.visit(flag.CommandLine)
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -138,58 +131,17 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("build the Kubernetes client: %w", err)
 	}
-	naru, err := naruProvider(o.naru, kube, o.releaseNamespace, log)
-	if err != nil {
-		return err
-	}
-	if naru != nil {
-		if err := naru.Establish(ctx); err != nil {
-			return fmt.Errorf("establish the naru Machine provider: %w", err)
-		}
-		log.Info("the naru Machine provider is established")
-	}
 	objects, err := kubeobjects.New(restConfig, namespaces)
 	if err != nil {
 		return err
-	}
-	release := workspaceaccess.Release{Namespace: o.releaseNamespace, Name: o.releaseName}
-	workspaceRest, workspaceReads, workspaceKube, err := workspaceClients(restConfig)
-	if err != nil {
-		return err
-	}
-	liveBots, err := workspacekube.NewLiveBots(workspaceReads)
-	if err != nil {
-		return err
-	}
-	env := workspaceEnv{
-		rest: workspaceRest, kube: workspaceKube, release: release, namespaces: namespaces,
-		keys: workspaceKeys{credentialkube.Keys{Kube: kube}}, pods: workspacekube.Pods{Kube: workspaceKube},
-		bots: workspacekube.Bots{
-			Reader: objects.Reader(), Claims: objects, Release: o.releaseNamespace + "/" + o.releaseName,
-		},
-		liveBots: liveBots, service: o.botTokenService, address: o.botTokenAddress, botTokenAudience: o.botTokenAudience,
-		log: log,
-	}
-	if naru != nil {
-		env.naru = naru
-	}
-	workspaces, err := workspaceAccess(ctx, o.workspaces, env)
-	if err != nil {
-		return err
-	}
-	var beside http.Handler
-	if workspaces != nil {
-		beside = workspaces.Handler()
-		log.Info("interface 7 is served", "workspaceNamespace", o.workspaces.namespace)
 	}
 	tokenConfig := bottoken.Config{
 		Namespaces: namespaces,
 		Audience:   o.botTokenAudience,
 		Keys:       botkube.Keys{Kube: kube},
 		Pods:       botkube.Pods{Kube: kube},
-		Trust:      botkube.TrustStore{Kube: kube, Namespace: o.releaseNamespace, Name: o.trustConfigMap, Key: trustKey},
+		Trust:      certkube.TrustStore{Kube: kube, Namespace: o.releaseNamespace, Name: o.trustConfigMap, Key: trustKey},
 		DNSNames:   serviceNames(o.botTokenService, o.releaseNamespace),
-		Beside:     beside,
 		Log:        log,
 	}
 	group, ctx := errgroup.WithContext(ctx)
@@ -207,9 +159,6 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		return fmt.Errorf("listen for the bots' processes: %w", err)
 	}
 	group.Go(func() error { return objects.Start(ctx) })
-	if naru != nil {
-		group.Go(func() error { return naru.Run(ctx) })
-	}
 	group.Go(func() error {
 		if !objects.WaitForCacheSync(ctx) {
 			_ = listener.Close()
@@ -217,14 +166,6 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 		}
 		return tokens.Serve(ctx, listener)
 	})
-	if workspaces != nil {
-		group.Go(func() error {
-			if !objects.WaitForCacheSync(ctx) {
-				return ctx.Err()
-			}
-			return workspaces.Run(ctx)
-		})
-	}
 	return group.Wait()
 }
 
@@ -311,16 +252,6 @@ type appliedBots struct {
 func (a appliedBots) Applied(bot bottoken.Bot) (bottoken.Applied, bool) {
 	applied, ok := a.declarations.Bot(bot.Namespace, bot.Name)
 	return bottoken.Applied{DeclarationID: applied.DeclarationID, UID: applied.UID}, ok
-}
-
-// workspaceKeys are the API server's keys for interface 7.
-type workspaceKeys struct {
-	keys credentialkube.Keys
-}
-
-func (k workspaceKeys) Keys(ctx context.Context) (workspaceaccess.Issuer, error) {
-	read, err := k.keys.Keys(ctx)
-	return workspaceaccess.Issuer{URL: read.URL, Keys: read.Keys}, err
 }
 
 // serviceNames are the DNS names a Service is reached by from another namespace.

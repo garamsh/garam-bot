@@ -1,12 +1,21 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
 	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +27,7 @@ import (
 // The release namespace and the connector's Deployment the tests name.
 const (
 	namespace  = "garam-system"
-	deployment = "garam-connector"
+	deployment = "garam-place-server"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -34,7 +43,7 @@ func completeNaru(t *testing.T) naruOptions {
 		url:           "https://orch.example:7600",
 		rootFile:      root,
 		tokenFile:     filepath.Join(t.TempDir(), "token"),
-		callerSecret:  "garam-connector-naru-caller",
+		callerSecret:  "garam-place-server-naru-caller",
 		proxyAddress:  "proxy.example:443",
 		rootDiskBytes: 1 << 30,
 		deployment:    deployment,
@@ -89,4 +98,21 @@ func TestDeploymentEvents_RaisesAWarningOnTheConnectorsDeployment(t *testing.T) 
 	assert.Equal(t, "the Machine API caller certificate renews no more", event.Message)
 	want := corev1.ObjectReference{APIVersion: "apps/v1", Kind: "Deployment", Namespace: namespace, Name: deployment}
 	assert.Equal(t, want, event.InvolvedObject)
+}
+
+// selfSigned is a certificate for 127.0.0.1 under a root of its own.
+func selfSigned(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "naru root"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }

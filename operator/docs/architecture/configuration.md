@@ -54,6 +54,21 @@ How this project's binaries are configured, and which repository owns each value
 | `--bot-token-audience` | The audience a Bot's projected ServiceAccount token names for that server | `garam-connector` |
 | `--trust-configmap` | The ConfigMap in the release namespace the serving certificates are published to, under `ca.crt`. It must exist: the chart creates it empty, and the connector never creates it | `garam-connector-trust` |
 
+### The place server
+
+- **The place server is configured by flags, and by nothing else.** `cmd/place-server/main.go` declares its own flags and its default, `naru.go` and `workspaces.go` the provider flags that moved there from the connector (ADR 0107 decision 1). The chart that runs it follows (#1368).
+- **It serves interface 7 on its own listener.** The serving key exists in the place server's process alone, and its certificate is published to the ConfigMap `--trust-configmap` names, which must exist.
+
+| Flag | What it names | Default |
+|---|---|---|
+| `--release-namespace`, `--release-name` | The release it runs in | none |
+| `--watch-namespaces` | The namespaces whose Bots it reads, comma-separated | none |
+| `--listen-address` | Where interface 7 is served | `:8444` |
+| `--service` | The Service the bots' processes reach it by, which the serving certificate names | `garam-place-server` |
+| `--trust-configmap` | The ConfigMap the serving certificates are published to, under `ca.crt` | `garam-place-server-trust` |
+| `--bot-token-audience` | The audience the Bot's projected ServiceAccount token names | `garam-connector` |
+| `--workspace-namespace` and the `--naru-*`, `--pod-*`, `--agent-image` and credential flags | As the connector took them before the split; their rows above name them | none |
+
 ### The model gateway
 
 - **The model gateway is configured by flags, and by nothing else.** `cmd/model-gateway/main.go` declares every flag and its default. The connector chart sets them from its release and `modelGateway` values (ADR 0100).

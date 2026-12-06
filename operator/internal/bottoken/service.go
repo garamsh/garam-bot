@@ -15,8 +15,6 @@ const (
 	// one is published before it is served, so every bot's process trusts it first.
 	defaultValidity    = 90 * 24 * time.Hour
 	defaultPropagation = 10 * time.Minute
-	// readTimeout bounds how long a request's headers take to arrive.
-	readTimeout = 10 * time.Second
 )
 
 // Config is what a Service is built from.

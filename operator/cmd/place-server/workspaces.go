@@ -93,7 +93,7 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 		"Comma-separated egress rules of every naru Machine, each <cidr>/<protocol>/<port>[-<port>].")
 	fs.IntVar(&o.maxDials, "max-dials", workspaceaccess.DefaultMaxDials, "The most dials open in all (DIAL-3).")
 	fs.StringVar(&o.gatewayCredentialFile, "model-gateway-credential-file", "",
-		"File of the connector's projected ServiceAccount token of the audience garam-model-gateway, with which the "+
+		"File of the place server's projected ServiceAccount token of the audience garam-model-gateway, with which the "+
 			"Pod place's issuer obtains its Bots' model tokens from the chart's gateway. Set with "+
 			"--pod-model-gateway-issue-url and --pod-model-gateway-trust-configmap. Empty, no place has an issuer, "+
 			"and every session tokens call is answered waiting_for_gateway. A naru place has none either way, as its "+
@@ -106,7 +106,7 @@ func (o *workspaceOptions) register(fs *flag.FlagSet) {
 		"The base URL of the Pod workspaces' model gateway's issue surface, apart from "+
 			"--pod-model-gateway-url so the workspaces cannot reach it. Set with --model-gateway-credential-file.")
 	fs.StringVar(&o.toolCredentialFile, "tool-proxy-credential-file", "",
-		"File of the connector's projected ServiceAccount token of the audience "+interface8.Audience+", with which "+
+		"File of the place server's projected ServiceAccount token of the audience "+interface8.Audience+", with which "+
 			"the Pod place's tool issuer obtains its Bots' tool tokens from the chart's tool proxy. Set with "+
 			"--pod-tool-proxy-issue-url, --pod-tool-proxy-trust-configmap and --pod-tool-catalog-namespace. Empty, "+
 			"no place has a tool issuer, and a Bot that declares a tool is answered waiting_for_gateway.")
@@ -149,7 +149,7 @@ type workspaceEnv struct {
 	liveBots   workspaceaccess.LiveBots
 	pods       workspaceaccess.Pods
 	naru       workspace.Provider
-	// service and address are the bot token server's Service and listen address, whose names and port
+	// service and address are the place server's Service and listen address, whose names and port
 	// are the origins a proof names.
 	service string
 	address string
@@ -159,7 +159,7 @@ type workspaceEnv struct {
 }
 
 // workspaceAccess builds interface 7 from o, or answers nil where it is off. A partial configuration
-// is refused, so the connector does not start on one.
+// is refused, so the place server does not start on one.
 func workspaceAccess(ctx context.Context, o workspaceOptions, env workspaceEnv) (workspaceaccess.Service, error) {
 	if o.namespace == "" {
 		if len(o.given) > 0 {
@@ -207,7 +207,7 @@ func workspaceAccess(ctx context.Context, o workspaceOptions, env workspaceEnv) 
 	})
 }
 
-// placesOf are the places the connector serves workspaces at: the Pod place, and the naru place where
+// placesOf are the places the place server serves workspaces at: the Pod place, and the naru place where
 // the naru Machine provider runs. The Pod place's issuer is the chart's model gateway's, verified
 // against the roots it publishes, and its tool issuer the chart's tool proxy's, verified so too (ADR
 // 0103). The naru place has neither in v1, since a credential of the chart's services' audiences is not
@@ -420,7 +420,7 @@ func egressRules(value string) ([]workspace.EgressRule, error) {
 func originsOf(service, namespace, address string) ([]string, error) {
 	_, port, err := net.SplitHostPort(address)
 	if err != nil || port == "" {
-		return nil, fmt.Errorf("--bot-token-address %q names no port", address)
+		return nil, fmt.Errorf("--listen-address %q names no port", address)
 	}
 	var origins []string
 	for _, name := range serviceNames(service, namespace) {
