@@ -258,7 +258,7 @@ func TestAccessServer_AcquiresTheWorkspaceOfAPlaceOwnedBotThatDeclaresEgress(t *
 
 	status, code := acquire(t, s, place, newKey(t))
 	require.Equal(t, http.StatusOK, status, "refused with %q", code)
-	made, err := provider.Provider.List(t.Context())
+	made, err := provider.List(t.Context())
 	require.NoError(t, err)
 	require.Len(t, made, 1)
 	assert.Empty(t, made[0].Spec.Egress, "the egress is the place's for the provider, and the container provider has none")
