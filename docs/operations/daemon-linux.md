@@ -47,6 +47,8 @@ Without that line the daemon starts, and a Bot it runs has no workspace.
 
 A workspace has no network. To give it the public internet, uncomment `DAEMON_EXTRA_FLAGS=--workspace-network` in the same file; what that reaches and what it needs of the host kernel is [runtime.md](../architecture/runtime.md) §A host of several Bots.
 
+The internet reaches only a Bot that declares `permissions.egress`: the daemon runs a second container provider with no network, and a Bot that declares none has its workspace there, even with the flag on. The container provider cannot narrow to the declared hosts, so a Bot that declares egress reaches the whole public internet, though no private, link-local or host address; its `EgressNarrowed` status condition is `False` with the reason `HostsNotEnforced` to say so. Changing whether a Bot declares egress makes its workspace again, and its data in the old one is lost; so does the first start after an upgrade of a Bot that declares none, where the flag is on.
+
 ## Log in once
 
 This gives the Bots' `claude-code` workspaces your own Claude login. Do it after `make local-images` and before the first Bot runs. Everything stays on this computer.

@@ -95,6 +95,11 @@ type WorkspaceProvider struct {
 	Name     string
 	Provider workspace.Provider
 	Images   map[string]string
+	// Isolated is the provider, made beside Provider, whose workspaces have no network. It is set
+	// where Provider's place has its network on, and a Bot that declares no permissions.egress has
+	// its workspace from it, so that the place's network reaches a Bot only where the Bot declares
+	// egress. Nil, every Bot's workspace is Provider's.
+	Isolated workspace.Provider
 }
 
 // AccessOptions configure interface 7's server.
@@ -209,6 +214,9 @@ func NewAccessServer(opts AccessOptions) (AccessServer, error) {
 		places: opts.Places, workspace: opts.Workspaces, log: opts.Logger, now: opts.Now, auth: auth,
 		dials: newDials(opts.MaxDials, opts.Now), botLimits: map[string]*rate.Limiter{},
 		seen: map[seenCaller]bool{}, providerTimeout: providerTimeout,
+	}
+	if s.workspace.Isolated != nil {
+		s.workspace.Provider = routed{public: s.workspace.Provider, isolated: s.workspace.Isolated}
 	}
 	mux := http.NewServeMux()
 	ws := access.WorkspacesPath + "{attachment}"
