@@ -75,7 +75,7 @@ func newDaemonCommand() *cobra.Command {
 	flags.StringToStringVar(&cfg.workspaceImages, "workspace-image", nil, "the image of a harness's workspaces, harness=image, repeated for each; with --container-host and --workspace-helper-image, or none of the three, and then the daemon serves no workspaces")
 
 	flags.BoolVar(&cfg.workspaceNetwork, "workspace-network", false, "give each workspace made from then on the public IPv4 internet, and no private, link-local or host address; off, a workspace has no network")
-	flags.StringVar(&cfg.userLoginDir, "user-login-dir", "", "a folder of the engine's host holding the user's own Claude login, mounted read and write into each claude-code workspace made from then on; only at a pc, and the daemon does not read it")
+	flags.StringVar(&cfg.userLoginDir, "user-login-dir", "", "the place's login store, a folder of the engine's host the daemon writes the place owner's long-lived Claude token to, mounted read-only into each claude-code workspace made from then on, whose processes can read the token; only at a pc")
 	flags.IntSliceVar(&cfg.loginUIDs, "login-uid", nil, "a uid the place names as its login's, repeated for each (T-5); a login is served to these uids alone, and the connector's own uid is refused")
 
 	return command
@@ -192,7 +192,7 @@ func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.
 const isolatedPlaceSuffix = "-isolated"
 
 // daemonOptions is the place's options from cfg: its workspace provider, and the login it keeps. A
-// login the place keeps is checked at the daemon's start and every 15 minutes (LOGIN-2).
+// login the place keeps is verified at the daemon's start and checked as LOGIN-2 says.
 func daemonOptions(cfg daemonConfig) (daemon.Options, error) {
 	opts := cfg.options
 	opts.Version = version

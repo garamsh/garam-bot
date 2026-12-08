@@ -2,8 +2,10 @@ package daemon_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,18 +16,25 @@ import (
 	"github.com/garamsh/garam-bot/internal/daemon"
 )
 
-// fakeHarness is a harness's own login, as a test drives it (LOGIN-2, LOGIN-4).
+// fakeHarness is a harness's own login, as a test drives it (LOGIN-2, LOGIN-4). Its store holds no
+// token until a session writes one.
 type fakeHarness struct {
-	state   string
-	account string
 	nextURL string
 	code    string
+	// run is the latest session's run.
+	run *fakeSignIn
+	// hold makes a session's write wait for release, as a write in progress does.
+	hold bool
 }
 
 func (h *fakeHarness) Harness() string { return "claude-code" }
 
-func (h *fakeHarness) Check(context.Context) (string, string, error) {
-	return h.state, h.account, nil
+func (h *fakeHarness) Check(context.Context) (daemon.LoginFinding, error) {
+	return daemon.LoginFinding{Token: daemon.TokenNone}, nil
+}
+
+func (h *fakeHarness) Verify(context.Context) (daemon.LoginFinding, error) {
+	return daemon.LoginFinding{Token: daemon.TokenNone}, nil
 }
 
 func (h *fakeHarness) SignIn(context.Context) (daemon.LoginSignIn, error) {
@@ -35,32 +44,42 @@ func (h *fakeHarness) SignIn(context.Context) (daemon.LoginSignIn, error) {
 		address = "https://login.example/authorize?state=test"
 	}
 	h.code = "the-code"
-	return &fakeSignIn{harness: h, address: address}, nil
+	h.run = &fakeSignIn{harness: h, address: address, writing: make(chan struct{}), release: make(chan struct{})}
+	return h.run, nil
 }
 
 // fakeSignIn is one session of a fakeHarness.
 type fakeSignIn struct {
 	harness *fakeHarness
 	address string
+	// writing is closed once the session's write begins; release lets a held write end.
+	writing chan struct{}
+	release chan struct{}
+	began   atomic.Bool
 }
 
 func (s *fakeSignIn) URL() string { return s.address }
 
-func (s *fakeSignIn) Code(code string) (string, bool) {
+func (s *fakeSignIn) Code(code string) (string, error) {
 	if code != s.harness.code {
-		return "", false
+		return "", errors.New("the provider refused the code")
 	}
-	s.harness.state, s.harness.account = v1alpha1.LoginLoggedIn, "person@example"
-	return s.harness.account, true
+	s.began.Store(true)
+	close(s.writing)
+	if s.harness.hold {
+		<-s.release
+	}
+	return "digest-of-the-new-token", nil
 }
 
-func (s *fakeSignIn) End() {}
+// End cancels the run, unless its write has begun (LOGIN-8).
+func (s *fakeSignIn) End() bool { return !s.began.Load() }
 
 // loginFixture starts a place that keeps the fake harness's login.
 func loginFixture(t *testing.T) (*fixture, *fakeHarness, daemon.Service) {
 	t.Helper()
 	f := newFixture(t)
-	h := &fakeHarness{state: v1alpha1.LoginMissing}
+	h := &fakeHarness{}
 	f.opts.LoginHarnesses = []daemon.LoginHarness{h}
 	f.opts.LoginOwners = []int{1000}
 	return f, h, f.start(t)
@@ -148,6 +167,30 @@ func TestLogins_CancelAndExpire(t *testing.T) {
 	expired, err := svc.Login("claude-code")
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.SessionExpired, expired.Session.State, "LOGIN-8")
+}
+
+func TestLogins_ACancelOnceTheWriteBeganEndsAsTheWriteDoes(t *testing.T) {
+	_, h, svc := loginFixture(t)
+	h.hold = true
+	l, err := svc.StartLogin(context.Background(), "claude-code")
+	require.NoError(t, err)
+	answered := make(chan v1alpha1.Login)
+	go func() {
+		l, _ := svc.AnswerLoginCode(context.Background(), "claude-code", l.Session.ID, "the-code")
+		answered <- l
+	}()
+	<-h.run.writing
+
+	// The store is being written: a cancel no longer stops the session, and does not report a
+	// cancel the store did not see (LOGIN-8).
+	during, err := svc.CancelLogin("claude-code")
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha1.SessionVerifying, during.Session.State, "LOGIN-8")
+
+	close(h.run.release)
+	after := <-answered
+	assert.Equal(t, v1alpha1.SessionSucceeded, after.Session.State, "the session ends as its write does (LOGIN-8)")
+	assert.Equal(t, v1alpha1.LoginLoggedIn, after.State)
 }
 
 func TestLogins_ReportTheAuthKind(t *testing.T) {

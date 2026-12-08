@@ -377,11 +377,32 @@ type loginStandin struct {
 
 func (l *loginStandin) Harness() string { return l.harness }
 
-// Check answers what the fixture's last check found (LOGIN-2).
-func (l *loginStandin) Check(context.Context) (string, string, error) {
+// Check answers what the store holds for the state the fixture set (LOGIN-2). The fixture runs no
+// checks of its own: it sets the state through SetLoginState.
+func (l *loginStandin) Check(context.Context) (daemon.LoginFinding, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.state, l.accountOf(l.state), nil
+	return l.findingLocked(daemon.VerdictNone), nil
+}
+
+// Verify answers the verdict the state the fixture set stands for (LOGIN-2).
+func (l *loginStandin) Verify(context.Context) (daemon.LoginFinding, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch l.state {
+	case v1alpha1.LoginLoggedIn:
+		return l.findingLocked(daemon.VerdictVerified), nil
+	case v1alpha1.LoginExpired:
+		return l.findingLocked(daemon.VerdictRefused), nil
+	}
+	return l.findingLocked(daemon.VerdictInconclusive), nil
+}
+
+func (l *loginStandin) findingLocked(verdict daemon.LoginVerdict) daemon.LoginFinding {
+	if l.state == v1alpha1.LoginMissing {
+		return daemon.LoginFinding{Token: daemon.TokenNone}
+	}
+	return daemon.LoginFinding{Token: daemon.TokenPresent, Digest: "conformance", Verdict: verdict}
 }
 
 // SignIn answers a run that prints the address the fixture set, or a default, and takes a fresh code
@@ -440,17 +461,17 @@ type standinSignIn struct {
 func (s *standinSignIn) URL() string { return s.address }
 
 // Code takes the code once: the fixture's own succeeds, another fails (LOGIN-6).
-func (s *standinSignIn) Code(code string) (string, bool) {
+func (s *standinSignIn) Code(code string) (string, error) {
 	s.login.mu.Lock()
 	defer s.login.mu.Unlock()
 	if code != s.login.code {
-		return "", false
+		return "", errors.New("the harness refused the code")
 	}
 	s.login.code, s.login.state = "", v1alpha1.LoginLoggedIn
-	return s.login.accountOf(v1alpha1.LoginLoggedIn), true
+	return "conformance", nil
 }
 
-func (s *standinSignIn) End() {}
+func (s *standinSignIn) End() bool { return true }
 
 // newFixtureInstance names one start's host child, a random version 4 UUID (PLACE-1).
 func newFixtureInstance() string {

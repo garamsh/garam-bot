@@ -90,8 +90,8 @@ type Service interface {
 	AnswerLoginCode(ctx context.Context, harness, id, code string) (v1alpha1.Login, error)
 	// CancelLogin ends a running session (LOGIN-8).
 	CancelLogin(harness string) (v1alpha1.Login, error)
-	// SetLoginState records what a harness's own check found (LOGIN-2). The conformance fixture
-	// drives it, since it keeps a stand-in for the harness.
+	// SetLoginState records a login's state as a verification would (LOGIN-2). The conformance
+	// fixture drives it, since it keeps a stand-in for the harness.
 	SetLoginState(harness, state, account string) error
 	// LoginOwners are the uids the place names as its login's (T-5).
 	LoginOwners() []int
@@ -255,7 +255,7 @@ func (s *service) start() error {
 		State: v1alpha1.HostStopped, Since: s.opts.Now().UTC().Truncate(time.Second),
 		Message: "the host child has not started",
 	}
-	// A login the place keeps starts unknown until its harness's own check finds otherwise (LOGIN-2),
+	// A login the place keeps starts unknown until a verification finds otherwise (LOGIN-2),
 	// and no session runs (LOGIN-9).
 	s.logins = map[string]*login{}
 	for _, harness := range s.opts.LoginHarnesses {
@@ -290,8 +290,8 @@ func (s *service) start() error {
 }
 
 func (s *service) Run(ctx context.Context) {
-	// A login is checked at the daemon's start and every CheckEvery after (LOGIN-2). The checks run
-	// off the loop, since each may reach the harness's image (DMN-8).
+	// A login is verified at the daemon's start and checked every CheckEvery after (LOGIN-2). The runs
+	// are off the loop, since each reaches the harness's image (DMN-8).
 	if s.opts.LoginChecks {
 		go s.runLoginChecks(ctx)
 	}
@@ -314,7 +314,8 @@ func (s *service) Run(ctx context.Context) {
 	}
 }
 
-// runLoginChecks checks each login whose check is due, one at a time, until ctx ends (LOGIN-2).
+// runLoginChecks verifies or checks each login whose turn is due, one at a time, until ctx ends
+// (LOGIN-2).
 func (s *service) runLoginChecks(ctx context.Context) {
 	s.checkLogins(ctx)
 	ticker := time.NewTicker(tickInterval)

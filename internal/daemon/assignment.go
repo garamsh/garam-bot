@@ -119,6 +119,14 @@ func (s *service) ReportTask(instance, name, id string, body hosting.Task) error
 	if !a.take(id, body, s.clock()) {
 		return nil
 	}
+	if body.Outcome == v1alpha1.OutcomeFailed {
+		// The token a subscription Bot uses may have stopped working (LOGIN-2).
+		if o, ok := s.objects[v1alpha1.KindBot+"/"+name]; ok {
+			if bot, ok := o.value.(*declaration.Bot); ok {
+				s.verifyAfterFailedTaskLocked(bot)
+			}
+		}
+	}
 	if s.stops[name] == stopPending && !a.busy() {
 		s.completeStopLocked(name)
 		return nil
