@@ -22,13 +22,20 @@ const (
 	deletionsKept = 10 * time.Minute
 )
 
-func (s *service) State() v1alpha1.State {
+func (s *service) State(owner bool) v1alpha1.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	registrations := s.registrationsLocked()
+	logins := []v1alpha1.Login{}
+	if owner {
+		s.ageLoginsLocked()
+		for _, name := range slices.Sorted(maps.Keys(s.logins)) {
+			logins = append(logins, s.logins[name].Login)
+		}
+	}
 	return v1alpha1.State{
 		Place: s.placeLocked(), Objects: s.entriesLocked(""), Workspaces: s.workspacesLocked(),
-		Bindings: s.bindingsLocked(), Registrations: registrations, Cursor: s.position(),
+		Bindings: s.bindingsLocked(), Registrations: registrations, Logins: logins, Cursor: s.position(),
 	}
 }
 
@@ -49,6 +56,12 @@ func (s *service) valueLocked(k changeKey) (any, bool) {
 	case v1alpha1.ChangeBinding:
 		b, ok := s.bindings[k.key]
 		return b, ok
+	case v1alpha1.ChangeLogin:
+		l, ok := s.logins[k.key]
+		if !ok {
+			return nil, false
+		}
+		return l.Login, true
 	default:
 		reg, ok := s.registrations[k.key]
 		if !ok {
@@ -72,12 +85,15 @@ func (s *service) purgeChangesLocked() {
 
 // changesAfterLocked are the changes after seq, coalesced, in the order they were last made. s.mu is
 // held.
-func (s *service) changesAfterLocked(seq uint64) []v1alpha1.Change {
+func (s *service) changesAfterLocked(seq uint64, owner bool) []v1alpha1.Change {
 	var changes []v1alpha1.Change
 	for _, k := range slices.SortedFunc(maps.Keys(s.changes), func(a, b changeKey) int {
 		return cmp.Compare(s.changes[a].seq, s.changes[b].seq)
 	}) {
 		if s.changes[k].seq <= seq {
+			continue
+		}
+		if k.typ == v1alpha1.ChangeLogin && !owner {
 			continue
 		}
 		change := v1alpha1.Change{Type: k.typ, Key: k.key}
@@ -96,7 +112,7 @@ func (s *service) changesAfterLocked(seq uint64) []v1alpha1.Change {
 	return changes
 }
 
-func (s *service) Changes(ctx context.Context, after string, wait time.Duration) (v1alpha1.Changes, error) {
+func (s *service) Changes(ctx context.Context, after string, wait time.Duration, owner bool) (v1alpha1.Changes, error) {
 	boot, position, found := strings.Cut(after, ".")
 	seq, err := strconv.ParseUint(position, 10, 64)
 	if !found || err != nil {
@@ -123,7 +139,7 @@ func (s *service) Changes(ctx context.Context, after string, wait time.Duration)
 			return v1alpha1.Changes{}, fmt.Errorf("%w: the cursor is of another start of the daemon, or older than the feed", ErrCursorExpired)
 		}
 		cursor := s.position()
-		if changes := s.changesAfterLocked(seq); len(changes) > 0 {
+		if changes := s.changesAfterLocked(seq, owner); len(changes) > 0 {
 			s.mu.Unlock()
 			return v1alpha1.Changes{Cursor: cursor, Changes: changes}, nil
 		}

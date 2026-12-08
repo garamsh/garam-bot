@@ -54,7 +54,7 @@ The internet reaches only a Bot that declares `permissions.egress`: the daemon r
 
 ## Log in once
 
-This gives the Bots' `claude-code` workspaces your own Claude login. Do it after `make local-images` and before the first Bot runs. Everything stays on this computer.
+This gives the Bots' `claude-code` workspaces your own Claude login. Do it after `make local-images` and before the first Bot runs. Everything stays on this computer: garam never receives, stores or relays the login, and the daemon reaches the folder only by running the harness's own login ([ADR 0058](../architecture/adr/0058-the-places-claude-login-is-signed-in-through-the-daemon-and-kept-outside-every-workspace.md)).
 
 Use a folder made for this, not your `~/.claude`. Keep it outside `/home`. It belongs to uid `65532`, the user the workspace image runs as, and nobody else on the host reads it:
 
@@ -62,7 +62,24 @@ Use a folder made for this, not your `~/.claude`. Keep it outside `/home`. It be
 sudo install -d -m 0700 -o 65532 -g 65532 /var/lib/garam-bot-login
 ```
 
-Sign in as that user with the Claude Code of the image you built. Run this in the checkout you ran `make local-images` in:
+In `/etc/garam-bot/daemon.env`, beside the `DAEMON_WORKSPACE_FLAGS` line, set:
+
+```sh
+DAEMON_EXTRA_FLAGS="--workspace-network --user-login-dir=/var/lib/garam-bot-login --login-uid=1000"
+```
+
+`--login-uid` names the uids a login is served to; it is the person's own uid, which `id -u` prints, never the daemon's account and never the `garam-connector` account's, which the daemon refuses. Repeat it for each owner. systemd reads the file literally, so write the number, not a command. `--workspace-network` is needed: without it the harness cannot reach its model. Then restart the daemon where it runs already.
+
+Sign in from the app or the CLI, which runs the harness's own long-lived-token flow in its image against a staging copy of the folder and swaps the copy in only when the run succeeds:
+
+```sh
+curl --unix-socket /run/garam-bot-daemon/api.sock -X POST \
+  http://localhost/daemon/v1alpha1/logins/claude-code/session
+```
+
+Open the `url` it answers, sign in, and paste the code back with `POST .../logins/claude-code/session/code`. `GET .../logins/claude-code` then answers `loggedIn`. The daemon checks the folder itself at its start, after each session and at least every 15 minutes.
+
+A headless install signs in by hand instead, with the Claude Code of the image you built. Run this in the checkout you ran `make local-images` in:
 
 ```sh
 sudo docker run --rm -it --user 65532:65532 \
@@ -73,17 +90,10 @@ sudo docker run --rm -it --user 65532:65532 \
 
 Open the address it prints, sign in, and paste the code back. The same command ending in `auth status` shows whether the folder is signed in.
 
-In `/etc/garam-bot/daemon.env`, beside the `DAEMON_WORKSPACE_FLAGS` line, set:
-
-```sh
-DAEMON_EXTRA_FLAGS="--workspace-network --user-login-dir=/var/lib/garam-bot-login"
-```
-
-`--workspace-network` is needed: without it the harness cannot reach its model. Then restart the daemon where it runs already.
-
 Know what this grants:
 
 - Every `claude-code` Bot on this computer can read the login and use your account.
+- A Bot whose login is not signed in is reported `Available` `False` with the reason `WaitingForGateway`, so the app asks you to sign in before it takes a task.
 - A workspace made before the setting holds no login. Remove its containers and volumes, named `garam-<place>-gb-...`, so that it is made again.
 - Removing the flag and restarting the daemon stops the workspaces that hold the login. To end the login itself, run the command above ending in `auth logout`.
 

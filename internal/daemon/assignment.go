@@ -17,10 +17,12 @@ import (
 	hosting "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
 )
 
-// The reasons the daemon writes for a Bot its host does not report on (DMN-2).
+// The reasons the daemon writes for a Bot its host does not report on (DMN-2), and the one it writes
+// for a Bot whose model source, the place's login, is not signed in (STA-2, garam-bot#1449).
 const (
-	reasonStarting     = "Starting"
-	reasonUnresponsive = "Unresponsive"
+	reasonStarting          = "Starting"
+	reasonUnresponsive      = "Unresponsive"
+	reasonWaitingForGateway = "WaitingForGateway"
 )
 
 // stop is how far a Bot's stop has come; a Bot with none is not stopped.
@@ -241,6 +243,8 @@ func (s *service) availableLocked(bot *declaration.Bot) metav1.Condition {
 		if s.hostReason != "" {
 			condition.Reason, condition.Message = s.hostReason, s.host.Message
 		}
+	case s.loginBlocksLocked(bot):
+		condition.Reason, condition.Message = reasonWaitingForGateway, "the place's login for this harness is not signed in"
 	case !reported:
 	default:
 		if latest.body.ObservedGeneration > 0 {

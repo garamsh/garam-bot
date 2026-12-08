@@ -112,7 +112,7 @@ func TestARunningDaemonAdmitsAndRevokesARunningClient(t *testing.T) {
 	done := make(chan error, 1)
 	go p.admission.Run(ctx)
 	go func() {
-		done <- daemon.Serve(ctx, p.listener, daemon.NewHandler(f.start(t), p.admission.UIDs, f.opts.Logger))
+		done <- daemon.Serve(ctx, p.listener, daemon.NewHandler(f.start(t), p.admission.UIDs, nil, f.opts.Logger))
 	}()
 	t.Cleanup(func() {
 		cancel()

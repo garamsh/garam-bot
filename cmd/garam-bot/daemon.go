@@ -16,6 +16,7 @@ import (
 
 	"github.com/garamsh/garam-bot/api/daemon/v1alpha1"
 	"github.com/garamsh/garam-bot/internal/daemon"
+	"github.com/garamsh/garam-bot/internal/daemon/loginrun"
 	"github.com/garamsh/garam-bot/pkg/containerworkspace"
 )
 
@@ -35,6 +36,8 @@ type daemonConfig struct {
 	workspaceNetwork bool
 	// The host folder holding the user's login, empty where no workspace gets one (ADR 0056).
 	userLoginDir string
+	// The uids the place names as its login's (T-5); none, no peer reaches a login.
+	loginUIDs []int
 }
 
 // loginHarness is the one harness whose workspaces get the user's login folder, which holds a
@@ -73,6 +76,7 @@ func newDaemonCommand() *cobra.Command {
 
 	flags.BoolVar(&cfg.workspaceNetwork, "workspace-network", false, "give each workspace made from then on the public IPv4 internet, and no private, link-local or host address; off, a workspace has no network")
 	flags.StringVar(&cfg.userLoginDir, "user-login-dir", "", "a folder of the engine's host holding the user's own Claude login, mounted read and write into each claude-code workspace made from then on; only at a pc, and the daemon does not read it")
+	flags.IntSliceVar(&cfg.loginUIDs, "login-uid", nil, "a uid the place names as its login's, repeated for each (T-5); a login is served to these uids alone, and the connector's own uid is refused")
 
 	return command
 }
@@ -196,6 +200,23 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	if cfg.containerHost != "" && cfg.helperImage != "" && len(cfg.workspaceImages) > 0 {
 		cfg.options.WorkspaceProviderName = containerProvider
 	}
+	// A login is the place owner's, and the connector that reaches everything else is refused it
+	// (T-5, CLI-11).
+	if err := daemon.RefuseConnectorLoginOwner(cfg.loginUIDs); err != nil {
+		return err
+	}
+	cfg.options.LoginOwners = cfg.loginUIDs
+	if cfg.userLoginDir != "" {
+		runner, err := loginrun.New(loginrun.Config{
+			Harness: loginHarness, Image: cfg.workspaceImages[loginHarness],
+			Store: cfg.userLoginDir, StateDir: cfg.options.StateDir, EngineHost: cfg.containerHost,
+			Logger: cfg.options.Logger,
+		})
+		if err != nil {
+			return err
+		}
+		cfg.options.LoginHarnesses = []daemon.LoginHarness{runner}
+	}
 	svc, err := daemon.NewService(cfg.options)
 	if err != nil {
 		return fmt.Errorf("start the place: %w", err)
@@ -253,5 +274,5 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 	// Read before the first request, so that a restart admits as the directory does.
 	admission.Refresh()
 	go admission.Run(ctx)
-	return daemon.Serve(ctx, listener, daemon.NewHandler(svc, admission.UIDs, cfg.options.Logger))
+	return daemon.Serve(ctx, listener, daemon.NewHandler(svc, admission.UIDs, cfg.loginUIDs, cfg.options.Logger))
 }
