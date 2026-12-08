@@ -50,10 +50,15 @@ const (
 	changesGet = "GET " + v1alpha1.Prefix + "/changes"
 )
 
-// entryJSON is an entry of the Bot name.
+// entryJSON is an entry of the Bot name, reaching its model with the place's login.
 func entryJSON(name string) string {
+	return entryAuthKindJSON(name, v1alpha1.AuthKindSubscription)
+}
+
+// entryAuthKindJSON is an entry of the Bot name with the auth kind kind (OBJ-9).
+func entryAuthKindJSON(name, kind string) string {
 	return `{"object":{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":"` + name +
-		`","namespace":"default","generation":1},"spec":{"persona":{"role":"Game Lead"},"agent":{"harness":"claude-code"}}},"origin":"api","owner":"cluster","revision":"1"}`
+		`","namespace":"default","generation":1},"spec":{"persona":{"role":"Game Lead"},"agent":{"harness":"claude-code"}}},"origin":"api","owner":"cluster","revision":"1","authKind":"` + kind + `"}`
 }
 
 // stateJSON is a state of the place holding one Bot, at cursor.

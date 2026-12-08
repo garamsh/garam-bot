@@ -264,3 +264,52 @@ func loginsRestartDropsTheSession(t *testing.T, harness string) {
 	// Control: a session starts after the restart.
 	assert.Equal(t, v1alpha1.SessionWaitingForCode, startSession(t, harness).State)
 }
+
+// loginsAreTheOwnersAlone holds T-5: an admitted peer that is not the place owner reaches no login
+// route and sees no login in its state or its watch, and the owner's account reaches both.
+func loginsAreTheOwnersAlone(t *testing.T, harness string) {
+	var controller struct {
+		Socket string `json:"socket"`
+	}
+	require.NoError(t, json.Unmarshal(run(t, "controller-socket"), &controller))
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/logins"},
+		{http.MethodGet, "/logins/" + harness},
+		{http.MethodPost, "/logins/" + harness + "/session"},
+		{http.MethodPost, "/logins/" + harness + "/session/code"},
+	} {
+		got := do(t, controller.Socket, route.method, v1alpha1.Prefix+route.path, nil)
+		assert.Equal(t, http.StatusForbidden, got.status, "T-5: %s %s: %s", route.method, route.path, got.raw)
+		assert.Equal(t, v1alpha1.ErrLoginForbidden, got.code, "T-5: %s", route.path)
+	}
+	got := do(t, controller.Socket, http.MethodGet, v1alpha1.Prefix+"/state", nil)
+	require.Equal(t, http.StatusOK, got.status, got.raw)
+	var state v1alpha1.State
+	got.unmarshal(t, &state)
+	assert.Empty(t, state.Logins, "a non-owner's state carries no login (T-5)")
+	run(t, "login", "check", harness, v1alpha1.LoginLoggedIn)
+	changed := do(t, controller.Socket, http.MethodGet, v1alpha1.Prefix+"/changes?wait=0&after="+state.Cursor, nil)
+	require.Equal(t, http.StatusOK, changed.status, changed.raw)
+	var changes v1alpha1.Changes
+	changed.unmarshal(t, &changes)
+	_, count := changeOf(changes, v1alpha1.ChangeLogin, harness)
+	assert.Zero(t, count, "a non-owner's changes carry no login (T-5)")
+	// Control: the place owner's account reaches the same login and holds it in its state.
+	assert.Equal(t, http.StatusOK, api(t, http.MethodGet, "/logins/"+harness, nil).status)
+	assert.NotEmpty(t, stateOf(t).Logins, "the owner's state carries the login (T-5)")
+}
+
+// objectsReportTheAuthKind holds OBJ-9: the place reports how each Bot reaches its model.
+func objectsReportTheAuthKind(t *testing.T, _ string) {
+	name := unique("mira")
+	assert.Equal(t, v1alpha1.AuthKindSubscription, putBot(t, name, "").AuthKind,
+		"a Bot of a harness the place keeps a login for uses the login (OBJ-9)")
+	other := unique("mira")
+	got := api(t, http.MethodPut, "/objects/Bot/"+other, botHarness(other, "", "Game Lead", "codex"))
+	require.Equal(t, http.StatusCreated, got.status, got.raw)
+	var entry v1alpha1.Entry
+	got.unmarshal(t, &entry)
+	assert.Equal(t, v1alpha1.AuthKindAPIKey, entry.AuthKind,
+		"a Bot of a harness the place keeps no login for uses the gateway (OBJ-9)")
+	assert.Equal(t, v1alpha1.AuthKindAPIKey, getEntry(t, "Bot", other).AuthKind, "a read answers it too (OBJ-9)")
+}

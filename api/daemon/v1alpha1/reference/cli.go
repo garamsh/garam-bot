@@ -34,6 +34,7 @@ const usage = `usage: daemon-reference --dir DIR <subcommand> [arguments]
   login url HARNESS URL
   login code HARNESS
   denied-socket
+  controller-socket
 `
 
 // The paths under --dir that serve creates.
@@ -42,6 +43,9 @@ const (
 	SocketFile = "run/api.sock"
 	// DeniedSocketFile is a socket serving the same place to no peer at all (T-4).
 	DeniedSocketFile = "denied/api.sock"
+	// ControllerSocketFile is a socket serving the same place to an admitted peer that is not the
+	// place owner, so its login routes are refused (T-5).
+	ControllerSocketFile = "controller/api.sock"
 	// ControlFile is the socket the fixture subcommands reach the serving process at.
 	ControlFile = "control.sock"
 )
@@ -81,6 +85,12 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			err = usageError("denied-socket takes no arguments")
 		} else {
 			answer = Socket{Socket: filepath.Join(*dir, DeniedSocketFile)}
+		}
+	case "controller-socket":
+		if len(rest) > 0 {
+			err = usageError("controller-socket takes no arguments")
+		} else {
+			answer = Socket{Socket: filepath.Join(*dir, ControllerSocketFile)}
 		}
 	default:
 		err = usageError(fmt.Sprintf("unknown subcommand %q", name))
@@ -135,29 +145,29 @@ func serve(ctx context.Context, dir string, args []string, stdout, stderr io.Wri
 	if err != nil {
 		return err
 	}
-	server := New(Options{Namespace: *namespace, Admitted: []int{os.Getuid()}})
+	server := New(Options{Namespace: *namespace, Admitted: []int{os.Getuid()}, Owner: os.Getuid()})
 	var listeners []net.Listener
 	defer func() {
 		for _, l := range listeners {
 			_ = l.Close()
 		}
 	}()
-	for _, file := range []string{SocketFile, DeniedSocketFile} {
+	for _, file := range []string{SocketFile, DeniedSocketFile, ControllerSocketFile, ControlFile} {
 		l, err := v1alpha1.Listen(filepath.Join(dir, file), -1)
 		if err != nil {
 			return err
 		}
 		listeners = append(listeners, l)
 	}
-	control, err := v1alpha1.Listen(filepath.Join(dir, ControlFile), -1)
-	if err != nil {
-		return err
-	}
-	listeners = append(listeners, control)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	failed := make(chan error, 3)
-	for i, h := range []http.Handler{server.Handler(), server.handler(nil), server.control()} {
+	// The denied socket admits nobody; the controller socket admits the same peer as the API socket
+	// but not as the place owner, so its login routes are refused (T-5).
+	handlers := []http.Handler{
+		server.Handler(), server.handler(nil, -1), server.handler(server.opts.Admitted, -1), server.control(),
+	}
+	failed := make(chan error, len(handlers))
+	for i, h := range handlers {
 		go func() { failed <- Serve(ctx, listeners[i], h) }()
 	}
 	if err := json.NewEncoder(stdout).Encode(Socket{Socket: filepath.Join(dir, SocketFile)}); err != nil {

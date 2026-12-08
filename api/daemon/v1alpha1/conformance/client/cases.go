@@ -152,6 +152,24 @@ func ignoresWhatItDoesNotKnow(t *testing.T, c Client) {
 	}
 }
 
+// readsTheAuthKind holds OBJ-9 and VER-5: a client reads how each Bot reaches its model, and reads
+// an open enumeration's unknown value as unknown.
+func readsTheAuthKind(t *testing.T, c Client) {
+	s := newScene(t, c)
+	s.d.otherwise(versions, servedRelease("0.4.0"))
+	s.d.otherwise(statePath, reply{status: http.StatusOK, body: `{"place":` + placeJSON + `,"objects":[` +
+		entryAuthKindJSON("mira", v1alpha1.AuthKindSubscription) + `,` + entryAuthKindJSON("nova", "aLaterKind") +
+		`],"workspaces":[],"bindings":[],"registrations":[],"cursor":"boot.1"}`})
+	view := s.watch()
+	s.holds(view, "Bot/mira", "Bot/nova")
+	if got := view.Objects()["Bot/mira"].AuthKind; got != v1alpha1.AuthKindSubscription {
+		t.Fatalf("OBJ-9: a client reads a Bot's auth kind, not %q", got)
+	}
+	if got := view.Objects()["Bot/nova"].AuthKind; got != unknown {
+		t.Fatalf("VER-5: an unknown auth kind is read as unknown, not %q", got)
+	}
+}
+
 func rereadsStateOnExpiry(t *testing.T, c Client) {
 	s := newScene(t, c)
 	s.d.then(statePath, reply{status: http.StatusOK, body: stateJSON("first.1", "mira")}, reply{status: http.StatusOK, body: stateJSON("second.1", "nova")})

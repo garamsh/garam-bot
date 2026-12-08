@@ -83,6 +83,8 @@ type Entry struct {
 	// Stopping and Activity are a Bot's alone, since release 0.2.0.
 	Stopping bool      `json:"stopping,omitempty"`
 	Activity *Activity `json:"activity,omitempty"`
+	// AuthKind is a Bot's alone, since release 0.4.0 (OBJ-9).
+	AuthKind string `json:"authKind,omitempty"`
 }
 
 // Workspace is one workspace of the place (WS-1).

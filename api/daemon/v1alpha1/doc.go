@@ -69,6 +69,7 @@ const (
 	ErrTemporarilyUnavailable = "temporarily_unavailable"
 	ErrLoginInProgress        = "login_in_progress"
 	ErrLoginNotWaiting        = "login_not_waiting"
+	ErrLoginForbidden         = "login_forbidden"
 )
 
 // ConditionAvailable is a Bot's condition that STA-2 of interface 1 sets, and ReasonStopped the reason
@@ -125,6 +126,12 @@ const (
 	LoginMissing  = "missing"
 	LoginExpired  = "expired"
 	LoginUnknown  = "unknown"
+)
+
+// The auth kinds of a Bot (OBJ-9). The enumeration is open (VER-5).
+const (
+	AuthKindSubscription = "subscription"
+	AuthKindAPIKey       = "apiKey"
 )
 
 // The states of a login session (LOGIN-3). The enumeration is open (VER-5).

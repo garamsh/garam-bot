@@ -81,6 +81,7 @@ func Cases() []Case {
 		{Requirement: "CLI-1", Name: "a client reaches the socket the environment names and reads discovery first", run: readsDiscoveryFirst},
 		{Requirement: "CLI-1", Name: "a client reports a daemon of no release it speaks as unsupported, and one it cannot reach as unreachable", run: unsupportedIsNotUnreachable},
 		{Requirement: "CLI-2", Name: "a client ignores unknown members, reads an unknown enumeration value as unknown, and skips an unknown change type", run: ignoresWhatItDoesNotKnow},
+		{Requirement: "CLI-2", Name: "a client reads a Bot's auth kind, and an unknown one as unknown", run: readsTheAuthKind},
 		{Requirement: "CLI-3", Name: "a client whose cursor expired reads the state again and never repeats the cursor", run: rereadsStateOnExpiry},
 		{Requirement: "CLI-4", Name: "a client repeats changes at once after an answer", run: repollsAtOnce},
 		{Requirement: "CLI-4", Name: "a client whose request failed waits from 1 second, doubling to at least 30", run: waitsDoubling},

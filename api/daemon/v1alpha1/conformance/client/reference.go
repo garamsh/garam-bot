@@ -250,7 +250,7 @@ func (v *view) reset(state v1alpha1.State) {
 	objects := make(map[string]v1alpha1.Entry, len(state.Objects))
 	for _, e := range state.Objects {
 		if key, ok := keyOf(e); ok {
-			objects[key] = e
+			objects[key] = normaliseEntry(e)
 		}
 	}
 	v.mu.Lock()
@@ -275,7 +275,7 @@ func (v *view) apply(changes []v1alpha1.Change) {
 			case change.Deleted:
 				delete(v.objects, change.Key)
 			case json.Unmarshal(change.Value, &e) == nil:
-				v.objects[change.Key] = e
+				v.objects[change.Key] = normaliseEntry(e)
 			}
 		}
 	}
@@ -310,6 +310,16 @@ func normalise(p v1alpha1.Place) v1alpha1.Place {
 		p.Host.State = unknown
 	}
 	return p
+}
+
+// normaliseEntry reads an open enumeration's unknown value as unknown (VER-5).
+func normaliseEntry(e v1alpha1.Entry) v1alpha1.Entry {
+	switch e.AuthKind {
+	case "", v1alpha1.AuthKindSubscription, v1alpha1.AuthKindAPIKey:
+	default:
+		e.AuthKind = unknown
+	}
+	return e
 }
 
 // Claim claims the registration id once, and never again whatever the answer (CLI-6).
