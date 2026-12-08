@@ -86,3 +86,24 @@ func TestWorkspacesOf_StopsAnOffPlacesHoldersOnceItsEngineAnswers(t *testing.T) 
 
 	assert.Eventually(t, stopped.Load, 10*time.Second, 10*time.Millisecond)
 }
+
+func TestWorkspacesOf_LinksAProviderWithNoNetworkBesideOneWhoseNetworkIsOn(t *testing.T) {
+	cfg := daemonConfig{
+		containerHost: "unix:///engine.sock", helperImage: fixtureImage,
+		workspaceImages: map[string]string{"claude-code": fixtureImage},
+	}
+	cfg.options.Logger = slog.New(slog.DiscardHandler)
+	off, closeOff, err := workspacesOf(t.Context(), cfg, "place")
+	require.NoError(t, err)
+	assert.Nil(t, off.Isolated, "a place with no network has the one provider")
+	require.NoError(t, closeOff())
+
+	cfg.workspaceNetwork = true
+	on, closeOn, err := workspacesOf(t.Context(), cfg, "place")
+	require.NoError(t, err)
+	assert.NotNil(t, on.Isolated, "a Bot that declares no egress has its workspace from it")
+	caps, err := on.Isolated.Capabilities(t.Context())
+	require.NoError(t, err)
+	assert.False(t, caps.PublicNetwork, "the provider beside the one whose network is on has no network")
+	assert.NoError(t, closeOn())
+}

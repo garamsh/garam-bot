@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -52,14 +53,20 @@ func (p *onePlace) Resolve(subject string) (AccessSession, error) {
 	return AccessSession{Pin: subject, Place: p, Assigned: func(string) (string, bool) { return p.uid, p.uid != "" }}, nil
 }
 
-func (p *onePlace) AccessBot(string) (AccessBot, bool, error) {
+func (p *onePlace) AccessBot(name string) (AccessBot, bool, error) {
+	if p.Service != nil {
+		return p.Service.AccessBot(name)
+	}
 	return AccessBot{
 		UID: p.uid, Harness: "claude-code",
 		Attachments: []declaration.WorkspaceAttachment{{Name: "main", Template: &declaration.WorkspaceTemplate{Class: "standard", Lifetime: declaration.LifetimeBot}}},
 	}, p.uid != "", nil
 }
 
-func (p *onePlace) WorkspaceClass(string) (declaration.WorkspaceClassSpec, bool) {
+func (p *onePlace) WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool) {
+	if p.Service != nil {
+		return p.Service.WorkspaceClass(name)
+	}
 	one := resource.MustParse("1Gi")
 	return declaration.WorkspaceClassSpec{Provider: "container", Resources: declaration.WorkspaceResources{
 		CPU: resource.MustParse("1"), Memory: one, Disk: one,
@@ -223,4 +230,79 @@ func TestAccessServer_ClosesOnlyTheDialsOfAWorkspaceTheProviderSaysStopped(t *te
 		left = append(left, d.workspace)
 	}
 	assert.ElementsMatch(t, []workspace.Name{"unread", "stalled", "running"}, left)
+}
+
+// placeOwnedAccess is a server of a place whose network is on, with the place's Bot "ada" put through
+// the real service, declaring egress where egress is set. public is the provider that has the
+// network, and isolated the one beside it that has none.
+func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePlace, public, isolated workspace.Provider, svc Service) {
+	t.Helper()
+	s, place, _ = newTestAccess(t, &bytes.Buffer{})
+	public = workspacefake.New(workspace.Capabilities{Labels: true, PublicNetwork: true})
+	isolated = workspacefake.New(workspace.Capabilities{Labels: true})
+	s.workspace.Provider = routed{public: public, isolated: isolated}
+	s.workspace.Isolated = isolated
+	dir := t.TempDir()
+	svc, err := NewService(Options{
+		StateDir: filepath.Join(dir, "state"), DeclarationsDir: filepath.Join(dir, "declarations"),
+		BindingsDir: filepath.Join(dir, "bindings"), WorkspaceNetwork: true,
+	})
+	require.NoError(t, err)
+	place.Service = svc
+	_, _, err = svc.PutObject(v1alpha1.KindWorkspaceClass, "standard", []byte(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"WorkspaceClass",`+
+		`"metadata":{"name":"standard"},"spec":{"provider":"container","resources":{"cpu":"1","memory":"1Gi","disk":"1Gi"}}}`), Precondition{})
+	require.NoError(t, err)
+	putAda(t, svc, egress)
+	held, ok, err := svc.AccessBot("ada")
+	require.NoError(t, err)
+	require.True(t, ok)
+	place.uid = held.UID
+	return s, place, public, isolated, svc
+}
+
+func putAda(t *testing.T, svc Service, egress bool) {
+	t.Helper()
+	permissions := ""
+	if egress {
+		permissions = `,"permissions":{"egress":[{"host":"example.com"}]}`
+	}
+	_, _, err := svc.PutObject(v1alpha1.KindBot, "ada", []byte(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":"ada"},`+
+		`"spec":{"persona":{"role":"Helper"},"agent":{"harness":"claude-code"},`+
+		`"workspaces":[{"name":"main","template":{"class":"standard","lifetime":"Bot"}}]`+permissions+`}}`), Precondition{})
+	require.NoError(t, err)
+}
+
+func madeBy(t *testing.T, provider workspace.Provider) int {
+	t.Helper()
+	made, err := provider.List(t.Context())
+	require.NoError(t, err)
+	return len(made)
+}
+
+// A Bot that declares no permissions.egress has no network where the place's is on, and one that
+// declares it has the place's: the workspace is the intersection of what the Bot and the place give.
+func TestAccessServer_GivesTheNetworkOfAPlaceOnlyToABotThatDeclaresEgress(t *testing.T) {
+	for name, declares := range map[string]bool{"declares no egress": false, "declares egress": true} {
+		t.Run(name, func(t *testing.T) {
+			s, place, public, isolated, _ := placeOwnedAccess(t, declares)
+			status, code := acquire(t, s, place, newKey(t))
+			require.Equal(t, http.StatusOK, status, "refused with %q", code)
+			assert.Equal(t, map[bool]int{true: 1, false: 0}[declares], madeBy(t, public), "the provider whose network is on")
+			assert.Equal(t, map[bool]int{true: 0, false: 1}[declares], madeBy(t, isolated), "the provider whose network is off")
+		})
+	}
+}
+
+func TestAccessServer_MakesAgainTheWorkspaceOfABotWhoseEgressDeclarationChanged(t *testing.T) {
+	s, place, public, isolated, svc := placeOwnedAccess(t, true)
+	key := newKey(t)
+	status, _ := acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, 1, madeBy(t, public))
+
+	putAda(t, svc, false)
+	status, _ = acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status)
+	assert.Zero(t, madeBy(t, public), "the workspace that had the network is gone")
+	assert.Equal(t, 1, madeBy(t, isolated))
 }

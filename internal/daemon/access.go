@@ -89,12 +89,18 @@ func (h hostWorkspaces) Resolve(subject string) (AccessSession, error) {
 	return AccessSession{Pin: subject, Assigned: assigned, Place: h.svc}, nil
 }
 
-// WorkspaceProvider is the one workspace provider the daemon links, as a WorkspaceClass names it, and
-// the image it runs each harness's workspaces from (WS-1).
+// WorkspaceProvider is the workspace provider the daemon links, as a WorkspaceClass names it, the
+// image it runs each harness's workspaces from (WS-1), and the no-network provider beside it where
+// the place's network is on.
 type WorkspaceProvider struct {
 	Name     string
 	Provider workspace.Provider
 	Images   map[string]string
+	// Isolated is the provider, made beside Provider, whose workspaces have no network. It is set
+	// where Provider's place has its network on, and a Bot that declares no permissions.egress has
+	// its workspace from it, so that the place's network reaches a Bot only where the Bot declares
+	// egress. Nil, every Bot's workspace is Provider's.
+	Isolated workspace.Provider
 }
 
 // AccessOptions configure interface 7's server.
@@ -209,6 +215,9 @@ func NewAccessServer(opts AccessOptions) (AccessServer, error) {
 		places: opts.Places, workspace: opts.Workspaces, log: opts.Logger, now: opts.Now, auth: auth,
 		dials: newDials(opts.MaxDials, opts.Now), botLimits: map[string]*rate.Limiter{},
 		seen: map[seenCaller]bool{}, providerTimeout: providerTimeout,
+	}
+	if s.workspace.Isolated != nil {
+		s.workspace.Provider = routed{public: s.workspace.Provider, isolated: s.workspace.Isolated}
 	}
 	mux := http.NewServeMux()
 	ws := access.WorkspacesPath + "{attachment}"

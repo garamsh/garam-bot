@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -118,6 +119,10 @@ func loginImageOf(cfg daemonConfig, set int) (string, error) {
 	return image, nil
 }
 
+// containerProvider is the name of the one workspace provider the daemon links, as a WorkspaceClass
+// names it.
+const containerProvider = "container"
+
 // workspacesOf links the container provider cfg's flags name for the place, nil where they name none.
 // It cuts off, until closed, what the provider holds of a network or login folder the place has
 // turned off.
@@ -142,28 +147,55 @@ func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.
 	default:
 		return nil, nil, errors.New("--container-host, --workspace-helper-image and --workspace-image are set together")
 	}
-	provider, err := containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: cfg.workspaceNetwork, LoginDir: cfg.userLoginDir, LoginImage: loginImage})
+	link := func(place string, network bool) (*containerworkspace.Provider, error) {
+		return containerworkspace.New(containerworkspace.Config{Host: cfg.containerHost, Place: place, HelperImage: cfg.helperImage, PublicNetwork: network, LoginDir: cfg.userLoginDir, LoginImage: loginImage})
+	}
+	provider, err := link(place, cfg.workspaceNetwork)
 	if err != nil {
 		return nil, nil, fmt.Errorf("link the container provider: %w", err)
 	}
+	linked := []*containerworkspace.Provider{provider}
+	workspaces := &daemon.WorkspaceProvider{Name: containerProvider, Provider: provider, Images: cfg.workspaceImages}
+	// With the network on, a Bot that declares no permissions.egress has its workspace from a provider
+	// beside the first whose network is off: the engine takes the network off a workspace of the
+	// place alone, and the place's network reaches a Bot only where it declares egress.
+	if cfg.workspaceNetwork {
+		isolated, err := link(place+isolatedPlaceSuffix, false)
+		if err != nil {
+			return nil, nil, errors.Join(fmt.Errorf("link the container provider with no network: %w", err), provider.Close())
+		}
+		linked = append(linked, isolated)
+		workspaces.Isolated = isolated
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		cutOff(ctx, provider, cfg.options.Logger)
-	}()
+	var done sync.WaitGroup
+	for _, p := range linked {
+		done.Go(func() { cutOff(ctx, p, cfg.options.Logger) })
+	}
 	closeProvider := func() error {
 		cancel()
-		<-done
-		return provider.Close()
+		done.Wait()
+		var errs []error
+		for _, p := range linked {
+			errs = append(errs, p.Close())
+		}
+		return errors.Join(errs...)
 	}
-	return &daemon.WorkspaceProvider{Name: "container", Provider: provider, Images: cfg.workspaceImages}, closeProvider, nil
+	return workspaces, closeProvider, nil
 }
+
+// isolatedPlaceSuffix names the place of the provider whose network is off, apart from the place's.
+const isolatedPlaceSuffix = "-isolated"
 
 // runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
 // made, so that a client never reaches a socket whose place is not read yet. It returns once the host
 // child has ended too.
 func runDaemon(ctx context.Context, cfg daemonConfig) error {
+	cfg.options.WorkspaceNetwork = cfg.workspaceNetwork
+	cfg.options.WorkspaceImages = cfg.workspaceImages
+	if cfg.containerHost != "" && cfg.helperImage != "" && len(cfg.workspaceImages) > 0 {
+		cfg.options.WorkspaceProviderName = containerProvider
+	}
 	svc, err := daemon.NewService(cfg.options)
 	if err != nil {
 		return fmt.Errorf("start the place: %w", err)
