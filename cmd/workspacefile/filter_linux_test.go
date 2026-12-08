@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -18,10 +19,16 @@ import (
 // filterChild marks the process that runs in a user and network namespace of its own.
 const filterChild = "WORKSPACEFILE_FILTER_CHILD"
 
+// filterNoCapability is the exit status the child reports when the kernel refuses the filter:
+// the namespace was created, but the host withholds CAP_NET_ADMIN inside it. The parent turns
+// that into a skip, because nftables cannot be installed on such a host at all.
+const filterNoCapability = 3
+
 // TestInstallFilter_TheTableReadBackRefusesIPv6AndEveryPrefix installs the filter in a network
 // namespace of this test's own and reads the kernel's rules back. It needs a host that permits
 // unprivileged user namespaces; it skips where one does not, unless the run set
-// GARAM_BOT_REQUIRE_USERNS, as CI does.
+// GARAM_BOT_REQUIRE_USERNS, as CI does. It skips too where the host permits the namespace but
+// withholds CAP_NET_ADMIN inside it, which Ubuntu 24.04 does.
 func TestInstallFilter_TheTableReadBackRefusesIPv6AndEveryPrefix(t *testing.T) {
 	if os.Getenv(filterChild) != "" {
 		readBackFilter(t)
@@ -41,12 +48,22 @@ func TestInstallFilter_TheTableReadBackRefusesIPv6AndEveryPrefix(t *testing.T) {
 		}
 		t.Skipf("this host refuses an unprivileged user and network namespace: %v", err)
 	}
-	require.NoError(t, child.Wait(), "the child's own output says which rule is missing")
+	err := child.Wait()
+	var exited *exec.ExitError
+	if errors.As(err, &exited) && exited.ExitCode() == filterNoCapability {
+		t.Skip("this host permits an unprivileged user and network namespace but withholds CAP_NET_ADMIN inside it, so the kernel refuses the nftables filter: Ubuntu 24.04's AppArmor unprivileged_userns profile does")
+	}
+	require.NoError(t, err, "the child's own output says which rule is missing")
 }
 
 func readBackFilter(t *testing.T) {
 	prefixes := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("203.0.113.7/32")}
-	require.NoError(t, installFilter(blockTable, prefixes))
+	if err := installFilter(blockTable, prefixes); err != nil {
+		if errors.Is(err, unix.EPERM) {
+			os.Exit(filterNoCapability)
+		}
+		require.NoError(t, err)
+	}
 
 	conn, err := nftables.New()
 	require.NoError(t, err)
