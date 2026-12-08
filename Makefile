@@ -649,11 +649,11 @@ generate:
 hooks:
 	@lefthook install
 
-# The .deb and .rpm of `garam-bot daemon` (packaging/nfpm.yaml), built into
-# dist/packages/ and uploaded nowhere (docs/operations/daemon-linux.md). The
-# version counts the commits behind HEAD, so a later build upgrades an earlier
-# one. The PM moves the nfpm pin and the two test images' digests; nothing
-# proposes their bumps.
+# The .deb, .rpm and Arch package of `garam-bot daemon` (packaging/nfpm.yaml),
+# built into dist/packages/ and uploaded nowhere
+# (docs/operations/daemon-linux.md). The version counts the commits behind HEAD,
+# so a later build upgrades an earlier one. The PM moves the nfpm pin and the
+# three test images' digests; nothing proposes their bumps.
 PACKAGE_VERSION ?= 0.0.0+$(shell git rev-list --count HEAD).$(shell git rev-parse --short=12 HEAD)
 PACKAGE_DIR = dist/packages
 NFPM = go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
@@ -662,19 +662,21 @@ packages:
 	rm -rf $(PACKAGE_DIR)
 	mkdir -p $(PACKAGE_DIR)
 	CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath -ldflags="-s -w" -o $(PACKAGE_DIR)/garam-bot ./cmd/garam-bot
-	@arch=$$(go env GOARCH) && for format in deb rpm; do \
+	@arch=$$(go env GOARCH) && for format in deb rpm archlinux; do \
 		VERSION='$(PACKAGE_VERSION)' ARCH=$$arch $(NFPM) package --config packaging/nfpm.yaml --packager $$format --target $(PACKAGE_DIR)/ || exit $$?; \
 	done
-	@ls -l $(PACKAGE_DIR)/*.deb $(PACKAGE_DIR)/*.rpm
+	@ls -l $(PACKAGE_DIR)/*.deb $(PACKAGE_DIR)/*.rpm $(PACKAGE_DIR)/*.pkg.tar.zst
 
 # Installs each package in a container booted with systemd and runs
 # packaging/test/install.sh there. The container is privileged, which systemd
-# needs, and is removed afterwards. It is not part of `make ci`: it pulls two
+# needs, and is removed afterwards. It is not part of `make ci`: it pulls three
 # images and their packages.
 DEBIAN_TEST_IMAGE = debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 FEDORA_TEST_IMAGE = fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+ARCH_TEST_IMAGE = archlinux:base@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
 DEBIAN_TEST_SETUP = apt-get update -q && apt-get install -y -q --no-install-recommends systemd curl dbus pkexec polkitd && exec /lib/systemd/systemd
 FEDORA_TEST_SETUP = dnf install -y -q systemd curl util-linux polkit && exec /usr/lib/systemd/systemd
+ARCH_TEST_SETUP = pacman -Syu --noconfirm --needed curl polkit && exec /usr/lib/systemd/systemd
 
 # install_test <image> <setup> <package suffix>
 install_test = set -e; \
@@ -693,6 +695,7 @@ install_test = set -e; \
 test-packages: packages
 	@$(call install_test,$(DEBIAN_TEST_IMAGE),$(DEBIAN_TEST_SETUP),deb)
 	@$(call install_test,$(FEDORA_TEST_IMAGE),$(FEDORA_TEST_SETUP),rpm)
+	@$(call install_test,$(ARCH_TEST_IMAGE),$(ARCH_TEST_SETUP),pkg.tar.zst)
 
 # Builds the images on this machine's engine (build-images) and prints the line
 # of /etc/garam-bot/daemon.env that names them. Both are named by digest, as
