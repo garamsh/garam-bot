@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -265,13 +266,18 @@ func loginsRestartDropsTheSession(t *testing.T, harness string) {
 	assert.Equal(t, v1alpha1.SessionWaitingForCode, startSession(t, harness).State)
 }
 
-// loginsAreTheOwnersAlone holds T-5: an admitted peer that is not the place owner reaches no login
-// route and sees no login in its state or its watch, and the owner's account reaches both.
+// loginsAreTheOwnersAlone holds T-5: the place names the uids its login is for, and an admitted peer
+// that is not one of them reaches no login route and sees no login in its state or its watch, while
+// an owner uid does. The controller socket names a uid other than the daemon's own account, so the
+// daemon's account is the peer that is refused: a login does not key on the account the daemon runs as.
 func loginsAreTheOwnersAlone(t *testing.T, harness string) {
 	var controller struct {
 		Socket string `json:"socket"`
+		Owner  int    `json:"owner"`
 	}
 	require.NoError(t, json.Unmarshal(run(t, "controller-socket"), &controller))
+	assert.NotEqual(t, os.Getuid(), controller.Owner,
+		"the place names an owner uid other than the daemon's own account (T-5)")
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/logins"},
 		{http.MethodGet, "/logins/" + harness},

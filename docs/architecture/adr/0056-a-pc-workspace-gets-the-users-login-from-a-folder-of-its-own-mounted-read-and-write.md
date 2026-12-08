@@ -14,7 +14,7 @@ At a PC, interface 2's `model.userLogin` has the harness use the user's own logi
 - mounts the folder at `/claude-login`, **read and write**, and has `CLAUDE_CONFIG_DIR` name it. A login that refreshes rewrites its credentials file, so a read-only folder would stop working when the first token expired. ADR 0058 replaces this mount with a read-only one: the official long-lived token it signs in with has no refresh token, so nothing has to be written back.
 - has `HOME` at `/workspace/.home`, on its data volume, so what the harness writes under its home outlives the container.
 
-The folder is given to the user the workspace image runs as, `65532`, and signed in once: through interface 12's login session, which the daemon runs against it (ADR 0058), or by hand ([daemon-linux.md](../../operations/daemon-linux.md)). The engine does the mount, so the daemon's account reads neither the folder nor its path, and the engine refuses a folder that does not exist. The daemon takes the flag at a PC alone.
+The folder is given to the user the workspace image runs as, `65532`, and signed in once: through interface 12's login session, which the daemon runs against it (ADR 0058), or by hand ([daemon-linux.md](../../operations/daemon-linux.md)). The engine does the mount, so the daemon's account reaches the folder only through the login runs of ADR 0058, and the engine refuses a folder that does not exist. The daemon takes the flag at a PC alone.
 
 A workspace made while the flag was unset, or before it, holds no login. One whose folder the flag no longer names is stopped when the daemon starts and is refused with `ErrConflict`, because an engine takes no mount from a container.
 

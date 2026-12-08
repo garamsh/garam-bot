@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 
 const usage = `usage: daemon-reference --dir DIR <subcommand> [arguments]
 
-  serve [--namespace NAMESPACE]
+  serve [--namespace NAMESPACE] [--login-uid UID]
   file-object FILE
   file-binding FILE
   workspace put FILE
@@ -43,12 +44,16 @@ const (
 	SocketFile = "run/api.sock"
 	// DeniedSocketFile is a socket serving the same place to no peer at all (T-4).
 	DeniedSocketFile = "denied/api.sock"
-	// ControllerSocketFile is a socket serving the same place to an admitted peer that is not the
-	// place owner, so its login routes are refused (T-5).
+	// ControllerSocketFile is a socket serving the same place to an admitted peer that is not a uid
+	// the place names as its login's, so its login routes are refused (T-5).
 	ControllerSocketFile = "controller/api.sock"
 	// ControlFile is the socket the fixture subcommands reach the serving process at.
 	ControlFile = "control.sock"
 )
+
+// controllerOwner is the uid the controller socket names as the place's owner: not the daemon's own,
+// so the daemon's account is refused a login (T-5).
+func controllerOwner() int { return os.Getuid() + 1 }
 
 // Main runs one subcommand: serve, or a fixture subcommand printing its answer as JSON. It answers the
 // process's exit status.
@@ -90,7 +95,7 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if len(rest) > 0 {
 			err = usageError("controller-socket takes no arguments")
 		} else {
-			answer = Socket{Socket: filepath.Join(*dir, ControllerSocketFile)}
+			answer = Socket{Socket: filepath.Join(*dir, ControllerSocketFile), Owner: controllerOwner()}
 		}
 	default:
 		err = usageError(fmt.Sprintf("unknown subcommand %q", name))
@@ -114,9 +119,25 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
-// Socket is serve's ready line, and the denied-socket subcommand's answer.
+// Socket is serve's ready line, and the denied-socket and controller-socket subcommands' answer. Owner
+// is the uid the controller socket names as the place's owner, and absent elsewhere.
 type Socket struct {
 	Socket string `json:"socket"`
+	Owner  int    `json:"owner,omitempty"`
+}
+
+// uids is a repeatable --login-uid: the uids a place names as its login's (T-5).
+type uids []int
+
+func (u *uids) String() string { return fmt.Sprint(*u) }
+
+func (u *uids) Set(value string) error {
+	uid, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("%q is not a uid", value)
+	}
+	*u = append(*u, uid)
+	return nil
 }
 
 // Done is the answer of a fixture subcommand that changes the place.
@@ -138,14 +159,18 @@ func serve(ctx context.Context, dir string, args []string, stdout, stderr io.Wri
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	namespace := flags.String("namespace", "default", "the one namespace the place holds")
+	login := &uids{}
+	flags.Var(login, "login-uid", "a uid the place names as its login's (T-5); repeatable")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return usageError("serve takes only --namespace")
+		return usageError("serve takes only --namespace and --login-uid")
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	server := New(Options{Namespace: *namespace, Admitted: []int{os.Getuid()}, Owner: os.Getuid()})
+	// The uids the place names as its login's (T-5). A place that names none keeps no login, whatever
+	// account the daemon runs as; the conformance fixture names the person's uid.
+	server := New(Options{Namespace: *namespace, Admitted: []int{os.Getuid()}, Owners: []int(*login)})
 	var listeners []net.Listener
 	defer func() {
 		for _, l := range listeners {
@@ -162,9 +187,9 @@ func serve(ctx context.Context, dir string, args []string, stdout, stderr io.Wri
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The denied socket admits nobody; the controller socket admits the same peer as the API socket
-	// but not as the place owner, so its login routes are refused (T-5).
+	// but names another uid as the place's owner, so the daemon's account is refused its login (T-5).
 	handlers := []http.Handler{
-		server.Handler(), server.handler(nil, -1), server.handler(server.opts.Admitted, -1), server.control(),
+		server.Handler(), server.handler(nil, nil), server.handler(server.opts.Admitted, []int{controllerOwner()}), server.control(),
 	}
 	failed := make(chan error, len(handlers))
 	for i, h := range handlers {

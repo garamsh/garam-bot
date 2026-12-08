@@ -104,7 +104,7 @@ The running daemon admits them, or takes it back, within about a second: no rest
 sudo garam-bot admit --revoke "$USER"
 ```
 
-An admitted person can do everything the daemon's API does ([interface 12](../../api/daemon/v1alpha1/README.md) T-5).
+An admitted person can do everything the daemon's API does, but sign a login in: a login is the place owner's, and the daemon serves it to the owner uids its configuration names, not to every admitted uid ([interface 12](../../api/daemon/v1alpha1/README.md) T-5).
 
 The command writes or removes the file `/etc/garam-bot/admit.d/<uid>`, whose content is not read. The daemon takes only names that are a uid in decimal, 500 at most, and nobody unless the directory and `/etc/garam-bot` are directories, not links, owned by root or `garam-bot`, that neither group nor others may write. The command refuses uid 0, and a uid no local account has unless `--force` is given, which an account known only to a directory service needs. It lets each such uid reach the socket by a POSIX ACL entry, which `getfacl /run/garam-bot-daemon/api.sock` shows (ADR 0057).
 

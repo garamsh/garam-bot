@@ -27,7 +27,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `login url HARNESS URL` | Has the harness's next login print `URL` as its address (LOGIN-5). | `done` |
 | `login code HARNESS` | Names the code the harness takes for its session waiting for one, as the person would read it from the address. | `code` |
 | `denied-socket` | Names a socket serving the same place that admits no peer at all (T-4). | `socket` |
-| `controller-socket` | Names a socket serving the same place to an admitted peer that is not the place owner, so its login routes are refused (T-5). | `socket` |
+| `controller-socket` | Names a socket serving the same place to an admitted peer that is not a uid the place names as its login's, and the uid it does name, so its login routes are refused (T-5). | `socket`, `owner` |
 
 ## Server suite
 
@@ -84,7 +84,7 @@ Each subcommand exits 0 and prints its answer as one JSON object, or exits non-z
 | `server/logins/never-answers-the-code` | LOGIN-7, in every answer and the watch |
 | `server/logins/answers-an-https-url-alone` | LOGIN-5: `http`, `file`, an `https` URL with no host, one past 4096 bytes |
 | `server/logins/a-restart-drops-the-session-and-keeps-the-login` | LOGIN-9 |
-| `server/logins/are-the-place-owners-alone` | T-5: a non-owner peer's login routes refused, its state and its watch carrying no login |
+| `server/logins/are-the-place-owners-alone` | T-5: the place names its login uids, a peer that is not one of them is refused, and its state and its watch carry no login |
 | `server/objects/report-each-bots-auth-kind` | OBJ-9 |
 
 The `server/activity/` tests and the `server/stop/` tests of release 0.2.0 skip against a daemon whose discovery names 0.1. The `server/logins/` tests skip against a daemon whose discovery names a release before 0.4, or whose place keeps no login, and run on the first login it lists.
@@ -93,7 +93,7 @@ Every test that refuses carries its control, the same call that is answered, in 
 
 What the suite does not hold, and why:
 
-- T-1 and T-2 name how the daemon is started and what it serves on which socket, which a suite at one socket does not see. T-5's login-to-owner rule is held by `server/logins/are-the-place-owners-alone`, through the fixture's `controller-socket`. The client suite holds T-2's environment variable.
+- T-1 and T-2 name how the daemon is started and what it serves on which socket, which a suite at one socket does not see. T-5's login-to-owner rule is held by `server/logins/are-the-place-owners-alone`, through the fixture's `controller-socket`, which names an owner uid other than the daemon's own account. The client suite holds T-2's environment variable.
 - STOP-3's removal from the host child's assignment, DMN-2 and DMN-3, and DMN-1's `observedGeneration` on the conditions they write, need a host child; neither daemon runs one yet (goal 5.4). DMN-1's generation, DMN-5 and DMN-6 are held by `internal/daemon/`'s own tests.
 - DMN-4 is held across the fixture's `restart`, not across a new process: the reference daemon keeps its place in memory, and `garam-bot daemon`'s fixture builds a new service over the same state directory. `internal/daemon/`'s own tests hold it across a new service too.
 - ACT-1 and DMN-7 name where activity comes from, and STOP-6's 5 seconds need a host child. ACT-3's rule on what a summary holds binds the host that writes it.

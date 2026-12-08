@@ -55,8 +55,8 @@ type Options struct {
 	Kind string
 	// Admitted are the uids T-4 admits.
 	Admitted []int
-	// Owner is the place owner's uid, whose account alone reaches a login (T-5); -1 where none.
-	Owner int
+	// Owners are the uids the place names as its login's (T-5); none keeps no login.
+	Owners []int
 	// Now is the clock; time.Now where nil.
 	Now func() time.Time
 }
@@ -174,10 +174,10 @@ func (s *Server) changed(typ, key string) {
 
 // Handler serves the API. Every request is refused unless its connection's peer, read by
 // v1alpha1.ConnContext, is one of Options.Admitted (T-4).
-func (s *Server) Handler() http.Handler { return s.handler(s.opts.Admitted, s.opts.Owner) }
+func (s *Server) Handler() http.Handler { return s.handler(s.opts.Admitted, s.opts.Owners) }
 
-// handler serves the API to the peers of admitted, with a login the place owner's alone (T-5).
-func (s *Server) handler(admitted []int, owner int) http.Handler {
+// handler serves the API to the peers of admitted, with a login for the owner uids alone (T-5).
+func (s *Server) handler(admitted []int, owners []int) http.Handler {
 	mux := http.NewServeMux()
 	route := func(pattern string, methods map[string]http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -210,13 +210,13 @@ func (s *Server) handler(admitted []int, owner int) http.Handler {
 	route(p+"/registrations/{id}", map[string]http.HandlerFunc{http.MethodGet: s.getRegistration})
 	route(p+"/registrations/{id}/claim", map[string]http.HandlerFunc{http.MethodPost: s.claim})
 	route(p+"/registrations/{id}/report", map[string]http.HandlerFunc{http.MethodPost: s.report})
-	route(p+"/logins", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owner, s.listLogins)})
-	route(p+"/logins/{harness}", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owner, s.getLogin)})
-	route(p+"/logins/{harness}/session", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owner, s.startSession), http.MethodDelete: ownerOnly(owner, s.cancelSession)})
-	route(p+"/logins/{harness}/session/code", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owner, s.answerCode)})
+	route(p+"/logins", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owners, s.listLogins)})
+	route(p+"/logins/{harness}", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owners, s.getLogin)})
+	route(p+"/logins/{harness}/session", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owners, s.startSession), http.MethodDelete: ownerOnly(owners, s.cancelSession)})
+	route(p+"/logins/{harness}/session/code", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owners, s.answerCode)})
 	route(p+"/credentials/jwks", map[string]http.HandlerFunc{http.MethodGet: s.jwks})
-	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.state(w, r, owner) }})
-	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.watch(w, r, owner) }})
+	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.state(w, r, owners) }})
+	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.watch(w, r, owners) }})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, v1alpha1.ErrNotFound, "no such path: "+r.URL.Path)
 	})
@@ -231,11 +231,11 @@ func (s *Server) handler(admitted []int, owner int) http.Handler {
 	})
 }
 
-// ownerOnly serves h to the place owner's own account alone: a login is the owner's, and any other
-// admitted peer, a controller's connector included, is refused (T-5).
-func ownerOnly(owner int, h http.HandlerFunc) http.HandlerFunc {
+// ownerOnly serves h to the uids the place names as its login's: a login is the owner's, and any
+// other admitted peer, a controller's connector included, is refused (T-5).
+func ownerOnly(owners []int, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !v1alpha1.Admitted(r.Context(), []int{owner}) {
+		if !v1alpha1.Admitted(r.Context(), owners) {
 			fail(w, http.StatusForbidden, v1alpha1.ErrLoginForbidden, "the login is the place owner's")
 			return
 		}
@@ -902,13 +902,13 @@ func (s *Server) Credential(audience string, life time.Duration) (string, error)
 // cursor is the cursor of the current position. s.mu is held.
 func (s *Server) cursor() string { return s.boot + "." + strconv.FormatUint(s.seq, 10) }
 
-func (s *Server) state(w http.ResponseWriter, r *http.Request, owner int) {
+func (s *Server) state(w http.ResponseWriter, r *http.Request, owners []int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ageActivityLocked()
 	registrations := s.registrationsLocked()
 	logins := s.loginsLocked()
-	if !v1alpha1.Admitted(r.Context(), []int{owner}) {
+	if !v1alpha1.Admitted(r.Context(), owners) {
 		logins = []v1alpha1.Login{}
 	}
 	answer(w, http.StatusOK, v1alpha1.State{
@@ -949,7 +949,7 @@ func (s *Server) valueLocked(k changeKey) (any, bool) {
 	}
 }
 
-func (s *Server) watch(w http.ResponseWriter, r *http.Request, owner int) {
+func (s *Server) watch(w http.ResponseWriter, r *http.Request, owners []int) {
 	query := r.URL.Query()
 	boot, position, found := strings.Cut(query.Get("after"), ".")
 	after, err := strconv.ParseUint(position, 10, 64)
@@ -966,7 +966,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, owner int) {
 	}
 	deadline := time.NewTimer(time.Duration(wait) * time.Second)
 	defer deadline.Stop()
-	ownerSees := v1alpha1.Admitted(r.Context(), []int{owner})
+	ownerSees := v1alpha1.Admitted(r.Context(), owners)
 	s.mu.Lock()
 	if s.waiters >= maxWaiters {
 		s.mu.Unlock()

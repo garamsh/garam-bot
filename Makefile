@@ -547,6 +547,10 @@ daemon_build_reference = cd api && go build -o "$(DAEMON_REFERENCE)" ./daemon/v1
 daemon_build_production = go test -c -o "$(DAEMON_FIXTURE)" ./cmd/garam-bot
 daemon_command_reference = $(DAEMON_REFERENCE)
 daemon_command_production = $(DAEMON_FIXTURE) daemon-fixture
+# The reference daemon names the person running the suite as the place's login (T-5), as the
+# package's daemon names an admitted person; the production daemon serves no login to name.
+daemon_serve_reference = serve --login-uid=$$(id -u)
+daemon_serve_production = serve
 daemon_served_reference = the reference daemon
 daemon_served_production = garam-bot's daemon
 
@@ -555,7 +559,7 @@ conformance-daemon: conformance-daemon-reference conformance-daemon-production
 conformance-daemon-reference conformance-daemon-production: conformance-daemon-%:
 	$(daemon_build_$*)
 	@dir=$$(mktemp -d); status=0; \
-	$(daemon_command_$*) --dir "$$dir" serve >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
+	$(daemon_command_$*) --dir "$$dir" $(daemon_serve_$*) >"$$dir/ready" 2>"$$dir/server.log" & pid=$$!; \
 	trap 'kill $$pid 2>/dev/null; rm -r -- "$${dir:?}"' EXIT; \
 	for _ in $$(seq 100); do [ -s "$$dir/ready" ] && break; sleep 0.1; done; \
 	[ -s "$$dir/ready" ] || { cat "$$dir/server.log" >&2; exit 1; }; \
