@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,9 +122,16 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 		}
 		spec.Egress = rules
 	}
+	remade, err := s.remakeForEgress(ctx, provider, t.name, spec)
+	if err != nil {
+		return err
+	}
 	ws, _, err := provider.Create(ctx, t.name, spec)
 	if err != nil {
 		return providerError(err)
+	}
+	if remade {
+		c.place.SetEgressRemade(c.name)
 	}
 	switch ws.Status.Phase {
 	case workspace.PhaseStopped:
@@ -138,6 +146,39 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 		return providerError(err)
 	}
 	return s.writeWorkspace(w, c, t, ws)
+}
+
+// remakeForEgress deletes the workspace where the provider holds one whose egress differs from
+// spec's, so that a Bot whose declared hosts changed is made again rather than refused with
+// ErrConflict forever. The data volume goes with the workspace, as it does where a Bot's egress
+// declaration moves it between the place's two providers (dropOtherRoute).
+//
+// TODO(https://github.com/garamsh/garam-bot/issues/1473): interface 3's next release gains the
+// operation ADR 0059 decision 10 anticipates, which remakes a workspace keeping its data volume;
+// this then deletes the workload alone and the Bot's home survives.
+func (s *accessServer) remakeForEgress(ctx context.Context, provider workspace.Provider, name workspace.Name, spec workspace.Spec) (bool, error) {
+	held, err := provider.Get(ctx, name)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, providerError(err)
+	}
+	if sameEgress(held.Spec.Egress, spec.Egress) {
+		return false, nil
+	}
+	if err := provider.Delete(ctx, name); err != nil {
+		return false, providerError(err)
+	}
+
+	return true, nil
+}
+
+// sameEgress reports whether two rule lists are the same, as SameSpec compares them.
+func sameEgress(a, b []workspace.EgressRule) bool {
+	return slices.EqualFunc(a, b, func(x, y workspace.EgressRule) bool {
+		return x.Prefix == y.Prefix && x.Protocol == y.Protocol && slices.Equal(x.Ports, y.Ports)
+	})
 }
 
 func bytesOf(q resource.Quantity) uint64 {

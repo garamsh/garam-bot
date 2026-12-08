@@ -84,6 +84,12 @@ func (p *onePlace) EgressRules(name string) ([]workspace.EgressRule, []string, e
 	return nil, nil, nil
 }
 
+func (p *onePlace) SetEgressRemade(name string) {
+	if p.Service != nil {
+		p.Service.SetEgressRemade(name)
+	}
+}
+
 func (p *onePlace) Place() v1alpha1.Place                 { return v1alpha1.Place{ID: "pc"} }
 func (p *onePlace) PutWorkspace(v1alpha1.Workspace) error { return nil }
 
@@ -264,7 +270,9 @@ func placeOwnedAccessWith(t *testing.T, egress bool, resolver func(string) ([]ne
 	svc, err := NewService(Options{
 		StateDir: filepath.Join(dir, "state"), DeclarationsDir: filepath.Join(dir, "declarations"),
 		BindingsDir: filepath.Join(dir, "bindings"), WorkspaceNetwork: true,
-		EgressResolver: resolver, Now: now,
+		WorkspaceProviderName: "container",
+		WorkspaceImages:       map[string]string{"claude-code": "registry.example/claude-code@sha256:0000"},
+		EgressResolver:        resolver, Now: now,
 	})
 	require.NoError(t, err)
 	place.Service = svc
@@ -284,6 +292,8 @@ func resolveEgressHost(host string) ([]netip.Addr, error) {
 	switch host {
 	case "example.com":
 		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	case "other.example":
+		return []netip.Addr{netip.MustParseAddr("93.184.216.35")}, nil
 	case "private.example":
 		return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
 	}
@@ -377,6 +387,32 @@ func TestAccessServer_AcquiresNothingWhereEveryDeclaredHostIsOutsideThePlacesRul
 	assert.Equal(t, http.StatusServiceUnavailable, status, "refused with %q", code)
 	assert.Zero(t, madeBy(t, public))
 	assert.Zero(t, madeBy(t, isolated))
+}
+
+// A Bot whose declared hosts change has its workspace made again with the new egress rather than
+// refused forever, and its condition says the workspace was remade.
+func TestAccessServer_RemakesTheWorkspaceWhenTheDeclaredHostsChange(t *testing.T) {
+	s, place, public, isolated, svc := placeOwnedAccess(t, true)
+	key := newKey(t)
+
+	status, code := acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	require.Equal(t, 1, madeBy(t, public))
+
+	putBotWithEgressHosts(t, svc, "other.example")
+	status, code = acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	assert.Equal(t, 1, madeBy(t, public), "the workspace is remade, not added")
+	assert.Zero(t, madeBy(t, isolated))
+
+	made, err := public.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, made, 1)
+	assert.Equal(t, []workspace.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.35/32"), Protocol: workspace.ProtocolTCP}}, made[0].Spec.Egress, "the remade workspace carries the new egress")
+
+	entry, err := svc.Object(v1alpha1.KindBot, "ada")
+	require.NoError(t, err)
+	assert.Contains(t, string(entry.Object), "the workspace was remade for the change")
 }
 
 // A host that does not resolve waits: the daemon acquires no workspace while it fails, and starts

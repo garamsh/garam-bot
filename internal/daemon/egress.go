@@ -290,8 +290,25 @@ func (s *service) egressConditionLocked(bot *declaration.Bot) (metav1.Condition,
 			condition.Message = "outside the place's rule, so not allowed: " + strings.Join(entry.dropped, ", ")
 		}
 	}
+	if s.egressRemade[bot.Name] {
+		condition.Message += "; the workspace was remade for the change, and its data went with the old one"
+	}
 
 	return condition, true
+}
+
+// SetEgressRemade records that the Bot's workspace was remade to change its egress, so its
+// EgressNarrowed condition says so. The data went with the old workspace: interface 3 has no
+// operation that keeps it (garam-bot#1473).
+func (s *service) SetEgressRemade(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, ok := s.objects[v1alpha1.KindBot+"/"+name]
+	if !ok {
+		return
+	}
+	s.egressRemade[name] = true
+	s.writeStatus(o)
 }
 
 // EgressRules resolves the egress hosts the Bot name declares to interface 3 rules, keeping only the

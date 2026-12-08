@@ -120,6 +120,9 @@ type Service interface {
 	// the addresses the place's rule allows (NET-1), and answers the hosts that did not resolve. It
 	// is what acquire writes into the spec.
 	EgressRules(name string) ([]workspace.EgressRule, []string, error)
+	// SetEgressRemade records that the Bot's workspace was remade to change its egress, so its
+	// EgressNarrowed condition says so.
+	SetEgressRemade(name string)
 	// WorkspaceClass is the spec of the place's WorkspaceClass name.
 	WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool)
 	// SetProvider records a workspace provider the daemon links, and whether it answers (PLACE-1).
@@ -167,7 +170,10 @@ type service struct {
 	workspaces map[string]v1alpha1.Workspace
 	botUIDs    map[string]string
 	// egress is each Bot's resolved egress, so its condition and acquire answer from one resolution.
-	egress        map[string]egressEntry
+	egress map[string]egressEntry
+	// egressRemade names the Bots whose workspace was remade to change its egress, so its condition
+	// says so.
+	egressRemade  map[string]bool
 	providers     map[string]v1alpha1.Provider
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
@@ -236,6 +242,7 @@ func NewService(opts Options) (Service, error) {
 		workspaces:    map[string]v1alpha1.Workspace{},
 		botUIDs:       map[string]string{},
 		egress:        map[string]egressEntry{},
+		egressRemade:  map[string]bool{},
 		providers:     map[string]v1alpha1.Provider{},
 		bindings:      map[string]v1alpha1.Binding{},
 		registrations: map[string]*registration{},
