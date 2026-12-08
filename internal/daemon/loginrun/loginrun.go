@@ -282,7 +282,11 @@ func (h *harness) verify(ctx context.Context) (account string, ok bool) {
 // removes the staging copy. Only a session whose run and check both succeeded reaches it (LOGIN-4).
 func (h *harness) swap(ctx context.Context) error {
 	staging := stagingMount + "/" + stagingName
-	script := "cp -a " + staging + "/. " + storeMount + "/ && rm -rf " + staging
+	store := storeMount + "/" + credentialsName
+	// The credentials file is written into the store atomically, so a copy that fails midway never
+	// leaves half a credential (LOGIN-4).
+	script := "cp -a " + staging + "/. " + storeMount + "/ && cp -p " + staging + "/" + credentialsName +
+		" " + store + ".new && mv " + store + ".new " + store + " && rm -rf " + staging
 	code, out, err := h.engine.run(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
 		command: []string{"/bin/sh", "-c", script},
