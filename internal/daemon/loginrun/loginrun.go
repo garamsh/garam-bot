@@ -1,12 +1,13 @@
-// Package loginrun runs a harness's own login and its own check in a container of the harness's image,
-// against a staging copy of the place's login store, and swaps the copy in only when the run exits 0
-// and its own check signs it in (ADR 0058, interface 12 LOGIN-2 to LOGIN-8). It is the production
-// daemon.LoginHarness; the conformance fixture keeps a stand-in instead.
+// Package loginrun runs a harness's own login and its own check in a container of the harness's image
+// and writes the long-lived token the harness prints to the place's login store (ADR 0058, interface
+// 12 LOGIN-2 to LOGIN-8). It is the production daemon.LoginHarness; the conformance fixture keeps a
+// stand-in instead.
 //
-// The daemon keeps the code and the printed token in memory alone and hands them to engine runs that
-// write them (LOGIN-7). The store is a folder of the engine's host, owned by the harness image's uid
-// 65532, so the daemon's account reaches it only through these runs, and each run touches the least
-// of the host it needs.
+// The store holds the token as one file, mode 0600, owned by the harness image's uid 65532, and is
+// mounted read-only. A Bot consumes it through CLAUDE_CODE_OAUTH_TOKEN, which its adapter injects
+// into the harness process alone (LOGIN-4, LOGIN-7): the daemon never writes a credential into a
+// Bot's files. The daemon keeps the code and the token in memory alone and hands them to engine runs
+// that write them.
 package loginrun
 
 import (
@@ -14,12 +15,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -35,35 +37,28 @@ import (
 )
 
 const (
-	// loginPath is where a login run sees the store, and what the harness reads as CLAUDE_CONFIG_DIR.
-	// It is the same target a workspace mounts the store at (containerworkspace.LoginPath).
-	loginPath = "/claude-login"
-	// stagingMount is where a staging run sees the dedicated folder the staging copy lives under.
-	stagingMount = "/staging"
-	// storeMount is where a staging run sees the store.
+	// storeMount is where a run sees the store.
 	storeMount = "/store"
-	// stagingName is the staging copy's folder under loginDirName.
-	stagingName = "staging"
-	// loginDirName is the dedicated folder of the daemon's state directory the staging copy lives
-	// under, so the whole state directory is never mounted into a run (LOGIN-4).
-	loginDirName = "login"
-	// stagingParentMode lets the harness image's uid make the staging copy under the daemon's state
-	// directory, which the daemon's own account alone owns (LOGIN-4).
-	stagingParentMode = 0o733
-	// harnessUser is the uid the harness image runs as, and the owner of the store and its staging
-	// copy (LOGIN-4, ADR 0058).
+	// tokenName is the file of the store the long-lived token is written to, and the one a Bot's
+	// adapter reads through CLAUDE_CODE_OAUTH_TOKEN_FILE (LOGIN-4, ADR 0058).
+	tokenName = "oauth-token"
+	// harnessUser is the uid the harness image runs as, and the owner of the store and its token
+	// (LOGIN-4, ADR 0058).
 	harnessUser = "65532:65532"
-	// credentialsName is the file the harness reads its login from in its config directory.
-	credentialsName = ".credentials.json"
+	// configDir is a writable configuration directory a check runs with: the harness writes its own
+	// state under CLAUDE_CONFIG_DIR, so a check against a read-only store cannot use the store as one
+	// (LOGIN-2).
+	configDir = "/tmp/claude-config"
 	// tokenPrefix starts the long-lived token `claude setup-token` prints.
 	tokenPrefix = "sk-ant-"
 )
 
-// The harness's own commands, where Config names none (LOGIN-2, LOGIN-4).
-var (
-	defaultLoginCommand = []string{"claude", "setup-token"}
-	defaultCheckCommand = []string{"claude", "auth", "status"}
-)
+// defaultCheckCommand is the harness's own check of its login, a shell snippet run with the token in
+// CLAUDE_CODE_OAUTH_TOKEN (LOGIN-2).
+const defaultCheckCommand = "claude auth status"
+
+// defaultLoginCommand is the harness's own sign-in (LOGIN-4).
+var defaultLoginCommand = []string{"claude", "setup-token"}
 
 // Config is what a runner is given.
 type Config struct {
@@ -73,8 +68,6 @@ type Config struct {
 	Image string
 	// Store is the place's login store, --user-login-dir.
 	Store string
-	// StateDir is the daemon's state directory, under which the staging copy is made.
-	StateDir string
 	// EngineHost is the container engine's socket, as --container-host names it; empty, the
 	// environment decides as the docker CLI's does.
 	EngineHost string
@@ -82,17 +75,18 @@ type Config struct {
 	Logger *slog.Logger
 	// LoginCommand is the harness's own sign-in command, `claude setup-token` where empty.
 	LoginCommand []string
-	// CheckCommand is the harness's own check of its login, `claude auth status` where empty.
-	CheckCommand []string
+	// CheckCommand is the harness's own check of its login, a shell snippet, `claude auth status`
+	// where empty. It runs with CLAUDE_CODE_OAUTH_TOKEN set and a writable CLAUDE_CONFIG_DIR.
+	CheckCommand string
 }
 
 // New returns the production daemon.LoginHarness for cfg. It does not reach the engine.
 func New(cfg Config) (daemon.LoginHarness, error) {
-	if cfg.Harness == "" || cfg.Image == "" || cfg.Store == "" || cfg.StateDir == "" {
-		return nil, errors.New("loginrun: a harness, an image, a store and a state directory are required")
+	if cfg.Harness == "" || cfg.Image == "" || cfg.Store == "" {
+		return nil, errors.New("loginrun: a harness, an image and a store are required")
 	}
-	if !filepath.IsAbs(cfg.Store) || !filepath.IsAbs(cfg.StateDir) {
-		return nil, errors.New("loginrun: the store and the state directory are absolute paths")
+	if !filepath.IsAbs(cfg.Store) {
+		return nil, errors.New("loginrun: the store is an absolute path")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -100,7 +94,7 @@ func New(cfg Config) (daemon.LoginHarness, error) {
 	if len(cfg.LoginCommand) == 0 {
 		cfg.LoginCommand = defaultLoginCommand
 	}
-	if len(cfg.CheckCommand) == 0 {
+	if cfg.CheckCommand == "" {
 		cfg.CheckCommand = defaultCheckCommand
 	}
 	opts := []client.Opt{client.FromEnv}
@@ -131,33 +125,16 @@ func (h *harness) log() *slog.Logger {
 	return slog.Default()
 }
 
-// parent is the dedicated folder of the daemon's state directory the staging copy lives under, so a
-// run never mounts the whole state directory (LOGIN-4).
-func (h *harness) parent() string { return filepath.Join(h.cfg.StateDir, loginDirName) }
-
-// staging is the staging copy's host path.
-func (h *harness) staging() string { return filepath.Join(h.parent(), stagingName) }
-
-// prepare makes the staging copy's parent writable by the harness image's uid, so an engine run as
-// that uid can make the staging copy under the daemon's state directory (LOGIN-4).
-func (h *harness) prepare() error {
-	if err := os.MkdirAll(h.parent(), 0o700); err != nil {
-		return fmt.Errorf("make the login staging folder: %w", err)
-	}
-	if err := os.Chmod(h.parent(), stagingParentMode); err != nil {
-		return fmt.Errorf("open the login staging folder: %w", err)
-	}
-	return nil
-}
-
-// Check runs the harness's own check of its login and reports what it finds (LOGIN-2). A run that
-// fails, or output it cannot read, is answered unknown. The check needs no network.
+// Check runs the harness's own check of its login against the store and reports what it finds
+// (LOGIN-2). A run that fails, or output it cannot read, is answered unknown.
 func (h *harness) Check(ctx context.Context) (state, account string, err error) {
+	script := "mkdir -p " + configDir + " && export CLAUDE_CONFIG_DIR=" + configDir +
+		" && export CLAUDE_CODE_OAUTH_TOKEN=\"$(cat " + storeMount + "/" + tokenName + ")\" && " + h.cfg.CheckCommand
 	code, out, err := h.engine.run(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
-		command: h.cfg.CheckCommand,
-		env:     []string{"HOME=/tmp", "CLAUDE_CONFIG_DIR=" + loginPath},
-		mounts:  []bind{{source: h.cfg.Store, target: loginPath, readOnly: true}},
+		command: []string{"/bin/sh", "-c", script},
+		mounts:  []bind{{source: h.cfg.Store, target: storeMount, readOnly: true}},
+		noLog:   true,
 	})
 	if err != nil {
 		return v1alpha1.LoginUnknown, "", err
@@ -170,21 +147,19 @@ func (h *harness) Check(ctx context.Context) (state, account string, err error) 
 	return state, account, nil
 }
 
-// SignIn starts the harness's own login against a staging copy of the store and answers the address
-// it prints (LOGIN-4, LOGIN-5).
+// SignIn starts the harness's own login and answers the address it prints (LOGIN-4, LOGIN-5). The
+// token it prints is captured by the session and written to the store only once the harness's own
+// check accepts it (LOGIN-6, LOGIN-7).
 func (h *harness) SignIn(ctx context.Context) (daemon.LoginSignIn, error) {
-	if err := h.prepare(); err != nil {
-		return nil, err
-	}
-	if err := h.stage(ctx); err != nil {
-		return nil, err
-	}
 	proc, err := h.engine.start(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
 		command: h.cfg.LoginCommand,
-		env:     []string{"HOME=/tmp", "CLAUDE_CONFIG_DIR=" + loginPath},
-		mounts:  []bind{{source: h.staging(), target: loginPath}},
-		network: true,
+		// A writable configuration directory, which the harness writes its own state to; the sign-in
+		// needs no store mounted (LOGIN-4).
+		env: []string{"HOME=/tmp", "CLAUDE_CONFIG_DIR=/tmp"},
+		// `claude setup-token` is an interactive prompt: it needs a terminal, so the run has one
+		// (N3, LOGIN-4).
+		tty: true,
 		// The harness prints the long-lived token, so nothing of its output reaches a log driver
 		// (LOGIN-7, DMN-6).
 		noLog: true,
@@ -192,7 +167,10 @@ func (h *harness) SignIn(ctx context.Context) (daemon.LoginSignIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &signIn{harness: h, proc: proc, url: make(chan string, 1), done: make(chan struct{})}
+	s := &signIn{
+		harness: h, proc: proc, url: make(chan string, 1), done: make(chan struct{}),
+		temp: tokenName + "." + randomHex(8) + ".new",
+	}
 	go s.read()
 	select {
 	case s.address = <-s.url:
@@ -212,44 +190,36 @@ func (h *harness) SignIn(ctx context.Context) (daemon.LoginSignIn, error) {
 	}
 }
 
-// stage makes the staging copy with an engine run as the harness image's uid: the daemon's account
-// cannot write a folder owned by that uid, so the engine makes it and copies the store into it
-// (LOGIN-4, ADR 0058). The run mounts the staging copy's parent alone, never the whole state
-// directory.
-func (h *harness) stage(ctx context.Context) error {
-	staging := stagingMount + "/" + stagingName
-	script := "rm -rf " + staging + " && mkdir -m 0700 " + staging +
-		" && chown " + harnessUser + " " + staging + " && cp -a " + storeMount + "/. " + staging + "/"
+// verify runs the harness's own check with the token, against a writable configuration directory, and
+// reports the account and whether the harness found the login signed in (LOGIN-2, LOGIN-4). It runs
+// before the token is written, so a token the harness refuses leaves the store as it was.
+func (h *harness) verify(ctx context.Context, token string) (account string, ok bool) {
+	script := "mkdir -p " + configDir + " && export CLAUDE_CONFIG_DIR=" + configDir +
+		" && export CLAUDE_CODE_OAUTH_TOKEN=\"$(cat)\" && " + h.cfg.CheckCommand
 	code, out, err := h.engine.run(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
 		command: []string{"/bin/sh", "-c", script},
-		mounts: []bind{
-			{source: h.parent(), target: stagingMount},
-			{source: h.cfg.Store, target: storeMount, readOnly: true},
-		},
-		noLog: true,
+		stdin:   []byte(token),
+		noLog:   true,
 	})
-	if err != nil {
-		return err
+	if err != nil || code != 0 {
+		return "", false
 	}
-	if code != 0 {
-		return fmt.Errorf("stage the login store: exit %d: %s", code, oneLine(out))
-	}
-	return nil
+	state, account := parseCheck(out)
+	return account, state == v1alpha1.LoginLoggedIn
 }
 
-// writeToken writes the long-lived token the harness printed into the staging copy, as the harness's
-// own credentials file, mode 0600, with an engine run (LOGIN-4, LOGIN-7, ADR 0058). The token travels
-// on the run's standard input, never in its command line or its environment, and the file is replaced
-// atomically.
-func (h *harness) writeToken(ctx context.Context, token string) error {
-	path := stagingMount + "/" + stagingName + "/" + credentialsName
-	script := "umask 077 && cat > " + path + ".new && mv " + path + ".new " + path
+// writeToken writes the token to the store, mode 0600, as the harness image's uid, under a temporary
+// name it then renames, so the store holds either the old token or the new one whole (LOGIN-4, N4).
+// The token travels on the run's standard input, never in its command line or its environment.
+func (h *harness) writeToken(ctx context.Context, temp, token string) error {
+	store := storeMount + "/" + tokenName
+	script := "umask 077 && cat > " + storeMount + "/" + temp + " && mv " + storeMount + "/" + temp + " " + store
 	code, out, err := h.engine.run(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
 		command: []string{"/bin/sh", "-c", script},
-		mounts:  []bind{{source: h.parent(), target: stagingMount}},
-		stdin:   credentialsJSON(token),
+		mounts:  []bind{{source: h.cfg.Store, target: storeMount}},
+		stdin:   []byte(token),
 		noLog:   true,
 	})
 	if err != nil {
@@ -261,64 +231,20 @@ func (h *harness) writeToken(ctx context.Context, token string) error {
 	return nil
 }
 
-// verify runs the harness's own check against the staging copy and reports the account and whether
-// the harness found the login signed in (LOGIN-2, LOGIN-4). It runs before the copy is swapped, so a
-// token the harness refuses leaves the store as it was.
-func (h *harness) verify(ctx context.Context) (account string, ok bool) {
+// cleanup removes the temporary file a session wrote its token under, and never another session's
+// (LOGIN-8, N5).
+func (h *harness) cleanup(ctx context.Context, temp string) error {
 	code, out, err := h.engine.run(ctx, spec{
 		image: h.cfg.Image, user: harnessUser,
-		command: h.cfg.CheckCommand,
-		env:     []string{"HOME=/tmp", "CLAUDE_CONFIG_DIR=" + loginPath},
-		mounts:  []bind{{source: h.staging(), target: loginPath, readOnly: true}},
-	})
-	if err != nil || code != 0 {
-		return "", false
-	}
-	state, account := parseCheck(out)
-	return account, state == v1alpha1.LoginLoggedIn
-}
-
-// swap replaces the store with the staging copy, with an engine run as the harness image's uid, and
-// removes the staging copy. Only a session whose run and check both succeeded reaches it (LOGIN-4).
-func (h *harness) swap(ctx context.Context) error {
-	staging := stagingMount + "/" + stagingName
-	store := storeMount + "/" + credentialsName
-	// The credentials file is written into the store atomically, so a copy that fails midway never
-	// leaves half a credential (LOGIN-4).
-	script := "cp -a " + staging + "/. " + storeMount + "/ && cp -p " + staging + "/" + credentialsName +
-		" " + store + ".new && mv " + store + ".new " + store + " && rm -rf " + staging
-	code, out, err := h.engine.run(ctx, spec{
-		image: h.cfg.Image, user: harnessUser,
-		command: []string{"/bin/sh", "-c", script},
-		mounts: []bind{
-			{source: h.parent(), target: stagingMount},
-			{source: h.cfg.Store, target: storeMount},
-		},
-		noLog: true,
-	})
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("swap the login store: exit %d: %s", code, oneLine(out))
-	}
-	return nil
-}
-
-// cleanup removes a staging copy a session left behind, so a copy of the credential does not stay in
-// the state directory (LOGIN-8).
-func (h *harness) cleanup(ctx context.Context) error {
-	code, out, err := h.engine.run(ctx, spec{
-		image: h.cfg.Image, user: harnessUser,
-		command: []string{"/bin/sh", "-c", "rm -rf " + stagingMount + "/" + stagingName},
-		mounts:  []bind{{source: h.parent(), target: stagingMount}},
+		command: []string{"/bin/sh", "-c", "rm -f " + storeMount + "/" + temp},
+		mounts:  []bind{{source: h.cfg.Store, target: storeMount}},
 		noLog:   true,
 	})
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("remove the login staging copy: exit %d: %s", code, oneLine(out))
+		return fmt.Errorf("remove the login token's temporary file: exit %d: %s", code, oneLine(out))
 	}
 	return nil
 }
@@ -329,6 +255,8 @@ type signIn struct {
 	harness *harness
 	proc    process
 	address string
+	// temp is the temporary file name the token is written under, its own alone (N5).
+	temp string
 
 	url  chan string
 	done chan struct{}
@@ -336,8 +264,8 @@ type signIn struct {
 
 	mu    sync.Mutex
 	token string
-	// swapMu serializes End with the swap, so a cancel that lands before the swap's critical section
-	// leaves the store as it was (LOGIN-8).
+	// swapMu serializes End with the write, so a cancel that lands before the write leaves the store
+	// as it was (LOGIN-8).
 	swapMu    sync.Mutex
 	cancelled bool
 }
@@ -371,9 +299,8 @@ func (s *signIn) read() {
 func (s *signIn) URL() string { return s.address }
 
 // Code hands the harness the code and waits for the run to end (LOGIN-6). It reports the account the
-// harness now names and whether the run exited 0, its token verified and the staging copy was swapped
-// into the store. A session cancelled while the harness ran never reaches the store (LOGIN-4,
-// LOGIN-8).
+// harness now names and whether the run exited 0, its token verified and the store was written. A
+// session cancelled while the harness ran never writes the store (LOGIN-4, LOGIN-8).
 func (s *signIn) Code(code string) (account string, ok bool) {
 	stdin := s.proc.stdin()
 	if stdin == nil {
@@ -400,33 +327,29 @@ func (s *signIn) Code(code string) (account string, ok bool) {
 		s.harness.log().Error("the harness's login printed no long-lived token")
 		return "", false
 	}
-	// The token is written and checked against the staging copy, and only then swapped in, so a
-	// token the harness refuses leaves the store as it was (LOGIN-4, LOGIN-7).
+	// The token is checked and only then written, so a token the harness refuses leaves the store as
+	// it was (LOGIN-4, LOGIN-7).
 	ctx := context.WithoutCancel(context.Background())
-	if err := s.harness.writeToken(ctx, token); err != nil {
-		s.harness.log().Error("write the place's login token", "error", err)
-		return "", false
-	}
-	account, verified := s.harness.verify(ctx)
+	account, verified := s.harness.verify(ctx, token)
 	if !verified {
 		s.harness.log().Error("the place's login did not verify")
 		return "", false
 	}
-	// End and the swap are serialized, so a cancel that lands before the swap's critical section
+	// End and the write are serialized, so a cancel that lands before the write's critical section
 	// leaves the store as it was (LOGIN-8).
 	s.swapMu.Lock()
 	defer s.swapMu.Unlock()
 	if s.cancelled {
 		return "", false
 	}
-	if err := s.harness.swap(ctx); err != nil {
-		s.harness.log().Error("swap the place's login store", "error", err)
+	if err := s.harness.writeToken(ctx, s.temp, token); err != nil {
+		s.harness.log().Error("write the place's login token", "error", err)
 		return "", false
 	}
 	return account, true
 }
 
-// End ends the run, leaving the store as it was, and removes the staging copy (LOGIN-8).
+// End ends the run, leaving the store as it was, and removes the run's own temporary file (LOGIN-8).
 func (s *signIn) End() {
 	s.swapMu.Lock()
 	s.cancelled = true
@@ -435,7 +358,7 @@ func (s *signIn) End() {
 		if s.proc != nil {
 			_ = s.proc.end()
 		}
-		go func() { _ = s.harness.cleanup(context.WithoutCancel(context.Background())) }()
+		go func() { _ = s.harness.cleanup(context.WithoutCancel(context.Background()), s.temp) }()
 	})
 }
 
@@ -494,25 +417,6 @@ func tokenOf(line string) (string, bool) {
 	return "", false
 }
 
-// credentials is the JSON the harness keeps its login in, in its config directory.
-type credentials struct {
-	ClaudeAIOAuth struct {
-		AccessToken string `json:"accessToken"`
-	} `json:"claudeAiOauth"`
-}
-
-// credentialsJSON is the credentials file the token is written as (LOGIN-4, ADR 0058).
-func credentialsJSON(token string) []byte {
-	var c credentials
-	c.ClaudeAIOAuth.AccessToken = token
-	data, err := json.Marshal(c)
-	if err != nil {
-		// A struct of strings always encodes.
-		panic(err)
-	}
-	return data
-}
-
 // parseCheck reads the state and account a harness's check printed (LOGIN-2). It reads the JSON the
 // Claude Code CLI's `auth status` prints, and a plain word otherwise.
 func parseCheck(out []byte) (state, account string) {
@@ -542,6 +446,15 @@ func parseCheck(out []byte) (state, account string) {
 	}
 }
 
+// randomHex is n random bytes as hex, for a temporary file name.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
 // spec is one container a login run makes.
 type spec struct {
 	image   string
@@ -550,6 +463,8 @@ type spec struct {
 	env     []string
 	mounts  []bind
 	network bool
+	// tty gives the run a terminal, which the harness's interactive sign-in needs (N3).
+	tty bool
 	// stdin is written to the container's standard input where it is not nil.
 	stdin []byte
 	// noLog keeps the container's output from a log driver (LOGIN-7, DMN-6).
@@ -586,53 +501,33 @@ type dockerEngine struct {
 }
 
 func (e *dockerEngine) run(ctx context.Context, c spec) (int, []byte, error) {
-	id, err := e.create(ctx, c, c.stdin != nil)
+	id, err := e.create(ctx, c, true)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer e.remove(context.WithoutCancel(ctx), id)
-	if _, err := e.client.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return 0, nil, fmt.Errorf("start the login run: %w", err)
-	}
-	if c.stdin != nil {
-		return e.answer(ctx, id, c.stdin)
-	}
-	status, err := e.wait(ctx, id)
-	if err != nil {
-		return 0, nil, err
-	}
-	if c.noLog {
-		return status, nil, nil
-	}
-	logs, err := e.client.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
-	if err != nil {
-		return status, nil, fmt.Errorf("read the login run's output: %w", err)
-	}
-	defer logs.Close()
-	// The engine multiplexes the two streams with a header on each frame; the check's answer is on
-	// the standard output alone.
-	var out bytes.Buffer
-	if _, err := stdcopy.StdCopy(&out, io.Discard, logs); err != nil {
-		return status, nil, fmt.Errorf("read the login run's output: %w", err)
-	}
-	return status, out.Bytes(), nil
-}
-
-// answer writes stdin to a started container and reads its output whole.
-func (e *dockerEngine) answer(ctx context.Context, id string, stdin []byte) (int, []byte, error) {
+	// The attach is made before the start, so no output a run prints early is missed and nothing of
+	// it reaches a log driver (LOGIN-5, LOGIN-7).
 	attached, err := e.client.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		return 0, nil, fmt.Errorf("attach to the login run: %w", err)
 	}
 	defer attached.Close()
+	if _, err := e.client.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		return 0, nil, fmt.Errorf("start the login run: %w", err)
+	}
 	go func() {
-		_, _ = attached.Conn.Write(stdin)
+		if len(c.stdin) > 0 {
+			_, _ = attached.Conn.Write(c.stdin)
+		}
 		_ = attached.CloseWrite()
 	}()
-	var out bytes.Buffer
-	_, _ = stdcopy.StdCopy(&out, io.Discard, attached.Reader)
+	out, err := readStream(c.tty, attached.Reader)
+	if err != nil {
+		return 0, nil, fmt.Errorf("read the login run's output: %w", err)
+	}
 	status, err := e.wait(ctx, id)
-	return status, out.Bytes(), err
+	return status, out, err
 }
 
 func (e *dockerEngine) start(ctx context.Context, c spec) (process, error) {
@@ -640,8 +535,6 @@ func (e *dockerEngine) start(ctx context.Context, c spec) (process, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The attach is made before the start and replays no logs, so no address the harness prints
-	// early is missed and nothing of its output reaches a log driver (LOGIN-5, LOGIN-7).
 	attached, err := e.client.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		e.remove(context.WithoutCancel(ctx), id)
@@ -652,7 +545,23 @@ func (e *dockerEngine) start(ctx context.Context, c spec) (process, error) {
 		e.remove(context.WithoutCancel(ctx), id)
 		return nil, fmt.Errorf("start the login run: %w", err)
 	}
-	return &dockerProcess{engine: e, id: id, conn: attached.Conn, reader: attached.Reader, closeWrite: attached.CloseWrite, close: attached.Close}, nil
+	return &dockerProcess{engine: e, id: id, conn: attached.Conn, reader: attached.Reader, tty: c.tty, closeWrite: attached.CloseWrite, close: attached.Close}, nil
+}
+
+// readStream reads a run's output: raw where the run has a terminal, demultiplexed otherwise.
+func readStream(tty bool, reader io.Reader) ([]byte, error) {
+	var out bytes.Buffer
+	if tty {
+		if _, err := io.Copy(&out, reader); err != nil {
+			return nil, err
+		}
+		return out.Bytes(), nil
+	}
+	// The engine multiplexes the two streams with a header on each frame.
+	if _, err := stdcopy.StdCopy(&out, io.Discard, reader); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // create makes the container. A login run opens standard input and takes it once.
@@ -682,6 +591,7 @@ func containerSpec(c spec, stdin bool) (*container.Config, *container.HostConfig
 		User:       c.user,
 		Cmd:        c.command,
 		Env:        c.env,
+		Tty:        c.tty,
 		OpenStdin:  stdin,
 		StdinOnce:  stdin,
 		WorkingDir: "/",
@@ -722,25 +632,36 @@ type dockerProcess struct {
 	id         string
 	conn       io.Writer
 	reader     *bufio.Reader
+	tty        bool
 	closeWrite func() error
 	close      func()
 
 	once sync.Once
 }
 
-// output is the container's standard output, demultiplexed from its error stream.
+// output is the container's standard output, streamed as it is written: raw where the container has
+// a terminal, demultiplexed otherwise.
 func (p *dockerProcess) output() io.Reader {
 	read, write := io.Pipe()
 	go func() {
-		_, err := stdcopy.StdCopy(write, io.Discard, p.reader)
+		var err error
+		if p.tty {
+			_, err = io.Copy(write, p.reader)
+		} else {
+			_, err = stdcopy.StdCopy(write, io.Discard, p.reader)
+		}
 		_ = write.CloseWithError(err)
 	}()
 	return read
 }
 
 // stdin is the container's standard input. Closing it ends only the input side, leaving the output
-// side open for the run's answer.
+// side open for the run's answer. A terminal's input is one stream with its output, so closing it
+// early discards the answer; there the writer is left open until the run ends.
 func (p *dockerProcess) stdin() io.WriteCloser {
+	if p.tty {
+		return nopWriteCloser{writer: p.conn}
+	}
 	return stdinWriter{writer: p.conn, closeWrite: p.closeWrite}
 }
 
@@ -752,6 +673,12 @@ type stdinWriter struct {
 
 func (s stdinWriter) Write(b []byte) (int, error) { return s.writer.Write(b) }
 func (s stdinWriter) Close() error                { return s.closeWrite() }
+
+// nopWriteCloser writes to a container's standard input and leaves it open.
+type nopWriteCloser struct{ writer io.Writer }
+
+func (n nopWriteCloser) Write(b []byte) (int, error) { return n.writer.Write(b) }
+func (n nopWriteCloser) Close() error                { return nil }
 
 // waitTimeout bounds how long a code is waited for: a run that never ends is a failed session.
 const waitTimeout = 10 * time.Minute

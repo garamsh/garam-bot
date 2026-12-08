@@ -95,7 +95,11 @@ func TestLogin_AWorkspaceReadsTheReadOnlyFolderAndKeepsItsHome(t *testing.T) {
 	object := "garam-conformance-login-" + name
 	inspected, err := engine.ContainerInspect(t.Context(), object, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	assert.Subset(t, inspected.Container.Config.Env, []string{"HOME=/workspace/.home", "CLAUDE_CONFIG_DIR=" + containerworkspace.LoginPath})
+	assert.Subset(t, inspected.Container.Config.Env, []string{
+		"HOME=/workspace/.home",
+		"CLAUDE_CONFIG_DIR=/workspace/.claude",
+		containerworkspace.LoginTokenFileEnv + "=" + containerworkspace.LoginPath + "/" + containerworkspace.LoginTokenFile,
+	})
 	stat, err := engine.ContainerStatPath(t.Context(), object, client.ContainerStatPathOptions{Path: "/workspace/.home"})
 	require.NoError(t, err)
 	assert.True(t, stat.Stat.Mode.IsDir(), "HOME is a directory before anything writes it")

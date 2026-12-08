@@ -37,11 +37,10 @@ func TestLoginRun_ARealContainerSignsInAndWritesTheStore(t *testing.T) {
 	require.NoError(t, os.Chmod(store, 0o777))
 
 	runner, err := New(Config{
-		Harness: "fake", Image: image, Store: store, StateDir: filepath.Join(dir, "state"),
+		Harness: "fake", Image: image, Store: store,
 		LoginCommand: []string{"/bin/sh", "-c",
 			"echo 'open https://login.example/authorize?code=1 to sign in'; read code; echo sk-ant-oat01-real-token"},
-		CheckCommand: []string{"/bin/sh", "-c",
-			`test -f /claude-login/.credentials.json && echo '{"loggedIn":true,"email":"person@example"}'`},
+		CheckCommand: `test -n "$CLAUDE_CODE_OAUTH_TOKEN" && echo '{"loggedIn":true,"email":"person@example"}'`,
 	})
 	require.NoError(t, err)
 
@@ -50,12 +49,12 @@ func TestLoginRun_ARealContainerSignsInAndWritesTheStore(t *testing.T) {
 	assert.Equal(t, "https://login.example/authorize?code=1", run.URL(), "LOGIN-5")
 
 	account, ok := run.Code("the-code")
-	require.True(t, ok, "the run's token verified and the store swapped (LOGIN-4, LOGIN-6)")
+	require.True(t, ok, "the run's token verified and the store written (LOGIN-4, LOGIN-6)")
 	assert.Equal(t, "person@example", account)
 
-	// The store holds the credentials file the token was written as, as the harness image's uid
-	// (LOGIN-4, ADR 0058). The test's own account cannot read a 0600 file of another uid.
-	got := readAsRoot(t, image, store, ".credentials.json")
+	// The store holds the token, as the harness image's uid (LOGIN-4, ADR 0058). The test's own
+	// account cannot read a 0600 file of another uid.
+	got := readAsRoot(t, image, store, tokenName)
 	assert.Contains(t, got, "sk-ant-oat01-real-token", "the token reached the store")
 }
 
@@ -70,13 +69,13 @@ func TestLoginRun_ARealContainerLeavesTheStoreWhenTheCheckRefuses(t *testing.T) 
 	store := filepath.Join(dir, "store")
 	require.NoError(t, os.MkdirAll(store, 0o700))
 	require.NoError(t, os.Chmod(store, 0o777))
-	before := `{"dummy":"unchanged"}`
-	require.NoError(t, os.WriteFile(filepath.Join(store, ".credentials.json"), []byte(before), 0o644))
+	before := "the-old-token\n"
+	require.NoError(t, os.WriteFile(filepath.Join(store, tokenName), []byte(before), 0o644))
 
 	runner, err := New(Config{
-		Harness: "fake", Image: image, Store: store, StateDir: filepath.Join(dir, "state"),
+		Harness: "fake", Image: image, Store: store,
 		LoginCommand: []string{"/bin/sh", "-c", "echo https://login.example/authorize; read code; echo sk-ant-oat01-real-token"},
-		CheckCommand: []string{"/bin/sh", "-c", `echo '{"loggedIn":false}'`},
+		CheckCommand: `echo '{"loggedIn":false}'`,
 	})
 	require.NoError(t, err)
 	run, err := runner.SignIn(context.Background())
@@ -84,7 +83,7 @@ func TestLoginRun_ARealContainerLeavesTheStoreWhenTheCheckRefuses(t *testing.T) 
 	_, ok := run.Code("the-code")
 	assert.False(t, ok, "a token the harness refuses fails the session")
 
-	got := readAsRoot(t, image, store, ".credentials.json")
+	got := readAsRoot(t, image, store, tokenName)
 	assert.Equal(t, before, got, "a session that fails leaves the store as it was (LOGIN-4)")
 }
 

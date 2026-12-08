@@ -210,7 +210,7 @@ func daemonOptions(cfg daemonConfig) (daemon.Options, error) {
 	if cfg.userLoginDir != "" {
 		runner, err := loginrun.New(loginrun.Config{
 			Harness: loginHarness, Image: cfg.workspaceImages[loginHarness],
-			Store: cfg.userLoginDir, StateDir: cfg.options.StateDir, EngineHost: cfg.containerHost,
+			Store: cfg.userLoginDir, EngineHost: cfg.containerHost,
 			Logger: cfg.options.Logger,
 		})
 		if err != nil {

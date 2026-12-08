@@ -90,6 +90,9 @@ type session struct {
 	model  *proxy
 	tools  map[string]*proxy
 	claude string
+	// userLoginToken is the place owner's long-lived token, read once when the session starts and
+	// given to the harness process alone through CLAUDE_CODE_OAUTH_TOKEN (ADR 0058, MODEL-1).
+	userLoginToken string
 	// resumable is whether the harness's own session of claude has a turn to continue.
 	resumable bool
 }
@@ -164,9 +167,11 @@ func (a *Adapter) serveSession(w http.ResponseWriter, r *http.Request, id string
 			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, err.Error())
 			return
 		}
-		if spec.Model.UserLogin && !hasUserHome() {
-			refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "model.userLogin: the adapter has no user's home directory to find a login in")
-			return
+		if spec.Model.UserLogin {
+			if _, err := userLoginToken(); err != nil {
+				refuse(w, http.StatusBadRequest, v1alpha1.CodeInvalid, "model.userLogin: "+err.Error())
+				return
+			}
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -239,6 +244,11 @@ func (a *Adapter) newSession(id string, spec v1alpha1.SessionSpec) (s *session, 
 	// The file names loopback addresses only, so it holds no credential.
 	if err := os.WriteFile(filepath.Join(dir, "mcp.json"), raw, 0o600); err != nil {
 		return nil, err
+	}
+	if spec.Model.UserLogin {
+		if s.userLoginToken, err = userLoginToken(); err != nil {
+			return nil, err
+		}
 	}
 
 	return s, nil
@@ -432,11 +442,16 @@ func (a *Adapter) harnessEnv(s *session) []string {
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 	}
 	if s.spec.Model.UserLogin {
+		// The harness's own configuration directory is the Bot's, writable, and separate from the
+		// read-only store the token is read from (ADR 0058 decision 4). The token is given to the
+		// harness process alone, never the container's environment, so it reaches no other process
+		// and no inspection of the container (LOGIN-7).
 		for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR", "USER", "LOGNAME"} {
 			if value := os.Getenv(name); value != "" {
 				env = append(env, name+"="+value)
 			}
 		}
+		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+s.userLoginToken)
 	} else {
 		env = append(env,
 			"HOME="+filepath.Join(s.dir, "home"),
@@ -457,16 +472,23 @@ func (a *Adapter) harnessEnv(s *session) []string {
 	return append(env, a.cfg.Env...)
 }
 
-// hasUserHome reports whether the adapter runs with a home directory a user's login can be in. The
-// login itself is the harness's to find: the adapter reads none of it (MODEL-1).
-func hasUserHome() bool {
-	home := os.Getenv("HOME")
-	if !filepath.IsAbs(home) {
-		return false
+// userLoginToken is the place owner's long-lived token, read from the file the workspace names
+// (CLAUDE_CODE_OAUTH_TOKEN_FILE), which the place wrote and mounted read-only (ADR 0058, MODEL-1).
+// The adapter holds it for the session and gives it to the harness process alone.
+func userLoginToken() (string, error) {
+	path := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE")
+	if !filepath.IsAbs(path) {
+		return "", errors.New("the adapter has no user-login token file to read")
 	}
-	info, err := os.Stat(home)
-
-	return err == nil && info.IsDir()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read the user-login token file: %w", err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", errors.New("the user-login token file is empty")
+	}
+	return token, nil
 }
 
 func prompt(task v1alpha1.TaskRequest) string {

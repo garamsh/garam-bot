@@ -132,7 +132,7 @@ func TestLogins_SessionAnswersHTTPSAlone(t *testing.T) {
 
 func TestLogins_CancelAndExpire(t *testing.T) {
 	f, _, svc := loginFixture(t)
-	l, err := svc.StartLogin(context.Background(), "claude-code")
+	_, err := svc.StartLogin(context.Background(), "claude-code")
 	require.NoError(t, err)
 	cancelled, err := svc.CancelLogin("claude-code")
 	require.NoError(t, err)
@@ -141,7 +141,7 @@ func TestLogins_CancelAndExpire(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.SessionCancelled, again.Session.State, "an ended session is left as it is (LOGIN-8)")
 
-	l, err = svc.StartLogin(context.Background(), "claude-code")
+	l, err := svc.StartLogin(context.Background(), "claude-code")
 	require.NoError(t, err)
 	require.Equal(t, v1alpha1.SessionWaitingForCode, l.Session.State)
 	f.clock.Add(v1alpha1.CodeWait)

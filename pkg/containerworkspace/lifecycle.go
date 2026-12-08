@@ -93,7 +93,9 @@ func (p *Provider) build(ctx context.Context, name v1alpha1.Name, spec v1alpha1.
 	}
 	var dirs []string
 	if p.mountsLogin(spec.Image) {
-		dirs = []string{homePath}
+		// HOME and the Bot's own CLAUDE_CONFIG_DIR, both on the data volume and writable (ADR 0058
+		// decision 4).
+		dirs = []string{homePath, configPath}
 	}
 	archive, err := dataDirArchive(dirs...)
 	if err != nil {

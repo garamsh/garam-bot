@@ -3,7 +3,6 @@ package loginrun
 import (
 	"context"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,18 +19,18 @@ type fakeEngine struct {
 	mu     sync.Mutex
 	runs   []spec
 	starts []spec
-	// login is the sign-in run's output, and check the check's. checkStatus is the check's exit code.
-	login       string
-	check       string
-	checkStatus int
+	// login is the sign-in run's output, verify the check's, and status its exit code.
+	login  string
+	verify string
+	status int
 }
 
 func (e *fakeEngine) run(_ context.Context, c spec) (int, []byte, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runs = append(e.runs, c)
-	if len(c.command) > 0 && c.command[0] == "check" {
-		return e.checkStatus, []byte(e.check), nil
+	if strings.Contains(strings.Join(c.command, " "), "$(cat") {
+		return e.status, []byte(e.verify), nil
 	}
 	return 0, nil, nil
 }
@@ -51,16 +50,14 @@ func (e *fakeEngine) calls() []string {
 	for _, c := range e.runs {
 		script := strings.Join(c.command, " ")
 		switch {
-		case len(c.command) > 0 && c.command[0] == "check":
-			names = append(names, "check")
-		case strings.Contains(script, "mkdir"):
-			names = append(names, "stage")
 		case strings.Contains(script, "cat >"):
-			names = append(names, "token")
-		case strings.Contains(script, "cp -a"):
-			names = append(names, "swap")
-		case strings.Contains(script, "rm -rf"):
+			names = append(names, "write")
+		case strings.Contains(script, "rm -f"):
 			names = append(names, "cleanup")
+		case strings.Contains(script, "cat /store/oauth-token"):
+			names = append(names, "check")
+		case strings.Contains(script, "$(cat"):
+			names = append(names, "verify")
 		default:
 			names = append(names, script)
 		}
@@ -84,26 +81,19 @@ func (p *fakeProcess) stdin() io.WriteCloser {
 func (p *fakeProcess) wait() (int, error) { return p.status, nil }
 func (p *fakeProcess) end() error         { return nil }
 
-type nopWriteCloser struct{ io.Writer }
-
-func (nopWriteCloser) Close() error { return nil }
-
-func testHarness(t *testing.T, engine engine) *harness {
-	t.Helper()
-	dir := t.TempDir()
+func testHarness(engine engine) *harness {
 	return &harness{cfg: Config{
-		Harness: "claude-code", Image: "claude-code@sha256:0",
-		Store: filepath.Join(dir, "store"), StateDir: filepath.Join(dir, "state"),
-		LoginCommand: []string{"login"}, CheckCommand: []string{"check"},
+		Harness: "claude-code", Image: "claude-code@sha256:0", Store: "/var/lib/garam-bot-login",
+		LoginCommand: []string{"login"}, CheckCommand: "check",
 	}, engine: engine}
 }
 
-func TestHarness_SignInFindsTheAddressWritesTheTokenAndSwapsOnSuccess(t *testing.T) {
+func TestHarness_SignInWritesTheTokenAndOnlyAfterTheCheck(t *testing.T) {
 	engine := &fakeEngine{
-		login: "Open https://claude.ai/oauth/authorize?code=1 to sign in\nsk-ant-oat01-test-token\n",
-		check: `{"loggedIn":true,"email":"person@example"}`,
+		login:  "Open https://claude.ai/oauth/authorize?code=1 to sign in\nsk-ant-oat01-test-token\n",
+		verify: `{"loggedIn":true,"email":"person@example"}`,
 	}
-	h := testHarness(t, engine)
+	h := testHarness(engine)
 	run, err := h.SignIn(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "https://claude.ai/oauth/authorize?code=1", run.URL(), "LOGIN-5")
@@ -112,58 +102,55 @@ func TestHarness_SignInFindsTheAddressWritesTheTokenAndSwapsOnSuccess(t *testing
 	require.True(t, ok, "LOGIN-6")
 	assert.Equal(t, "person@example", account, "the account the check names (LOGIN-1)")
 
-	// The staging copy, the token write, the check and the swap, in that order (LOGIN-4, LOGIN-7).
-	assert.Equal(t, []string{"stage", "token", "check", "swap"}, engine.calls())
+	// The check runs before the store is written, in that order (LOGIN-4, LOGIN-7).
+	assert.Equal(t, []string{"verify", "write"}, engine.calls())
 
-	// The staging copy runs as the harness image's uid and mounts the staging parent alone, never
-	// the whole state directory (LOGIN-4).
-	stage := engine.runs[0]
-	assert.Equal(t, harnessUser, stage.user)
-	assert.Equal(t, h.parent(), stage.mounts[0].source)
-	assert.NotEqual(t, h.cfg.StateDir, stage.mounts[0].source)
-
-	// The token travels on the write run's standard input, not its command line (LOGIN-7).
+	// The token travels on the write run's standard input, as the token itself, never in a command
+	// line or the environment (LOGIN-7).
 	write := engine.runs[1]
-	assert.Equal(t, string(credentialsJSON("sk-ant-oat01-test-token")), string(write.stdin))
+	assert.Equal(t, "sk-ant-oat01-test-token", string(write.stdin))
 	assert.NotContains(t, strings.Join(write.command, " "), "sk-ant-")
+	assert.Contains(t, strings.Join(write.command, " "), tokenName, "the token is written to the store")
 
-	// The sign-in run holds no log driver, so the token reaches none (LOGIN-7, DMN-6).
+	// The sign-in run has a terminal, which `claude setup-token` needs, and no log driver (N3,
+	// LOGIN-7).
 	require.Len(t, engine.starts, 1)
+	assert.True(t, engine.starts[0].tty)
 	assert.True(t, engine.starts[0].noLog)
 }
 
 func TestHarness_SignInWithoutAnAddress(t *testing.T) {
-	h := testHarness(t, &fakeEngine{login: "no address here\n"})
+	h := testHarness(&fakeEngine{login: "no address here\n"})
 	_, err := h.SignIn(context.Background())
 	assert.Error(t, err, "LOGIN-5")
 }
 
 func TestHarness_CodeRefusesATokenTheCheckRefuses(t *testing.T) {
 	engine := &fakeEngine{
-		login: "https://claude.ai/oauth/authorize\nsk-ant-oat01-test-token\n",
-		check: `{"loggedIn":false}`,
+		login:  "https://claude.ai/oauth/authorize\nsk-ant-oat01-test-token\n",
+		verify: `{"loggedIn":false}`,
 	}
-	h := testHarness(t, engine)
+	h := testHarness(engine)
 	run, err := h.SignIn(context.Background())
 	require.NoError(t, err)
 	_, ok := run.Code("the-code")
 	assert.False(t, ok, "a token the harness refuses leaves the store as it was (LOGIN-4)")
-	// The staging copy, the token write and the check ran; the swap did not.
-	assert.Equal(t, []string{"stage", "token", "check"}, engine.calls())
+	// The check ran; the store was never written.
+	assert.Equal(t, []string{"verify"}, engine.calls())
 }
 
-func TestHarness_CodeDoesNotSwapAfterACancel(t *testing.T) {
+func TestHarness_CodeDoesNotWriteAfterACancel(t *testing.T) {
 	engine := &fakeEngine{
-		login: "https://claude.ai/oauth/authorize\nsk-ant-oat01-test-token\n",
-		check: `{"loggedIn":true}`,
+		login:  "https://claude.ai/oauth/authorize\nsk-ant-oat01-test-token\n",
+		verify: `{"loggedIn":true}`,
 	}
-	h := testHarness(t, engine)
+	h := testHarness(engine)
 	run, err := h.SignIn(context.Background())
 	require.NoError(t, err)
 	run.End()
 	_, ok := run.Code("the-code")
-	assert.False(t, ok, "a cancelled session never reaches the store (LOGIN-8)")
-	assert.NotContains(t, engine.calls(), "swap", "a cancelled session never swaps (LOGIN-8)")
+	assert.False(t, ok, "a cancelled session never writes the store (LOGIN-8)")
+	assert.NotContains(t, engine.calls(), "write", "a cancelled session never writes the store (LOGIN-8)")
 }
 
 func TestHarness_CheckReportsWhatTheHarnessFinds(t *testing.T) {
@@ -177,7 +164,7 @@ func TestHarness_CheckReportsWhatTheHarnessFinds(t *testing.T) {
 		"a failure": {"boom", 1, v1alpha1.LoginUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := testHarness(t, &fakeEngine{check: c.output, checkStatus: c.status})
+			h := testHarness(&fakeEngine{verify: c.output, status: c.status})
 			state, _, err := h.Check(context.Background())
 			require.NoError(t, err)
 			assert.Equal(t, c.state, state, "LOGIN-2")
@@ -188,10 +175,12 @@ func TestHarness_CheckReportsWhatTheHarnessFinds(t *testing.T) {
 func TestContainerSpec_PinsTheSandbox(t *testing.T) {
 	config, host := containerSpec(spec{
 		image: "harness@sha256:0", user: harnessUser, command: []string{"claude", "setup-token"},
-		mounts: []bind{{source: "/state/login", target: stagingMount}}, network: true, noLog: true,
+		mounts: []bind{{source: "/var/lib/garam-bot-login", target: storeMount}}, network: true,
+		tty: true, noLog: true,
 	}, true)
 	assert.Equal(t, "harness@sha256:0", config.Image)
 	assert.Equal(t, harnessUser, config.User)
+	assert.True(t, config.Tty, "the sign-in needs a terminal (N3)")
 	assert.True(t, config.OpenStdin)
 	assert.True(t, config.StdinOnce)
 	assert.Equal(t, []string{"ALL"}, host.CapDrop, "no capability (never --privileged)")
@@ -201,8 +190,8 @@ func TestContainerSpec_PinsTheSandbox(t *testing.T) {
 	require.Len(t, host.Mounts, 1)
 	assert.False(t, host.Mounts[0].ReadOnly)
 
-	// A check mounts the store read-only and needs no network (LOGIN-2).
-	_, check := containerSpec(spec{user: harnessUser, mounts: []bind{{source: "/store", target: loginPath, readOnly: true}}}, false)
+	// A check mounts the store read-only, needs no network and has no terminal (LOGIN-2).
+	_, check := containerSpec(spec{user: harnessUser, mounts: []bind{{source: "/store", target: storeMount, readOnly: true}}}, false)
 	assert.Equal(t, container.NetworkMode("none"), check.NetworkMode)
 	assert.True(t, check.Mounts[0].ReadOnly)
 	assert.NotEqual(t, container.LogConfig{Type: "none"}, check.LogConfig)
