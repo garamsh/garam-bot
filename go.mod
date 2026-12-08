@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/containerd/errdefs v1.0.0
-	github.com/garamsh/garam-bot/api v0.19.0
+	github.com/garamsh/garam-bot/api v0.20.0
 	github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.2
 	github.com/garamsh/naru/lib/machineapi v0.0.0-20261204231715-2307b7df5640
 	github.com/go-jose/go-jose/v4 v4.1.9
@@ -96,7 +96,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.45.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/oauth2 v0.36.0 // indirect
+	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect

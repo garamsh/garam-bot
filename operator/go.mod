@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/distribution/reference v0.6.0
 	github.com/garamsh/garam-bot v0.11.2-0.20261129130800-4fdb853dd6ed
-	github.com/garamsh/garam-bot/api v0.19.0
+	github.com/garamsh/garam-bot/api v0.20.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-logr/logr v1.4.4
 	github.com/moby/patternmatcher v0.6.1
