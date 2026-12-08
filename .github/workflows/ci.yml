@@ -45,6 +45,13 @@ jobs:
           setup_only: true
           version: "1.72.0"
       - run: make proto
+      # Ubuntu 24.04 defaults kernel.apparmor_restrict_unprivileged_userns to 1,
+      # which transitions an unconfined process that creates a user namespace into
+      # the unprivileged_userns profile and denies CAP_NET_ADMIN inside it. The
+      # workspacefile filter installs nftables in such a namespace, so with the
+      # restriction on the runner cannot exercise that boundary; this lifts it, the
+      # standard way on this image (#1465).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The runner is not root, so the user-namespace cases in `make ci`
       # take the unprivileged NoNetwork path (ADR 0010), and on a contributor's
       # host that refuses the clone they skip. Here a refusal would leave the
