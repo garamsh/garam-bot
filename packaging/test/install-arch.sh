@@ -39,4 +39,8 @@ id -nG garam-bot | grep -qw docker || fail "garam-bot is not in docker"
 
 systemd-analyze verify "$unit" || fail "$unit does not verify"
 
+pacman -R --noconfirm garam-bot-daemon
+[ ! -e /usr/bin/garam-bot ] || fail "/usr/bin/garam-bot is left after the removal"
+[ ! -e /etc/garam-bot ] || fail "/etc/garam-bot is left after the removal"
+
 echo "install test: $package passed"
