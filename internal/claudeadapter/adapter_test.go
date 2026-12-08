@@ -541,7 +541,7 @@ func TestAdapter_RefusesUserLoginWithoutATokenFile(t *testing.T) {
 	empty := filepath.Join(t.TempDir(), "empty")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
 	for name, file := range map[string]string{
-		"no file named":       "",
+		"an empty name":       "",
 		"a relative path":     "oauth-token",
 		"a file that is gone": filepath.Join(t.TempDir(), "gone"),
 		"an empty file":       empty,
@@ -557,6 +557,41 @@ func TestAdapter_RefusesUserLoginWithoutATokenFile(t *testing.T) {
 			// The control: the same adapter takes a session through the gateway.
 			status, body = r.do(http.MethodPut, "sessions/one", gateway)
 			assert.Equal(t, http.StatusCreated, status, string(body))
+		})
+	}
+}
+
+// TestAdapter_WithNoTokenFileNamedLeavesTheLoginToTheHarness holds MODEL-1 before release 0.6.0,
+// which 0.6.0 keeps where the place names no token file: the harness finds the user's login in a home
+// directory, and the adapter reads none and refuses a session without one.
+func TestAdapter_WithNoTokenFileNamedLeavesTheLoginToTheHarness(t *testing.T) {
+	unset := func(name string) {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	unset("CLAUDE_CODE_OAUTH_TOKEN_FILE")
+	unset("CLAUDE_CODE_OAUTH_TOKEN")
+
+	t.Run("with a home directory", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		r := newRig(t)
+		r.spec.Model = v1alpha1.Model{UserLogin: true, Name: "a-model"}
+		env := r.seenBy(t)
+		assert.Equal(t, home, env["HOME"])
+		assert.NotContains(t, env, "CLAUDE_CODE_OAUTH_TOKEN", "the adapter supplies no login (MODEL-1)")
+	})
+	for name, home := range map[string]string{
+		"no HOME":             "",
+		"a HOME that is gone": filepath.Join(t.TempDir(), "gone"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", home)
+			r := newRig(t)
+			r.spec.Model = v1alpha1.Model{UserLogin: true}
+			status, body := r.do(http.MethodPut, "sessions/one", r.spec)
+			assert.Equal(t, http.StatusBadRequest, status, string(body))
+			assert.Contains(t, string(body), `"invalid"`)
 		})
 	}
 }
