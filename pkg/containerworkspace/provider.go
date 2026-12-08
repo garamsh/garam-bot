@@ -79,8 +79,10 @@ func New(cfg Config) (*Provider, error) {
 // Close ends the provider's connections to the engine.
 func (p *Provider) Close() error { return p.engine.Close() }
 
-// Capabilities reports what the engine cannot do as false: it enforces no egress rule and
-// snapshots no volume (NET-1, SNAP-3). PublicNetwork is the place's setting.
+// Capabilities reports what the engine cannot do as false: it snapshots no volume (SNAP-3). Egress
+// is the place's setting: where its network is on, the provider enforces the spec's rules as a filter
+// in the workspace's own network namespace (NET-1); where it is off, a workspace has no network and
+// the provider refuses any rule. PublicNetwork is the place's setting too.
 func (p *Provider) Capabilities(context.Context) (v1alpha1.Capabilities, error) {
-	return v1alpha1.Capabilities{Stdin: true, Labels: true, PublicNetwork: p.cfg.PublicNetwork}, nil
+	return v1alpha1.Capabilities{Stdin: true, Labels: true, Egress: p.cfg.PublicNetwork, PublicNetwork: p.cfg.PublicNetwork}, nil
 }

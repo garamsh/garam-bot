@@ -14,6 +14,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 )
 
 func TestRefused_CoversEveryAddressAWorkspaceMayNotReachAndNoPublicOne(t *testing.T) {
@@ -59,16 +61,35 @@ func TestHolderFor_HoldsOneCapabilityOnThePlacesNetworkAndNeverRestartsItself(t 
 	assert.Equal(t, resolvers, host.DNS)
 }
 
+// A workspace with egress rules is permitted each rule's prefix over its protocol and ports, and a
+// DNS query to the place's resolvers on port 53; one with none keeps the place's own rule.
+func TestFilterArgs_NarrowsToTheSpecsRulesWhereItDeclaresThem(t *testing.T) {
+	p := provider(t)
+
+	permit, err := p.filterArgs([]v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.0/24"), Protocol: v1alpha1.ProtocolTCP}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"permit", "1.1.1.1,8.8.8.8", "93.184.216.0/24/tcp"}, permit, "every port where the rule names none")
+
+	withPorts, err := p.filterArgs([]v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.0/24"), Protocol: v1alpha1.ProtocolUDP, Ports: []v1alpha1.PortRange{{First: 443, Last: 443}, {First: 8000, Last: 8080}}}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"permit", "1.1.1.1,8.8.8.8", "93.184.216.0/24/udp/443,8000-8080"}, withPorts)
+
+	refuse, err := p.filterArgs(nil)
+	require.NoError(t, err)
+	assert.Equal(t, "refuse", refuse[0], "no rule keeps the place's own rule")
+	assert.Contains(t, refuse, "10.0.0.0/8")
+}
+
 func TestNetworkMode_IsNoneWhileThePlacesNetworkIsOff(t *testing.T) {
 	p := provider(t)
 
-	mode, err := p.networkMode(t.Context(), "ws")
+	mode, err := p.networkMode(t.Context(), "ws", nil)
 	require.NoError(t, err, "off, no engine is asked for anything")
 	assert.Equal(t, container.NetworkMode("none"), mode)
 
 	// The control: on, a network is made, which this engine cannot answer.
 	p.cfg.PublicNetwork = true
-	_, err = p.networkMode(t.Context(), "ws")
+	_, err = p.networkMode(t.Context(), "ws", nil)
 	assert.Error(t, err)
 }
 

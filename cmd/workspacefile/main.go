@@ -4,9 +4,12 @@
 // <port>" joins stdin and stdout to a TCP port on the workspace's loopback. The provider runs it in
 // the workspace through exec, so no image has to carry a shell or cat for the file calls
 // (interface 3, FILE-1), and a workspace with no network is still dialled (DIAL-1). "workspacefile
-// guard <prefix>..." and "workspacefile block <prefix>..." refuse the IPv4 prefixes to the network
+// guard <policy> ..." and "workspacefile block <policy> ..." install a filter in the network
 // namespace they run in, which needs CAP_NET_ADMIN there and so is never the workspace itself: guard
-// then holds the namespace open, and block ends.
+// then holds the namespace open, and block ends. A policy is "refuse <prefix>...", which refuses
+// those IPv4 prefixes, or "permit <resolvers> <rule>...", which permits each rule's prefix over its
+// protocol and ports, and a DNS query to the resolvers on port 53, and refuses everything else
+// (interface 3's NET-1). A rule is "<prefix>/<protocol>[/<ports>]".
 package main
 
 import (
@@ -39,7 +42,7 @@ func main() {
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	filters := len(args) > 0 && (args[0] == "guard" || args[0] == "block")
 	if len(args) != 2 && !filters {
-		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir> | dial <port> | guard <prefix>... | block <prefix>...")
+		fmt.Fprintln(errOut, "usage: workspacefile read <path> | write <path> | install <dir> | dial <port> | guard <policy> ... | block <policy> ...")
 		return exitFailure
 	}
 	var err error
@@ -47,7 +50,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	case "guard":
 		err = guard(args[1:])
 	case "block":
-		err = block(blockTable, args[1:])
+		err = block(args[1:])
 	case "read":
 		err = readFile(args[1], out)
 	case "write":

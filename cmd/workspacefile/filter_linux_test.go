@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"os"
@@ -118,4 +119,98 @@ func readBackFilter(t *testing.T) {
 		}
 	}
 	assert.Len(t, chains, 2)
+
+	readBackAllow(t)
 }
+
+// readBackAllow installs the allow filter and reads the kernel's rules back: each rule's prefix over
+// its protocol and ports is accepted, a DNS query to the resolver on port 53 is accepted whatever
+// its protocol, and one rule refuses everything else.
+func readBackAllow(t *testing.T) {
+	everyPort := netip.MustParsePrefix("93.184.216.0/24")
+	onPorts := netip.MustParsePrefix("198.51.100.0/24")
+	resolver := netip.MustParseAddr("1.1.1.1")
+	require.NoError(t, installAllowFilter(blockTable, []permitRule{
+		{prefix: everyPort, proto: "tcp"},
+		{prefix: onPorts, proto: "udp", ports: []portRange{{first: 443, last: 443}, {first: 8000, last: 8080}}},
+	}, []netip.Addr{resolver}))
+
+	conn, err := nftables.New()
+	require.NoError(t, err)
+	table := &nftables.Table{Name: blockTable, Family: nftables.TableFamilyINet}
+	rules, err := conn.GetRules(table, &nftables.Chain{Name: "output", Table: table})
+	require.NoError(t, err)
+
+	type matched struct {
+		address netip.Prefix
+		proto   *uint8
+		ports   []portRange
+	}
+	var accepted []matched
+	var rejected int
+	for _, rule := range rules {
+		last := rule.Exprs[len(rule.Exprs)-1]
+		if _, ok := last.(*expr.Reject); ok {
+			rejected++
+			assert.False(t, slices.ContainsFunc(rule.Exprs, func(e expr.Any) bool { _, ok := e.(*expr.Cmp); return ok }), "the last rule refuses whatever is left, with no match")
+			continue
+		}
+		if v, ok := last.(*expr.Verdict); !ok || v.Kind != expr.VerdictAccept {
+			continue
+		}
+		m := matched{}
+		for i, e := range rule.Exprs {
+			switch e := e.(type) {
+			case *expr.Meta:
+				if e.Key != expr.MetaKeyL4PROTO || i+1 >= len(rule.Exprs) {
+					continue
+				}
+				if cmp, ok := rule.Exprs[i+1].(*expr.Cmp); ok && len(cmp.Data) == 1 {
+					proto := cmp.Data[0]
+					m.proto = &proto
+				}
+			case *expr.Bitwise:
+				if i+1 >= len(rule.Exprs) {
+					continue
+				}
+				cmp, ok := rule.Exprs[i+1].(*expr.Cmp)
+				require.True(t, ok)
+				bits := 0
+				for _, b := range e.Mask {
+					for ; b != 0; b <<= 1 {
+						bits++
+					}
+				}
+				m.address = netip.PrefixFrom(netip.AddrFrom4([4]byte(cmp.Data)), bits)
+			case *expr.Payload:
+				if e.Base != expr.PayloadBaseTransportHeader {
+					continue
+				}
+				for j := i + 1; j < len(rule.Exprs); j++ {
+					cmp, ok := rule.Exprs[j].(*expr.Cmp)
+					if !ok {
+						break
+					}
+					switch cmp.Op {
+					case expr.CmpOpEq:
+						port := binary.BigEndian.Uint16(cmp.Data)
+						m.ports = append(m.ports, portRange{first: port, last: port})
+					case expr.CmpOpGte:
+						m.ports = append(m.ports, portRange{first: binary.BigEndian.Uint16(cmp.Data)})
+					case expr.CmpOpLte:
+						require.NotEmpty(t, m.ports)
+						m.ports[len(m.ports)-1].last = binary.BigEndian.Uint16(cmp.Data)
+					}
+				}
+			}
+		}
+		accepted = append(accepted, m)
+	}
+	assert.Equal(t, 1, rejected, "one rule refuses whatever no rule accepts")
+	assert.Contains(t, accepted, matched{address: netip.PrefixFrom(resolver, resolver.BitLen()), ports: []portRange{{first: 53, last: 53}}}, "a DNS query to the resolver on port 53 is accepted, whatever its protocol")
+	assert.Contains(t, accepted, matched{address: everyPort, proto: ptr(uint8(unix.IPPROTO_TCP))}, "the rule over every port is accepted on its protocol alone")
+	assert.Contains(t, accepted, matched{address: onPorts, proto: ptr(uint8(unix.IPPROTO_UDP)), ports: []portRange{{first: 443, last: 443}}}, "a rule's single port")
+	assert.Contains(t, accepted, matched{address: onPorts, proto: ptr(uint8(unix.IPPROTO_UDP)), ports: []portRange{{first: 8000, last: 8080}}}, "a rule's port range")
+}
+
+func ptr[T any](v T) *T { return &v }

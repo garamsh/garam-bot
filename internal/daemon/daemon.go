@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"log/slog"
+	"net/netip"
 	"time"
 )
 
@@ -27,10 +28,14 @@ type Options struct {
 	Logger *slog.Logger
 	// Now is the clock; time.Now where nil.
 	Now func() time.Time
-	// WorkspaceNetwork is whether the place's workspace provider has its network on. A Bot that
-	// declares permissions.egress then reaches the public internet and not the hosts it names, which
-	// the provider cannot narrow to, and its status says so (ConditionEgressNarrowed).
+	// WorkspaceNetwork is whether the place's workspace provider has its network on. Where it is, a
+	// Bot that declares permissions.egress has its workspace narrowed to the hosts it names: the
+	// daemon resolves them and writes the addresses the place's rule allows into the spec (NET-1). A
+	// Bot that declares none has its workspace from a provider with no network.
 	WorkspaceNetwork bool
+	// EgressResolver resolves a declared egress host to its addresses; the host's own resolver where
+	// nil. The conformance fixture names a stand-in, so no test reaches DNS.
+	EgressResolver func(host string) ([]netip.Addr, error)
 	// WorkspaceProviderName is the name of the workspace provider the daemon links, as a
 	// WorkspaceClass names it; empty where it links none, and then no Bot has a workspace from it.
 	WorkspaceProviderName string

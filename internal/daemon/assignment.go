@@ -212,6 +212,8 @@ func (s *service) forgetLocked(name string) {
 	delete(s.activity, name)
 	// A Bot made again under the same name is another one, with new workspaces (interface 7's WS-1).
 	delete(s.botUIDs, name)
+	delete(s.egress, name)
+	delete(s.egressRemade, name)
 }
 
 // ageLocked writes Unresponsive for a Bot whose report is stale (DMN-2) and drops the finished tasks
@@ -268,30 +270,6 @@ func (s *service) availableLocked(bot *declaration.Bot) metav1.Condition {
 		}
 	}
 	return condition
-}
-
-// ConditionEgressNarrowed is the Bot condition the daemon writes, False, for a Bot that declares
-// permissions.egress and has a workspace from its provider where the network is on: the workspace
-// reaches the public internet, and not only the hosts the Bot names.
-const ConditionEgressNarrowed = "EgressNarrowed"
-
-// reasonHostsNotEnforced is ConditionEgressNarrowed's reason: the container provider enforces no
-// rule by host.
-const reasonHostsNotEnforced = "HostsNotEnforced"
-
-// egressLocked is the condition of a Bot's declared egress, and whether the daemon writes it: only a
-// Bot that declares egress where the network is on and has a workspace from the daemon's provider
-// has the workspace wider than it declared. s.mu is held.
-func (s *service) egressLocked(bot *declaration.Bot) (metav1.Condition, bool) {
-	if !s.opts.WorkspaceNetwork || len(bot.Spec.Permissions.Egress) == 0 || !s.hasWorkspaceLocked(bot) {
-		return metav1.Condition{}, false
-	}
-	return metav1.Condition{
-		Type: ConditionEgressNarrowed, Status: metav1.ConditionFalse, Reason: reasonHostsNotEnforced,
-		Message: "the container provider cannot narrow to the declared hosts: the workspace reaches the public internet, " +
-			"but no private, link-local or host address",
-		ObservedGeneration: bot.Generation,
-	}, true
 }
 
 // hasWorkspaceLocked reports whether the daemon gives the Bot a workspace: the harness has an image,

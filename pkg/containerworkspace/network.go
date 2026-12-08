@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -64,6 +65,32 @@ func refusedHere() ([]string, error) {
 	return refused(addresses), nil
 }
 
+// checkEgress refuses a rule the place's public rule does not allow. The provider narrows a
+// workspace to the rules its caller writes and never widens them, so a rule it cannot honour is
+// refused rather than dropped or run wider (NET-1). The daemon computes the intersection the place
+// allows and writes only that, so this is a backstop against another caller.
+func (p *Provider) checkEgress(egress []v1alpha1.EgressRule) error {
+	refused, err := refusedHere()
+	if err != nil {
+		return err
+	}
+	ranges := make([]netip.Prefix, 0, len(refused))
+	for _, prefix := range refused {
+		parsed, err := netip.ParsePrefix(prefix)
+		if err != nil {
+			return err
+		}
+		ranges = append(ranges, parsed)
+	}
+	for _, rule := range egress {
+		if !rule.Prefix.Addr().Is4() || slices.ContainsFunc(ranges, rule.Prefix.Overlaps) {
+			return fmt.Errorf("%w: egress to %s is outside the place's rule", v1alpha1.ErrInvalid, rule.Prefix)
+		}
+	}
+
+	return nil
+}
+
 // networked reports whether a workspace's container joins a holder's network namespace.
 func networked(c container.InspectResponse) bool {
 	return c.HostConfig != nil && c.HostConfig.NetworkMode.IsContainer()
@@ -96,11 +123,11 @@ func (p *Provider) ensureNetwork(ctx context.Context) error {
 // on the place's network, with the one capability its filter needs, which the workspace has not. It
 // has no restart policy: after the host restarts, a workspace cannot join it until Start has made its
 // filter again.
-func (p *Provider) holderFor(prefixes []string) (*container.Config, *container.HostConfig) {
+func (p *Provider) holderFor(args []string) (*container.Config, *container.HostConfig) {
 	config := &container.Config{
 		Image:  p.cfg.HelperImage,
 		User:   "0:0",
-		Cmd:    append([]string{"guard"}, prefixes...),
+		Cmd:    append([]string{"guard"}, args...),
 		Labels: map[string]string{labelPlace: p.cfg.Place},
 	}
 	host := &container.HostConfig{
@@ -115,9 +142,54 @@ func (p *Provider) holderFor(prefixes []string) (*container.Config, *container.H
 	return config, host
 }
 
+// filterArgs is the policy a holder's guard installs and the block probe repeats. With no egress
+// rule, the place's rule refuses the private, link-local, host and IPv6 ranges. With rules, the
+// workspace is permitted each rule's prefix over its protocol and ports — every port where the rule
+// names none — and a DNS query to the resolvers on port 53 alone, and refused everything else
+// (NET-1).
+func (p *Provider) filterArgs(egress []v1alpha1.EgressRule) ([]string, error) {
+	if len(egress) == 0 {
+		prefixes, err := refusedHere()
+		if err != nil {
+			return nil, err
+		}
+
+		return append([]string{"refuse"}, prefixes...), nil
+	}
+	names := make([]string, 0, len(resolvers))
+	for _, resolver := range resolvers {
+		names = append(names, resolver.String())
+	}
+	args := []string{"permit", strings.Join(names, ",")}
+	for _, rule := range egress {
+		args = append(args, permitArg(rule))
+	}
+
+	return args, nil
+}
+
+// permitArg is one egress rule as the helper's permit policy takes it:
+// <prefix>/<protocol>[/<ports>], the ports comma-separated, each first-last or one port.
+func permitArg(rule v1alpha1.EgressRule) string {
+	arg := rule.Prefix.String() + "/" + string(rule.Protocol)
+	if len(rule.Ports) == 0 {
+		return arg
+	}
+	ports := make([]string, 0, len(rule.Ports))
+	for _, p := range rule.Ports {
+		if p.First == p.Last {
+			ports = append(ports, strconv.Itoa(int(p.First)))
+			continue
+		}
+		ports = append(ports, fmt.Sprintf("%d-%d", p.First, p.Last))
+	}
+
+	return arg + "/" + strings.Join(ports, ",")
+}
+
 // buildNetwork makes the holder of a new workspace, filtered, and returns the network mode that
 // joins it. The helper image is held already: installHelper pulled it.
-func (p *Provider) buildNetwork(ctx context.Context, name v1alpha1.Name) (container.NetworkMode, error) {
+func (p *Provider) buildNetwork(ctx context.Context, name v1alpha1.Name, egress []v1alpha1.EgressRule) (container.NetworkMode, error) {
 	if err := p.ensureNetwork(ctx); err != nil {
 		return "", err
 	}
@@ -125,16 +197,16 @@ func (p *Provider) buildNetwork(ctx context.Context, name v1alpha1.Name) (contai
 	if err := p.removeHolder(ctx, name); err != nil {
 		return "", err
 	}
-	prefixes, err := refusedHere()
+	args, err := p.filterArgs(egress)
 	if err != nil {
 		return "", err
 	}
-	config, host := p.holderFor(prefixes)
+	config, host := p.holderFor(args)
 	created, err := p.engine.ContainerCreate(ctx, client.ContainerCreateOptions{Name: p.holderName(name), Config: config, HostConfig: host})
 	if err != nil {
 		return "", fmt.Errorf("create container %s: %w", p.holderName(name), err)
 	}
-	if err := p.startHolder(ctx, name, prefixes); err != nil {
+	if err := p.startHolder(ctx, name, args); err != nil {
 		return "", err
 	}
 
@@ -144,12 +216,12 @@ func (p *Provider) buildNetwork(ctx context.Context, name v1alpha1.Name) (contai
 // startHolder starts the holder and returns once its namespace is filtered: the guard installs its
 // filter in its own time, so the block run here is what the workspace's start waits for, and it
 // carries the addresses the host has now.
-func (p *Provider) startHolder(ctx context.Context, name v1alpha1.Name, prefixes []string) error {
+func (p *Provider) startHolder(ctx context.Context, name v1alpha1.Name, args []string) error {
 	holder := p.holderName(name)
 	if err := p.startContainer(ctx, holder); err != nil {
 		return err
 	}
-	res, err := p.exec(ctx, holder, append([]string{holderBinary, "block"}, prefixes...), nil)
+	res, err := p.exec(ctx, holder, append([]string{holderBinary, "block"}, args...), nil)
 	if err != nil {
 		return err
 	}
@@ -172,12 +244,16 @@ func (p *Provider) restoreNetwork(ctx context.Context, name v1alpha1.Name, c con
 			return fmt.Errorf("stop container %s: %w", c.Name, err)
 		}
 	}
-	prefixes, err := refusedHere()
+	spec, err := specOf(c)
+	if err != nil {
+		return err
+	}
+	args, err := p.filterArgs(spec.Egress)
 	if err != nil {
 		return err
 	}
 
-	return p.startHolder(ctx, name, prefixes)
+	return p.startHolder(ctx, name, args)
 }
 
 // refuseNetwork refuses a networked workspace where the place's network is off, and cuts it off:
@@ -233,12 +309,12 @@ func (p *Provider) stopContainer(ctx context.Context, id string) error {
 
 // networkMode is the network mode of a new workspace's container: none, its loopback alone, unless
 // the place's network is on, and then its holder's namespace, which this makes.
-func (p *Provider) networkMode(ctx context.Context, name v1alpha1.Name) (container.NetworkMode, error) {
+func (p *Provider) networkMode(ctx context.Context, name v1alpha1.Name, egress []v1alpha1.EgressRule) (container.NetworkMode, error) {
 	if !p.cfg.PublicNetwork {
 		return "none", nil
 	}
 
-	return p.buildNetwork(ctx, name)
+	return p.buildNetwork(ctx, name, egress)
 }
 
 func (p *Provider) removeHolder(ctx context.Context, name v1alpha1.Name) error {

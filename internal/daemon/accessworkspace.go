@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -103,9 +105,33 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 	if caps.Labels {
 		spec.Labels = map[string]string{labelBot: c.name, labelBotUID: c.bot.UID, labelAttachment: c.attachment}
 	}
+	if caps.Egress && c.bot.Egress {
+		// The Bot's declared hosts are resolved to the prefixes the place's rule allows and written
+		// as the workspace's egress (NET-1). A host that does not resolve waits: the daemon retries
+		// it, and the condition says so. A Bot whose every declared host is outside the place's rule
+		// acquires nothing: a workspace with no rule would have the whole place network, wider than
+		// the Bot declared.
+		rules, unresolved, err := c.place.EgressRules(c.name)
+		switch {
+		case err != nil:
+			return waiting("the daemon cannot resolve the bot's egress hosts: " + err.Error())
+		case len(unresolved) > 0:
+			return waiting("the daemon cannot resolve every host the bot declares: " + strings.Join(unresolved, ", "))
+		case len(rules) == 0:
+			return waiting("every host the bot declares is outside the place's network rule")
+		}
+		spec.Egress = rules
+	}
+	remade, err := s.remakeForEgress(ctx, provider, t.name, spec)
+	if err != nil {
+		return err
+	}
 	ws, _, err := provider.Create(ctx, t.name, spec)
 	if err != nil {
 		return providerError(err)
+	}
+	if remade {
+		c.place.SetEgressRemade(c.name)
 	}
 	switch ws.Status.Phase {
 	case workspace.PhaseStopped:
@@ -120,6 +146,39 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 		return providerError(err)
 	}
 	return s.writeWorkspace(w, c, t, ws)
+}
+
+// remakeForEgress deletes the workspace where the provider holds one whose egress differs from
+// spec's, so that a Bot whose declared hosts changed is made again rather than refused with
+// ErrConflict forever. The data volume goes with the workspace, as it does where a Bot's egress
+// declaration moves it between the place's two providers (dropOtherRoute).
+//
+// TODO(https://github.com/garamsh/garam-bot/issues/1473): interface 3's next release gains the
+// operation ADR 0059 decision 10 anticipates, which remakes a workspace keeping its data volume;
+// this then deletes the workload alone and the Bot's home survives.
+func (s *accessServer) remakeForEgress(ctx context.Context, provider workspace.Provider, name workspace.Name, spec workspace.Spec) (bool, error) {
+	held, err := provider.Get(ctx, name)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, providerError(err)
+	}
+	if sameEgress(held.Spec.Egress, spec.Egress) {
+		return false, nil
+	}
+	if err := provider.Delete(ctx, name); err != nil {
+		return false, providerError(err)
+	}
+
+	return true, nil
+}
+
+// sameEgress reports whether two rule lists are the same, as SameSpec compares them.
+func sameEgress(a, b []workspace.EgressRule) bool {
+	return slices.EqualFunc(a, b, func(x, y workspace.EgressRule) bool {
+		return x.Prefix == y.Prefix && x.Protocol == y.Protocol && slices.Equal(x.Ports, y.Ports)
+	})
 }
 
 func bytesOf(q resource.Quantity) uint64 {

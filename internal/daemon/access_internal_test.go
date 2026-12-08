@@ -10,11 +10,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +74,20 @@ func (p *onePlace) WorkspaceClass(name string) (declaration.WorkspaceClassSpec, 
 	return declaration.WorkspaceClassSpec{Provider: "container", Resources: declaration.WorkspaceResources{
 		CPU: resource.MustParse("1"), Memory: one, Disk: one,
 	}}, true
+}
+
+func (p *onePlace) EgressRules(name string) ([]workspace.EgressRule, []string, error) {
+	if p.Service != nil {
+		return p.Service.EgressRules(name)
+	}
+
+	return nil, nil, nil
+}
+
+func (p *onePlace) SetEgressRemade(name string) {
+	if p.Service != nil {
+		p.Service.SetEgressRemade(name)
+	}
 }
 
 func (p *onePlace) Place() v1alpha1.Place                 { return v1alpha1.Place{ID: "pc"} }
@@ -237,8 +254,15 @@ func TestAccessServer_ClosesOnlyTheDialsOfAWorkspaceTheProviderSaysStopped(t *te
 // network, and isolated the one beside it that has none.
 func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePlace, public, isolated workspace.Provider, svc Service) {
 	t.Helper()
+
+	return placeOwnedAccessWith(t, egress, resolveEgressHost, time.Now)
+}
+
+// placeOwnedAccessWith is placeOwnedAccess with the resolver and the clock named.
+func placeOwnedAccessWith(t *testing.T, egress bool, resolver func(string) ([]netip.Addr, error), now func() time.Time) (s *accessServer, place *onePlace, public, isolated workspace.Provider, svc Service) {
+	t.Helper()
 	s, place, _ = newTestAccess(t, &bytes.Buffer{})
-	public = workspacefake.New(workspace.Capabilities{Labels: true, PublicNetwork: true})
+	public = workspacefake.New(workspace.Capabilities{Labels: true, PublicNetwork: true, Egress: true})
 	isolated = workspacefake.New(workspace.Capabilities{Labels: true})
 	s.workspace.Provider = routed{public: public, isolated: isolated}
 	s.workspace.Isolated = isolated
@@ -246,6 +270,9 @@ func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePla
 	svc, err := NewService(Options{
 		StateDir: filepath.Join(dir, "state"), DeclarationsDir: filepath.Join(dir, "declarations"),
 		BindingsDir: filepath.Join(dir, "bindings"), WorkspaceNetwork: true,
+		WorkspaceProviderName: "container",
+		WorkspaceImages:       map[string]string{"claude-code": "registry.example/claude-code@sha256:0000"},
+		EgressResolver:        resolver, Now: now,
 	})
 	require.NoError(t, err)
 	place.Service = svc
@@ -258,6 +285,20 @@ func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePla
 	require.True(t, ok)
 	place.uid = held.UID
 	return s, place, public, isolated, svc
+}
+
+// resolveEgressHost resolves the egress hosts the tests declare, so no test reaches DNS.
+func resolveEgressHost(host string) ([]netip.Addr, error) {
+	switch host {
+	case "example.com":
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	case "other.example":
+		return []netip.Addr{netip.MustParseAddr("93.184.216.35")}, nil
+	case "private.example":
+		return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+	}
+
+	return nil, fmt.Errorf("the test has no address for %s", host)
 }
 
 func putAda(t *testing.T, svc Service, egress bool) {
@@ -305,4 +346,104 @@ func TestAccessServer_MakesAgainTheWorkspaceOfABotWhoseEgressDeclarationChanged(
 	require.Equal(t, http.StatusOK, status)
 	assert.Zero(t, madeBy(t, public), "the workspace that had the network is gone")
 	assert.Equal(t, 1, madeBy(t, isolated))
+}
+
+// putBotWithEgressHosts replaces the place's Bot "ada" with one declaring the given egress hosts.
+func putBotWithEgressHosts(t *testing.T, svc Service, hosts ...string) {
+	t.Helper()
+	egress := ""
+	for i, host := range hosts {
+		if i > 0 {
+			egress += ","
+		}
+		egress += fmt.Sprintf(`{"host":%q}`, host)
+	}
+	_, _, err := svc.PutObject(v1alpha1.KindBot, "ada", []byte(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":"ada"},`+
+		`"spec":{"persona":{"role":"Helper"},"agent":{"harness":"claude-code"},`+
+		`"workspaces":[{"name":"main","template":{"class":"standard","lifetime":"Bot"}}],"permissions":{"egress":[`+egress+`]}}}`), Precondition{})
+	require.NoError(t, err)
+}
+
+// The workspace's spec names the addresses the Bot's declared hosts resolve to, and only those.
+func TestAccessServer_WritesTheResolvedEgressIntoTheSpec(t *testing.T) {
+	s, place, public, isolated, _ := placeOwnedAccess(t, true)
+
+	status, code := acquire(t, s, place, newKey(t))
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	made, err := public.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, made, 1)
+	assert.Equal(t, []workspace.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.34/32"), Protocol: workspace.ProtocolTCP}}, made[0].Spec.Egress)
+	assert.Zero(t, madeBy(t, isolated))
+}
+
+// A Bot whose every declared host is outside the place's rule acquires nothing, rather than a
+// workspace with the place's whole network.
+func TestAccessServer_AcquiresNothingWhereEveryDeclaredHostIsOutsideThePlacesRule(t *testing.T) {
+	s, place, public, isolated, svc := placeOwnedAccess(t, true)
+	putBotWithEgressHosts(t, svc, "private.example")
+
+	status, code := acquire(t, s, place, newKey(t))
+	assert.Equal(t, http.StatusServiceUnavailable, status, "refused with %q", code)
+	assert.Zero(t, madeBy(t, public))
+	assert.Zero(t, madeBy(t, isolated))
+}
+
+// A Bot whose declared hosts change has its workspace made again with the new egress rather than
+// refused forever, and its condition says the workspace was remade.
+func TestAccessServer_RemakesTheWorkspaceWhenTheDeclaredHostsChange(t *testing.T) {
+	s, place, public, isolated, svc := placeOwnedAccess(t, true)
+	key := newKey(t)
+
+	status, code := acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	require.Equal(t, 1, madeBy(t, public))
+
+	putBotWithEgressHosts(t, svc, "other.example")
+	status, code = acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	assert.Equal(t, 1, madeBy(t, public), "the workspace is remade, not added")
+	assert.Zero(t, madeBy(t, isolated))
+
+	made, err := public.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, made, 1)
+	assert.Equal(t, []workspace.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.35/32"), Protocol: workspace.ProtocolTCP}}, made[0].Spec.Egress, "the remade workspace carries the new egress")
+
+	entry, err := svc.Object(v1alpha1.KindBot, "ada")
+	require.NoError(t, err)
+	assert.Contains(t, string(entry.Object), "the workspace was remade for the change")
+}
+
+// A host that does not resolve waits: the daemon acquires no workspace while it fails, and starts
+// the Bot once the resolver answers and the backoff has passed.
+func TestAccessServer_StartsTheBotOnceADeclaredHostResolves(t *testing.T) {
+	var resolves atomic.Bool
+	resolver := func(host string) ([]netip.Addr, error) {
+		if host != "flaky.example" {
+			return resolveEgressHost(host)
+		}
+		if !resolves.Load() {
+			return nil, errors.New("no such host")
+		}
+
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	}
+	now := time.Now()
+	s, place, public, isolated, svc := placeOwnedAccessWith(t, true, resolver, func() time.Time { return now })
+	putBotWithEgressHosts(t, svc, "flaky.example")
+	key := newKey(t)
+
+	status, code := acquire(t, s, place, key)
+	require.Equal(t, http.StatusServiceUnavailable, status, "refused with %q", code)
+	assert.Zero(t, madeBy(t, public))
+	assert.Zero(t, madeBy(t, isolated))
+
+	// The resolver answers, and a later acquire, past the backoff, starts the Bot.
+	resolves.Store(true)
+	now = now.Add(10 * time.Minute)
+	status, code = acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	assert.Equal(t, 1, madeBy(t, public))
+	assert.Zero(t, madeBy(t, isolated))
 }

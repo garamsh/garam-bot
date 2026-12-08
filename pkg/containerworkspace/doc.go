@@ -11,7 +11,11 @@
 // With Config.LoginDir, a workspace of Config.LoginImage also mounts that host folder at LoginPath
 // and keeps its HOME on the data volume (ADR 0056).
 //
-// The engine cannot enforce egress rules, and its local volumes have no size or snapshot: the
-// provider reports Capabilities.Egress and Capabilities.Snapshot false, and Resources.DiskBytes
-// is the data volume's size only as far as the host's disk is.
+// With Config.PublicNetwork, a workspace is also narrowed to the destinations its spec's Egress
+// rules name: the holder's filter matches each rule's prefix, protocol and ports, permits a DNS query
+// to the resolvers on port 53, and refuses everything else (NET-1). The daemon writes one rule per
+// resolved address of a Bot's permissions.egress host, TCP and every port.
+//
+// The engine's local volumes have no size or snapshot: the provider reports Capabilities.Snapshot
+// false, and Resources.DiskBytes is the data volume's size only as far as the host's disk is.
 package containerworkspace

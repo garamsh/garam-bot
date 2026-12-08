@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,18 +158,42 @@ func TestRun_DialToAPortNobodyListensOnExitsFailure(t *testing.T) {
 }
 
 // The filter itself needs a network namespace and is proved by the container provider's suite; what
-// is held here is that nothing but IPv4 prefixes reaches it.
-func TestRun_BlockAndGuardRefuseWhatIsNoIPv4Prefix(t *testing.T) {
+// is held here is that nothing but a policy and well-formed IPv4 rules reaches it.
+func TestRun_BlockAndGuardRefuseWhatIsNoPolicyOrNoWellFormedRule(t *testing.T) {
 	for name, args := range map[string][]string{
-		"block with nothing":   {"block"},
-		"block with a name":    {"block", "10.0.0.0/8", "metadata"},
-		"block with an IPv6":   {"block", "fc00::/7"},
-		"guard with nothing":   {"guard"},
-		"guard with no length": {"guard", "10.0.0.1"},
+		"block with nothing":             {"block"},
+		"block with no policy":           {"block", "10.0.0.0/8"},
+		"guard with nothing":             {"guard"},
+		"guard with no policy":           {"guard", "refuse"},
+		"refuse a name":                  {"block", "refuse", "10.0.0.0/8", "metadata"},
+		"refuse an IPv6":                 {"block", "refuse", "fc00::/7"},
+		"refuse with no length":          {"guard", "refuse", "10.0.0.1"},
+		"permit with nothing":            {"guard", "permit"},
+		"permit with no rule":            {"guard", "permit", "1.1.1.1"},
+		"permit a bad resolver":          {"guard", "permit", "nowhere", "10.0.0.0/8/tcp"},
+		"permit an IPv6 resolver":        {"guard", "permit", "fc00::1", "10.0.0.0/8/tcp"},
+		"permit an IPv6 rule":            {"guard", "permit", "", "fc00::/7/tcp"},
+		"permit a rule with no protocol": {"guard", "permit", "", "10.0.0.0/8"},
+		"permit a bad protocol":          {"guard", "permit", "", "10.0.0.0/8/icmp"},
+		"permit a non-canonical prefix":  {"guard", "permit", "", "10.0.0.1/8/tcp"},
+		"permit port 0":                  {"guard", "permit", "", "10.0.0.0/8/tcp/0"},
+		"permit a reversed range":        {"guard", "permit", "", "10.0.0.0/8/tcp/9000-8000"},
 	} {
 		var out, errOut bytes.Buffer
 
 		assert.Equal(t, exitFailure, run(args, nil, &out, &errOut), name)
-		assert.Regexp(t, "no prefix to refuse|is not an IPv4 prefix", errOut.String(), name)
+		assert.Regexp(t, "no policy|no prefix|is not a policy|takes a resolver list|is not an IPv4 prefix|is not an IPv4 address|is not <prefix>|names no canonical IPv4 prefix|names no protocol|is not a port or port range", errOut.String(), name)
 	}
+}
+
+// permit parses a rule's prefix, protocol and ports.
+func TestPermit_ParsesEachRulesPrefixProtocolAndPorts(t *testing.T) {
+	resolvers, rules, err := permit([]string{"1.1.1.1,8.8.8.8", "93.184.216.0/24/tcp", "198.51.100.0/24/udp/443,8000-8080"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}, resolvers)
+	assert.Equal(t, []permitRule{
+		{prefix: netip.MustParsePrefix("93.184.216.0/24"), proto: "tcp"},
+		{prefix: netip.MustParsePrefix("198.51.100.0/24"), proto: "udp", ports: []portRange{{first: 443, last: 443}, {first: 8000, last: 8080}}},
+	}, rules)
 }
