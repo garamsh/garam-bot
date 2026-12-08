@@ -1,6 +1,6 @@
 # ADR 0058: The place's Claude login is signed in through the daemon and read-only in its Bots
 
-> Status: accepted; decisions 3 and 4 replace ADR 0056's read-write mount
+> Status: accepted; decisions 3 and 4 replace ADR 0056's read-write mount; ADR 0059 decides what decision 4's data volume holds and what removes it
 > Date: 2026-12-06
 
 ## Context

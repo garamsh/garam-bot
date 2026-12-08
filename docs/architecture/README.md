@@ -95,9 +95,10 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0053` — The daemon's local API is interface 12, HTTP and JSON on a Unix socket its user alone reaches, watched by long poll
 - `0054` — A bot's workspace reaches codehub with a short-lived token its process exchanges for codehub's audience and rewrites into a file `ch` reads
 - `0055` — A PC workspace's network is the place's opt-in: the public IPv4 internet, filtered in the workspace's own network namespace
-- `0056` — A PC workspace gets the user's Claude login from a folder of its own, mounted read and write
+- `0056` — A PC workspace gets the user's Claude login from a folder of its own
 - `0057` — People are admitted to the daemon by a directory of uids it reads live, and reach its socket by ACL
 - `0058` — The place's Claude login is signed in through the daemon and read-only in its Bots
+- `0059` — A Bot's home is a volume of its own, holding its definition, memory and records, and each task works in a git worktree inside it
 
 ### Modules
 
