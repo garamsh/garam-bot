@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,12 +76,12 @@ func (p *onePlace) WorkspaceClass(name string) (declaration.WorkspaceClassSpec, 
 	}}, true
 }
 
-func (p *onePlace) EgressRules(name string) ([]workspace.EgressRule, error) {
+func (p *onePlace) EgressRules(name string) ([]workspace.EgressRule, []string, error) {
 	if p.Service != nil {
 		return p.Service.EgressRules(name)
 	}
 
-	return nil, nil
+	return nil, nil, nil
 }
 
 func (p *onePlace) Place() v1alpha1.Place                 { return v1alpha1.Place{ID: "pc"} }
@@ -247,6 +248,13 @@ func TestAccessServer_ClosesOnlyTheDialsOfAWorkspaceTheProviderSaysStopped(t *te
 // network, and isolated the one beside it that has none.
 func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePlace, public, isolated workspace.Provider, svc Service) {
 	t.Helper()
+
+	return placeOwnedAccessWith(t, egress, resolveEgressHost, time.Now)
+}
+
+// placeOwnedAccessWith is placeOwnedAccess with the resolver and the clock named.
+func placeOwnedAccessWith(t *testing.T, egress bool, resolver func(string) ([]netip.Addr, error), now func() time.Time) (s *accessServer, place *onePlace, public, isolated workspace.Provider, svc Service) {
+	t.Helper()
 	s, place, _ = newTestAccess(t, &bytes.Buffer{})
 	public = workspacefake.New(workspace.Capabilities{Labels: true, PublicNetwork: true, Egress: true})
 	isolated = workspacefake.New(workspace.Capabilities{Labels: true})
@@ -256,7 +264,7 @@ func placeOwnedAccess(t *testing.T, egress bool) (s *accessServer, place *onePla
 	svc, err := NewService(Options{
 		StateDir: filepath.Join(dir, "state"), DeclarationsDir: filepath.Join(dir, "declarations"),
 		BindingsDir: filepath.Join(dir, "bindings"), WorkspaceNetwork: true,
-		EgressResolver: resolveEgressHost,
+		EgressResolver: resolver, Now: now,
 	})
 	require.NoError(t, err)
 	place.Service = svc
@@ -368,5 +376,38 @@ func TestAccessServer_AcquiresNothingWhereEveryDeclaredHostIsOutsideThePlacesRul
 	status, code := acquire(t, s, place, newKey(t))
 	assert.Equal(t, http.StatusServiceUnavailable, status, "refused with %q", code)
 	assert.Zero(t, madeBy(t, public))
+	assert.Zero(t, madeBy(t, isolated))
+}
+
+// A host that does not resolve waits: the daemon acquires no workspace while it fails, and starts
+// the Bot once the resolver answers and the backoff has passed.
+func TestAccessServer_StartsTheBotOnceADeclaredHostResolves(t *testing.T) {
+	var resolves atomic.Bool
+	resolver := func(host string) ([]netip.Addr, error) {
+		if host != "flaky.example" {
+			return resolveEgressHost(host)
+		}
+		if !resolves.Load() {
+			return nil, errors.New("no such host")
+		}
+
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	}
+	now := time.Now()
+	s, place, public, isolated, svc := placeOwnedAccessWith(t, true, resolver, func() time.Time { return now })
+	putBotWithEgressHosts(t, svc, "flaky.example")
+	key := newKey(t)
+
+	status, code := acquire(t, s, place, key)
+	require.Equal(t, http.StatusServiceUnavailable, status, "refused with %q", code)
+	assert.Zero(t, madeBy(t, public))
+	assert.Zero(t, madeBy(t, isolated))
+
+	// The resolver answers, and a later acquire, past the backoff, starts the Bot.
+	resolves.Store(true)
+	now = now.Add(10 * time.Minute)
+	status, code = acquire(t, s, place, key)
+	require.Equal(t, http.StatusOK, status, "refused with %q", code)
+	assert.Equal(t, 1, madeBy(t, public))
 	assert.Zero(t, madeBy(t, isolated))
 }

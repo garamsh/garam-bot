@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -105,14 +106,17 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	if caps.Egress && c.bot.Egress {
 		// The Bot's declared hosts are resolved to the prefixes the place's rule allows and written
-		// as the workspace's egress (NET-1). A Bot whose every declared host is outside the place's
-		// rule acquires nothing: a workspace with no rule would have the whole place network, wider
-		// than the Bot declared.
-		rules, err := c.place.EgressRules(c.name)
-		if err != nil {
+		// as the workspace's egress (NET-1). A host that does not resolve waits: the daemon retries
+		// it, and the condition says so. A Bot whose every declared host is outside the place's rule
+		// acquires nothing: a workspace with no rule would have the whole place network, wider than
+		// the Bot declared.
+		rules, unresolved, err := c.place.EgressRules(c.name)
+		switch {
+		case err != nil:
 			return waiting("the daemon cannot resolve the bot's egress hosts: " + err.Error())
-		}
-		if len(rules) == 0 {
+		case len(unresolved) > 0:
+			return waiting("the daemon cannot resolve every host the bot declares: " + strings.Join(unresolved, ", "))
+		case len(rules) == 0:
 			return waiting("every host the bot declares is outside the place's network rule")
 		}
 		spec.Egress = rules

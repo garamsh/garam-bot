@@ -30,14 +30,24 @@ const (
 	// reasonNoNetwork: the place's network is off, so the workspace reaches nothing, narrower than
 	// the hosts the Bot declares.
 	reasonNoNetwork = "NoNetwork"
-	// reasonNoAllowedHosts: no host the Bot declares is allowed — every one is outside the place's
-	// rule, or resolved to nothing — so the daemon acquires no workspace rather than give it a
-	// network wider than the Bot declared.
+	// reasonNoAllowedHosts: every host the Bot declares is outside the place's rule, so the daemon
+	// acquires no workspace rather than give it a network wider than the Bot declared.
 	reasonNoAllowedHosts = "NoAllowedHosts"
+	// reasonResolutionFailed: a declared host does not resolve, so the daemon cannot tell what the
+	// workspace may reach. It acquires no workspace and retries.
+	reasonResolutionFailed = "ResolutionFailed"
 )
 
 // egressTimeout bounds one host's resolution.
 const egressTimeout = 5 * time.Second
+
+// The backoff before a failed resolution is retried: the first wait, doubling with each consecutive
+// failure up to the cap, so a resolver that is down is not hammered and one that comes back is
+// retried.
+const (
+	egressBackoffFirst = 5 * time.Second
+	egressBackoffMax   = 5 * time.Minute
+)
 
 // refusedRanges are the IPv4 ranges the place's network rule refuses, matching the container
 // provider's own (pkg/containerworkspace): this network, RFC 1918, carrier-grade NAT, link-local
@@ -57,12 +67,15 @@ var refusedRanges = []netip.Prefix{
 }
 
 // egressEntry is one Bot's resolved egress, kept so that the condition and acquire answer from one
-// resolution.
+// resolution. failed names the hosts that did not resolve, and retryAt is when to try them again.
 type egressEntry struct {
-	hosts   []string
-	rules   []workspace.EgressRule
-	dropped []string
-	err     error
+	hosts    []string
+	rules    []workspace.EgressRule
+	dropped  []string
+	failed   []string
+	err      error
+	attempts int
+	retryAt  time.Time
 }
 
 // egressResolver answers a declared egress host's addresses, the place's own resolver where the
@@ -85,17 +98,20 @@ func defaultEgressResolver(host string) ([]netip.Addr, error) {
 
 // egressLocked is the resolved egress of a Bot, from the cache or made now, keyed by the hosts the
 // Bot declares so a declaration that changes resolves again. The resolution is what the daemon's
-// caller does per NET-1: a host name is the caller's to resolve into interface 3's prefixes. It is
-// cached because both the condition and acquire answer from it, and a resolution reaches the
-// network; refreshing an address that a CDN has rotated is follow-up work. prepareEgress resolves a
-// Bot's declaration off this lock, so this reaches the network under it only for a Bot that no write
-// prepared. s.mu is held.
+// caller does per NET-1: a host name is the caller's to resolve into interface 3's prefixes. A
+// resolution that failed is not kept as one: it is retried once its backoff has passed.
+// prepareEgress resolves a Bot's declaration off this lock, so this reaches the network under it
+// only for a Bot that no write prepared. s.mu is held.
 func (s *service) egressLocked(bot *declaration.Bot) egressEntry {
 	hosts := egressHosts(bot.Spec.Permissions.Egress)
+	previous := 0
 	if held, ok := s.egress[bot.Name]; ok && slices.Equal(held.hosts, hosts) {
-		return held
+		if len(held.failed) == 0 || s.opts.Now().Before(held.retryAt) {
+			return held
+		}
+		previous = held.attempts
 	}
-	entry := s.resolveEntry(bot.Spec.Permissions.Egress)
+	entry := s.resolveEntry(bot.Spec.Permissions.Egress, previous)
 	s.egress[bot.Name] = entry
 
 	return entry
@@ -103,7 +119,8 @@ func (s *service) egressLocked(bot *declaration.Bot) egressEntry {
 
 // prepareEgress resolves the egress hosts a Bot body declares before the service lock is taken, so
 // writeStatus reaches the network with the lock held only for a Bot no write prepared. A body that
-// is no Bot, or a place whose network is off, leaves the cache as it is.
+// is no Bot, a place whose network is off, or a resolution still within its backoff leaves the
+// cache as it is.
 func (s *service) prepareEgress(name string, body []byte) {
 	if !s.opts.WorkspaceNetwork {
 		return
@@ -120,27 +137,47 @@ func (s *service) prepareEgress(name string, body []byte) {
 	}
 	egress := bot.Spec.Permissions.Egress
 	hosts := egressHosts(egress)
+	previous := 0
 	s.mu.Lock()
 	held, ok := s.egress[name]
 	s.mu.Unlock()
 	if ok && slices.Equal(held.hosts, hosts) {
-		return
+		if len(held.failed) == 0 || s.opts.Now().Before(held.retryAt) {
+			return
+		}
+		previous = held.attempts
 	}
-	entry := s.resolveEntry(egress)
+	entry := s.resolveEntry(egress, previous)
 	s.mu.Lock()
 	s.egress[name] = entry
 	s.mu.Unlock()
 }
 
-// resolveEntry resolves a declaration and records a failure where the place can read it.
-func (s *service) resolveEntry(egress []declaration.EgressPermission) egressEntry {
+// resolveEntry resolves a declaration, scheduling the retry of a failure.
+func (s *service) resolveEntry(egress []declaration.EgressPermission, previous int) egressEntry {
 	entry := egressEntry{hosts: egressHosts(egress)}
-	entry.rules, entry.dropped, entry.err = s.resolveEgress(egress)
-	if entry.err != nil {
-		s.log.Warn("the daemon cannot resolve a Bot's egress", "hosts", entry.hosts, "error", entry.err)
+	entry.rules, entry.dropped, entry.failed, entry.err = s.resolveEgress(egress)
+	if len(entry.failed) == 0 {
+		return entry
 	}
+	entry.attempts = previous + 1
+	entry.retryAt = s.opts.Now().Add(egressBackoff(entry.attempts))
+	s.log.Warn("the daemon cannot resolve a Bot's egress", "hosts", entry.failed, "error", entry.err, "retry", egressBackoff(entry.attempts))
 
 	return entry
+}
+
+// egressBackoff is the wait before the attempts-th retry of a failed resolution.
+func egressBackoff(attempts int) time.Duration {
+	wait := egressBackoffFirst
+	for i := 1; i < attempts; i++ {
+		wait *= 2
+		if wait >= egressBackoffMax {
+			return egressBackoffMax
+		}
+	}
+
+	return wait
 }
 
 // egressHosts is the declared hosts of a Bot, as the key a resolution is cached under.
@@ -154,19 +191,21 @@ func egressHosts(egress []declaration.EgressPermission) []string {
 }
 
 // resolveEgress resolves each declared host and keeps only the addresses the place's rule allows,
-// answering one rule per kept address (TCP, every port) and the hosts that yielded none. A host
-// whose resolution fails is dropped, so nothing is widened on a resolver that cannot answer.
-func (s *service) resolveEgress(egress []declaration.EgressPermission) ([]workspace.EgressRule, []string, error) {
+// answering one rule per kept address (TCP, every port), the hosts that yielded none, and the hosts
+// that did not resolve.
+func (s *service) resolveEgress(egress []declaration.EgressPermission) ([]workspace.EgressRule, []string, []string, error) {
 	host := hostAddresses()
 	resolve := s.egressResolver()
 	var rules []workspace.EgressRule
-	var dropped []string
-	var failed error
+	var dropped, failed []string
+	var firstErr error
 	for _, e := range egress {
 		addresses, err := resolve(e.Host)
 		if err != nil {
-			dropped = append(dropped, e.Host)
-			failed = fmt.Errorf("resolve egress host %s: %w", e.Host, err)
+			failed = append(failed, e.Host)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("resolve egress host %s: %w", e.Host, err)
+			}
 			continue
 		}
 		kept := 0
@@ -183,7 +222,7 @@ func (s *service) resolveEgress(egress []declaration.EgressPermission) ([]worksp
 		}
 	}
 
-	return rules, dropped, failed
+	return rules, dropped, failed, firstErr
 }
 
 // placeAllows reports whether the place's rule lets a workspace reach addr: a public IPv4 address
@@ -236,36 +275,40 @@ func (s *service) egressConditionLocked(bot *declaration.Bot) (metav1.Condition,
 		return condition, true
 	}
 	entry := s.egressLocked(bot)
-	if len(entry.rules) == 0 {
+	switch {
+	case len(entry.failed) > 0:
+		condition.Status, condition.Reason = metav1.ConditionFalse, reasonResolutionFailed
+		condition.Message = "the daemon cannot resolve: " + strings.Join(entry.failed, ", ")
+	case len(entry.rules) == 0:
 		condition.Status, condition.Reason = metav1.ConditionFalse, reasonNoAllowedHosts
 		condition.Message = "no declared host is allowed: " + strings.Join(entry.dropped, ", ")
-
-		return condition, true
-	}
-	condition.Status, condition.Reason = metav1.ConditionTrue, reasonHostsEnforced
-	if len(entry.dropped) == 0 {
-		condition.Message = "every declared host is allowed"
-	} else {
-		condition.Message = "outside the place's rule, so not allowed: " + strings.Join(entry.dropped, ", ")
+	default:
+		condition.Status, condition.Reason = metav1.ConditionTrue, reasonHostsEnforced
+		if len(entry.dropped) == 0 {
+			condition.Message = "every declared host is allowed"
+		} else {
+			condition.Message = "outside the place's rule, so not allowed: " + strings.Join(entry.dropped, ", ")
+		}
 	}
 
 	return condition, true
 }
 
 // EgressRules resolves the egress hosts the Bot name declares to interface 3 rules, keeping only the
-// addresses the place's rule allows (NET-1). It is what acquire writes into the workspace's spec.
-func (s *service) EgressRules(name string) ([]workspace.EgressRule, error) {
+// addresses the place's rule allows (NET-1), and answers the hosts that did not resolve. It is what
+// acquire writes into the workspace's spec.
+func (s *service) EgressRules(name string) ([]workspace.EgressRule, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o, ok := s.objects[v1alpha1.KindBot+"/"+name]
 	if !ok {
-		return nil, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
+		return nil, nil, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
 	}
 	bot, ok := o.value.(*declaration.Bot)
 	if !ok {
-		return nil, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
+		return nil, nil, fmt.Errorf("%w: no Bot %s", ErrNotFound, name)
 	}
 	entry := s.egressLocked(bot)
 
-	return entry.rules, entry.err
+	return entry.rules, entry.failed, nil
 }

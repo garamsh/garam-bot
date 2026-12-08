@@ -117,8 +117,9 @@ type Service interface {
 	// one it is not assigned.
 	AccessBot(name string) (AccessBot, bool, error)
 	// EgressRules resolves the egress hosts the Bot name declares to interface 3 rules, keeping only
-	// the addresses the place's rule allows (NET-1). It is what acquire writes into the spec.
-	EgressRules(name string) ([]workspace.EgressRule, error)
+	// the addresses the place's rule allows (NET-1), and answers the hosts that did not resolve. It
+	// is what acquire writes into the spec.
+	EgressRules(name string) ([]workspace.EgressRule, []string, error)
 	// WorkspaceClass is the spec of the place's WorkspaceClass name.
 	WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool)
 	// SetProvider records a workspace provider the daemon links, and whether it answers (PLACE-1).
