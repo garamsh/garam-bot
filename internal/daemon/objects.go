@@ -133,7 +133,7 @@ func (s *service) restore(key string, old *object) {
 func (s *service) writeStatus(o *object) {
 	if bot, ok := o.value.(*declaration.Bot); ok {
 		meta.SetStatusCondition(&bot.Status.Conditions, s.availableLocked(bot))
-		if condition, wide := s.egressLocked(bot); wide {
+		if condition, narrow := s.egressConditionLocked(bot); narrow {
 			meta.SetStatusCondition(&bot.Status.Conditions, condition)
 		} else {
 			meta.RemoveStatusCondition(&bot.Status.Conditions, ConditionEgressNarrowed)
@@ -158,6 +158,11 @@ func (p Precondition) check(revision string, present bool) error {
 func (s *service) PutObject(kind, name string, body []byte, pre Precondition) (v1alpha1.Entry, bool, error) {
 	if !validKind(kind) {
 		return v1alpha1.Entry{}, false, fmt.Errorf("%w: %s is not a kind of interface 1", ErrNotFound, kind)
+	}
+	if kind == v1alpha1.KindBot {
+		// Resolve the Bot's declared egress before the lock, so writeStatus does not reach the
+		// network with the service locked (NET-1).
+		s.prepareEgress(name, body)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

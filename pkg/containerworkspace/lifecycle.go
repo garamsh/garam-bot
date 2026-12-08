@@ -29,7 +29,12 @@ func (p *Provider) Create(ctx context.Context, name v1alpha1.Name, spec v1alpha1
 		return v1alpha1.Workspace{}, false, err
 	}
 	if len(spec.Egress) > 0 {
-		return v1alpha1.Workspace{}, false, fmt.Errorf("%w: the engine enforces no egress rules", v1alpha1.ErrUnsupported)
+		if !p.cfg.PublicNetwork {
+			return v1alpha1.Workspace{}, false, fmt.Errorf("%w: the place has no network to enforce an egress rule", v1alpha1.ErrUnsupported)
+		}
+		if err := p.checkEgress(spec.Egress); err != nil {
+			return v1alpha1.Workspace{}, false, err
+		}
 	}
 	if spec.FromSnapshot != "" {
 		return v1alpha1.Workspace{}, false, fmt.Errorf("%w: this provider takes no snapshot", v1alpha1.ErrUnsupported)
@@ -79,7 +84,7 @@ func (p *Provider) build(ctx context.Context, name v1alpha1.Name, spec v1alpha1.
 	if err := p.installHelper(ctx, name); err != nil {
 		return err
 	}
-	mode, err := p.networkMode(ctx, name)
+	mode, err := p.networkMode(ctx, name, spec.Egress)
 	if err != nil {
 		return err
 	}

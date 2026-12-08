@@ -54,48 +54,80 @@ func startWithWorkspace(t *testing.T, network bool) daemon.Service {
 }
 
 // egressCondition is the Bot's EgressNarrowed condition, and whether it holds one.
-func egressCondition(t *testing.T, svc daemon.Service, name string) (reason string, ok bool) {
+func egressCondition(t *testing.T, svc daemon.Service, name string) (status, reason, message string, ok bool) {
 	t.Helper()
 	for _, c := range objectOf(t, getBot(t, svc, name)).Status.Conditions {
 		if c.Type == daemon.ConditionEgressNarrowed {
-			assert.Equal(t, "False", c.Status)
-			return c.Reason, true
+			return c.Status, c.Reason, c.Message, true
 		}
 	}
-	return "", false
+	return "", "", "", false
 }
 
-func TestService_SaysAWorkspaceIsWiderThanTheEgressABotDeclared(t *testing.T) {
+// A Bot that declares egress where the place's network is on reaches the hosts it names: the daemon
+// writes EgressNarrowed True, naming any declared host the place's rule does not allow. A Bot that
+// declares none has no such condition.
+func TestService_ReportsTheEgressOfABotThatDeclaresHosts(t *testing.T) {
 	svc := startWithWorkspace(t, true)
-	_, _, err := svc.PutObject("Bot", "wide", egressBot("wide", "example.com"), daemon.Precondition{})
+	_, _, err := svc.PutObject("Bot", "narrow", egressBot("narrow", "example.com"), daemon.Precondition{})
 	require.NoError(t, err)
 	putBot(t, svc, "closed", "", "Helper")
 
-	reason, ok := egressCondition(t, svc, "wide")
-	assert.True(t, ok, "a Bot that declares egress where the network is on")
-	assert.Equal(t, "HostsNotEnforced", reason)
-	_, ok = egressCondition(t, svc, "closed")
-	assert.False(t, ok, "a Bot that declares none has no network, so nothing wider than it declared")
+	status, reason, message, ok := egressCondition(t, svc, "narrow")
+	require.True(t, ok, "a Bot that declares egress where the network is on")
+	assert.Equal(t, "True", status)
+	assert.Equal(t, "HostsEnforced", reason)
+	assert.Contains(t, message, "every declared host is allowed")
+
+	_, _, _, ok = egressCondition(t, svc, "closed")
+	assert.False(t, ok, "a Bot that declares none has no network to be narrower than its egress")
 
 	// A declaration that drops its egress loses the condition.
-	_, _, err = svc.PutObject("Bot", "wide", egressBot("wide"), daemon.Precondition{})
+	_, _, err = svc.PutObject("Bot", "narrow", egressBot("narrow"), daemon.Precondition{})
 	require.NoError(t, err)
-	_, ok = egressCondition(t, svc, "wide")
+	_, _, _, ok = egressCondition(t, svc, "narrow")
 	assert.False(t, ok)
 }
 
-func TestService_WritesNoEgressConditionWhereTheNetworkIsOff(t *testing.T) {
+// A host outside the place's rule is dropped: named in the condition where another host remains, and
+// leaving no allowed host where it is the only one.
+func TestService_DropsAHostOutsideThePlacesRule(t *testing.T) {
+	svc := startWithWorkspace(t, true)
+	_, _, err := svc.PutObject("Bot", "mixed", egressBot("mixed", "example.com", "private.example"), daemon.Precondition{})
+	require.NoError(t, err)
+
+	status, reason, message, ok := egressCondition(t, svc, "mixed")
+	require.True(t, ok)
+	assert.Equal(t, "True", status)
+	assert.Equal(t, "HostsEnforced", reason)
+	assert.Contains(t, message, "private.example", "the dropped host is named")
+
+	_, _, err = svc.PutObject("Bot", "none", egressBot("none", "private.example"), daemon.Precondition{})
+	require.NoError(t, err)
+	status, reason, _, ok = egressCondition(t, svc, "none")
+	require.True(t, ok)
+	assert.Equal(t, "False", status)
+	assert.Equal(t, "NoAllowedHosts", reason)
+}
+
+// A Bot that declares egress where the place's network is off reaches nothing, and its condition
+// says why.
+func TestService_ReportsTheNetworkIsOffForABotThatDeclaresEgress(t *testing.T) {
 	svc := startWithWorkspace(t, false)
 	_, _, err := svc.PutObject("Bot", "wide", egressBot("wide", "example.com"), daemon.Precondition{})
 	require.NoError(t, err)
-	_, ok := egressCondition(t, svc, "wide")
-	assert.False(t, ok, "its workspace has no network, narrower than declared")
+
+	status, reason, message, ok := egressCondition(t, svc, "wide")
+	require.True(t, ok)
+	assert.Equal(t, "False", status)
+	assert.Equal(t, "NoNetwork", reason)
+	assert.Contains(t, message, "network is off")
 }
 
 func TestService_WritesNoEgressConditionForABotWithNoWorkspace(t *testing.T) {
 	svc := startWithWorkspace(t, true)
 	_, _, err := svc.PutObject("Bot", "noworkspace", egressBotNoWorkspace("noworkspace", "example.com"), daemon.Precondition{})
 	require.NoError(t, err)
-	_, ok := egressCondition(t, svc, "noworkspace")
-	assert.False(t, ok, "a Bot the daemon gives no workspace has no network to be wider than its egress")
+	_, _, _, ok := egressCondition(t, svc, "noworkspace")
+	assert.False(t, ok, "a Bot the daemon gives no workspace has no network to be narrower than its egress")
 }

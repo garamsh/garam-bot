@@ -103,6 +103,20 @@ func (s *accessServer) acquire(w http.ResponseWriter, r *http.Request, c caller)
 	if caps.Labels {
 		spec.Labels = map[string]string{labelBot: c.name, labelBotUID: c.bot.UID, labelAttachment: c.attachment}
 	}
+	if caps.Egress && c.bot.Egress {
+		// The Bot's declared hosts are resolved to the prefixes the place's rule allows and written
+		// as the workspace's egress (NET-1). A Bot whose every declared host is outside the place's
+		// rule acquires nothing: a workspace with no rule would have the whole place network, wider
+		// than the Bot declared.
+		rules, err := c.place.EgressRules(c.name)
+		if err != nil {
+			return waiting("the daemon cannot resolve the bot's egress hosts: " + err.Error())
+		}
+		if len(rules) == 0 {
+			return waiting("every host the bot declares is outside the place's network rule")
+		}
+		spec.Egress = rules
+	}
 	ws, _, err := provider.Create(ctx, t.name, spec)
 	if err != nil {
 		return providerError(err)

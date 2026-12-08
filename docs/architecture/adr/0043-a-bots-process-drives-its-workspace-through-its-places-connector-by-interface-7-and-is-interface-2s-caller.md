@@ -118,7 +118,7 @@ A record states one current decision and is kept current: update the body when t
 - **A connector restart** costs each process up to 8 minutes of reading its events and writing its files, while its tasks run on in the adapter.
 - **Every `Dial` passes through the connector.** One connector carries every bot's agent traffic at its place.
 - **Before G3 and G6**, a bot outside the end-to-end suite opens no session, because it has no model token.
-- **The rest of `spec.workspaces`.** Attachments by `ref`, `SharedRead` access, `Session` lifetime and every attachment after the first are refused by acquire with a reason until an issue builds them. A Bot's `permissions.egress` is not refused: interface 7 does not resolve its hosts, so the daemon serves the workspace, gives it the place's network only where the Bot declares egress, and the Bot's `EgressNarrowed` condition says the declared hosts are not enforced (garam-bot#1456). The cluster connector gives every workspace the place's egress regardless (garam-bot#1458).
+- **The rest of `spec.workspaces`.** Attachments by `ref`, `SharedRead` access, `Session` lifetime and every attachment after the first are refused by acquire with a reason until an issue builds them. A Bot's `permissions.egress` is not refused: the daemon resolves its hosts, writes the addresses the place's rule allows as the workspace's egress rules, and the Bot's `EgressNarrowed` condition says whether they are enforced (garam-bot#1457). The cluster connector gives every workspace the place's egress regardless (garam-bot#1458).
 - **At a PC and a naru host**, the daemon serves interface 7, with a credential decided with the daemon, as interface 6's is (ADR 0039).
 
 ## Signs the decision was wrong

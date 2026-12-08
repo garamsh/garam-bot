@@ -64,7 +64,31 @@ func TestCapabilities_ReportsThePublicNetworkWhereThePlaceTurnsItOn(t *testing.T
 	caps, err := p.Capabilities(t.Context())
 
 	require.NoError(t, err)
-	assert.Equal(t, v1alpha1.Capabilities{Stdin: true, Labels: true, PublicNetwork: true}, caps)
+	assert.Equal(t, v1alpha1.Capabilities{Stdin: true, Labels: true, Egress: true, PublicNetwork: true}, caps)
+}
+
+func TestCheckEgress_RefusesARuleOutsideThePlacesRule(t *testing.T) {
+	p := provider(t)
+	for name, tc := range map[string]struct {
+		prefix  netip.Prefix
+		refused bool
+	}{
+		"a public prefix":         {netip.MustParsePrefix("93.184.216.0/24"), false},
+		"a private prefix":        {netip.MustParsePrefix("10.0.0.0/8"), true},
+		"link-local":              {netip.MustParsePrefix("169.254.0.0/16"), true},
+		"carrier-grade nat":       {netip.MustParsePrefix("100.64.0.0/10"), true},
+		"a prefix that spans one": {netip.MustParsePrefix("10.0.0.0/7"), true},
+		"an IPv6 prefix":          {netip.MustParsePrefix("2001:db8::/32"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := p.checkEgress([]v1alpha1.EgressRule{{Prefix: tc.prefix, Protocol: v1alpha1.ProtocolTCP}})
+			if tc.refused {
+				assert.ErrorIs(t, err, v1alpha1.ErrInvalid)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
 }
 
 func TestCreate_RefusesWhatItCannotKeepWithoutReachingTheEngine(t *testing.T) {
@@ -90,6 +114,17 @@ func TestCreate_RefusesWhatItCannotKeepWithoutReachingTheEngine(t *testing.T) {
 			assert.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func TestCreate_RefusesARuleOutsideThePlacesRuleWhereTheNetworkIsOn(t *testing.T) {
+	p := provider(t)
+	p.cfg.PublicNetwork = true
+	s := spec()
+	s.Egress = []v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("10.0.0.0/8"), Protocol: v1alpha1.ProtocolTCP}}
+
+	_, _, err := p.Create(t.Context(), "ws", s)
+
+	assert.ErrorIs(t, err, v1alpha1.ErrInvalid, "the provider refuses a rule it cannot honour, rather than widen it")
 }
 
 func TestSnapshots_AreRefusedOrAbsent(t *testing.T) {

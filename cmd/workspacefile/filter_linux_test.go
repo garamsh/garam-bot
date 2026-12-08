@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"os"
@@ -118,4 +119,65 @@ func readBackFilter(t *testing.T) {
 		}
 	}
 	assert.Len(t, chains, 2)
+
+	readBackAllow(t)
 }
+
+// readBackAllow installs the allow filter and reads the kernel's rules back: the permitted prefix is
+// accepted, a DNS query to the resolver on port 53 is accepted, and one rule refuses everything
+// else.
+func readBackAllow(t *testing.T) {
+	permitted := netip.MustParsePrefix("93.184.216.0/24")
+	resolver := netip.MustParseAddr("1.1.1.1")
+	require.NoError(t, installAllowFilter(blockTable, []netip.Prefix{permitted}, []netip.Addr{resolver}))
+
+	conn, err := nftables.New()
+	require.NoError(t, err)
+	table := &nftables.Table{Name: blockTable, Family: nftables.TableFamilyINet}
+	rules, err := conn.GetRules(table, &nftables.Chain{Name: "output", Table: table})
+	require.NoError(t, err)
+
+	type matched struct {
+		address netip.Prefix
+		port    *uint16
+	}
+	var accepted []matched
+	var rejected int
+	for _, rule := range rules {
+		last := rule.Exprs[len(rule.Exprs)-1]
+		if _, ok := last.(*expr.Reject); ok {
+			rejected++
+			assert.False(t, slices.ContainsFunc(rule.Exprs, func(e expr.Any) bool { _, ok := e.(*expr.Cmp); return ok }), "the last rule refuses whatever is left, with no match")
+			continue
+		}
+		if v, ok := last.(*expr.Verdict); !ok || v.Kind != expr.VerdictAccept {
+			continue
+		}
+		m := matched{}
+		for i, e := range rule.Exprs {
+			if bitwise, ok := e.(*expr.Bitwise); ok && i+1 < len(rule.Exprs) {
+				cmp, ok := rule.Exprs[i+1].(*expr.Cmp)
+				require.True(t, ok)
+				bits := 0
+				for _, b := range bitwise.Mask {
+					for ; b != 0; b <<= 1 {
+						bits++
+					}
+				}
+				m.address = netip.PrefixFrom(netip.AddrFrom4([4]byte(cmp.Data)), bits)
+			}
+			if p, ok := e.(*expr.Payload); ok && p.Base == expr.PayloadBaseTransportHeader && i+1 < len(rule.Exprs) {
+				cmp, ok := rule.Exprs[i+1].(*expr.Cmp)
+				require.True(t, ok)
+				port := binary.BigEndian.Uint16(cmp.Data)
+				m.port = &port
+			}
+		}
+		accepted = append(accepted, m)
+	}
+	assert.Equal(t, 1, rejected, "one rule refuses whatever no rule accepts")
+	assert.Contains(t, accepted, matched{address: netip.PrefixFrom(resolver, resolver.BitLen()), port: ptr(uint16(53))}, "a DNS query to the resolver on port 53 is accepted")
+	assert.Contains(t, accepted, matched{address: permitted}, "the permitted prefix is accepted")
+}
+
+func ptr[T any](v T) *T { return &v }

@@ -17,6 +17,7 @@ import (
 	declaration "github.com/garamsh/garam-bot/api/declaration/v1alpha1"
 	"github.com/garamsh/garam-bot/api/declaration/v1alpha1/manifest"
 	hosting "github.com/garamsh/garam-bot/api/hosting/v1alpha1"
+	workspace "github.com/garamsh/garam-bot/api/workspace/v1alpha1"
 )
 
 // tickInterval is how often Run re-reads the directories and ages what ages: it bounds how long a
@@ -115,6 +116,9 @@ type Service interface {
 	// AccessBot is a Bot the host child is assigned, as interface 7's server reads it, and false for
 	// one it is not assigned.
 	AccessBot(name string) (AccessBot, bool, error)
+	// EgressRules resolves the egress hosts the Bot name declares to interface 3 rules, keeping only
+	// the addresses the place's rule allows (NET-1). It is what acquire writes into the spec.
+	EgressRules(name string) ([]workspace.EgressRule, error)
 	// WorkspaceClass is the spec of the place's WorkspaceClass name.
 	WorkspaceClass(name string) (declaration.WorkspaceClassSpec, bool)
 	// SetProvider records a workspace provider the daemon links, and whether it answers (PLACE-1).
@@ -157,10 +161,12 @@ type service struct {
 	activity map[string]*activity
 	// hostEnded is set while a host child that ran no longer does, and hostReason holds the
 	// termination reason it gave.
-	hostEnded     bool
-	hostReason    string
-	workspaces    map[string]v1alpha1.Workspace
-	botUIDs       map[string]string
+	hostEnded  bool
+	hostReason string
+	workspaces map[string]v1alpha1.Workspace
+	botUIDs    map[string]string
+	// egress is each Bot's resolved egress, so its condition and acquire answer from one resolution.
+	egress        map[string]egressEntry
 	providers     map[string]v1alpha1.Provider
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
@@ -228,6 +234,7 @@ func NewService(opts Options) (Service, error) {
 		activity:      map[string]*activity{},
 		workspaces:    map[string]v1alpha1.Workspace{},
 		botUIDs:       map[string]string{},
+		egress:        map[string]egressEntry{},
 		providers:     map[string]v1alpha1.Provider{},
 		bindings:      map[string]v1alpha1.Binding{},
 		registrations: map[string]*registration{},

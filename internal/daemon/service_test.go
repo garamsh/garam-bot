@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -73,10 +74,23 @@ func newFixture(t *testing.T) *fixture {
 		BindingsDir:     filepath.Join(dir, "bindings"),
 		Logger:          slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Now:             f.clock.Now,
+		EgressResolver:  resolveTestHost,
 	}
 	require.NoError(t, os.MkdirAll(f.opts.DeclarationsDir, 0o700))
 	require.NoError(t, os.MkdirAll(f.opts.BindingsDir, 0o700))
 	return f
+}
+
+// resolveTestHost resolves the egress hosts the tests declare, so no test reaches DNS.
+func resolveTestHost(host string) ([]netip.Addr, error) {
+	switch host {
+	case "example.com":
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	case "private.example":
+		return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+	}
+
+	return nil, fmt.Errorf("the test has no address for %s", host)
 }
 
 // start starts the place, as a start of the daemon does.

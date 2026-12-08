@@ -157,18 +157,25 @@ func TestRun_DialToAPortNobodyListensOnExitsFailure(t *testing.T) {
 }
 
 // The filter itself needs a network namespace and is proved by the container provider's suite; what
-// is held here is that nothing but IPv4 prefixes reaches it.
-func TestRun_BlockAndGuardRefuseWhatIsNoIPv4Prefix(t *testing.T) {
+// is held here is that nothing but a policy and IPv4 prefixes reaches it.
+func TestRun_BlockAndGuardRefuseWhatIsNoPolicyOrNoIPv4Prefix(t *testing.T) {
 	for name, args := range map[string][]string{
-		"block with nothing":   {"block"},
-		"block with a name":    {"block", "10.0.0.0/8", "metadata"},
-		"block with an IPv6":   {"block", "fc00::/7"},
-		"guard with nothing":   {"guard"},
-		"guard with no length": {"guard", "10.0.0.1"},
+		"block with nothing":      {"block"},
+		"block with no policy":    {"block", "10.0.0.0/8"},
+		"guard with nothing":      {"guard"},
+		"guard with no policy":    {"guard", "refuse"},
+		"refuse a name":           {"block", "refuse", "10.0.0.0/8", "metadata"},
+		"refuse an IPv6":          {"block", "refuse", "fc00::/7"},
+		"refuse with no length":   {"guard", "refuse", "10.0.0.1"},
+		"permit with nothing":     {"guard", "permit"},
+		"permit with no prefix":   {"guard", "permit", "1.1.1.1"},
+		"permit a bad resolver":   {"guard", "permit", "nowhere", "10.0.0.0/8"},
+		"permit an IPv6 resolver": {"guard", "permit", "fc00::1", "10.0.0.0/8"},
+		"permit an IPv6 prefix":   {"guard", "permit", "", "fc00::/7"},
 	} {
 		var out, errOut bytes.Buffer
 
 		assert.Equal(t, exitFailure, run(args, nil, &out, &errOut), name)
-		assert.Regexp(t, "no prefix to refuse|is not an IPv4 prefix", errOut.String(), name)
+		assert.Regexp(t, "no policy|no prefix|is not a policy|takes a resolver list|is not an IPv4 prefix|is not an IPv4 address", errOut.String(), name)
 	}
 }
