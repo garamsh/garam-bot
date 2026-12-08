@@ -31,6 +31,12 @@ type Options struct {
 	// declares permissions.egress then reaches the public internet and not the hosts it names, which
 	// the provider cannot narrow to, and its status says so (ConditionEgressNarrowed).
 	WorkspaceNetwork bool
+	// WorkspaceProviderName is the name of the workspace provider the daemon links, as a
+	// WorkspaceClass names it; empty where it links none, and then no Bot has a workspace from it.
+	WorkspaceProviderName string
+	// WorkspaceImages is the image of each harness's workspaces, as the provider runs them; a Bot
+	// whose harness has none has no workspace from it.
+	WorkspaceImages map[string]string
 }
 
 // Precondition is a write's OBJ-7 headers.

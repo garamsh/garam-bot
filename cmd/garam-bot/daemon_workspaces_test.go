@@ -102,5 +102,8 @@ func TestWorkspacesOf_LinksAProviderWithNoNetworkBesideOneWhoseNetworkIsOn(t *te
 	on, closeOn, err := workspacesOf(t.Context(), cfg, "place")
 	require.NoError(t, err)
 	assert.NotNil(t, on.Isolated, "a Bot that declares no egress has its workspace from it")
+	caps, err := on.Isolated.Capabilities(t.Context())
+	require.NoError(t, err)
+	assert.False(t, caps.PublicNetwork, "the provider beside the one whose network is on has no network")
 	assert.NoError(t, closeOn())
 }

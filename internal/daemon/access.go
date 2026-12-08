@@ -89,8 +89,9 @@ func (h hostWorkspaces) Resolve(subject string) (AccessSession, error) {
 	return AccessSession{Pin: subject, Assigned: assigned, Place: h.svc}, nil
 }
 
-// WorkspaceProvider is the one workspace provider the daemon links, as a WorkspaceClass names it, and
-// the image it runs each harness's workspaces from (WS-1).
+// WorkspaceProvider is the workspace provider the daemon links, as a WorkspaceClass names it, the
+// image it runs each harness's workspaces from (WS-1), and the no-network provider beside it where
+// the place's network is on.
 type WorkspaceProvider struct {
 	Name     string
 	Provider workspace.Provider

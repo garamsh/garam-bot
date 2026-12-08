@@ -259,8 +259,8 @@ func (s *service) availableLocked(bot *declaration.Bot) metav1.Condition {
 }
 
 // ConditionEgressNarrowed is the Bot condition the daemon writes, False, for a Bot that declares
-// permissions.egress at a place whose workspace network is on: the workspace reaches the public
-// internet, and not only the hosts the Bot names.
+// permissions.egress and has a workspace from its provider where the network is on: the workspace
+// reaches the public internet, and not only the hosts the Bot names.
 const ConditionEgressNarrowed = "EgressNarrowed"
 
 // reasonHostsNotEnforced is ConditionEgressNarrowed's reason: the container provider enforces no
@@ -268,10 +268,10 @@ const ConditionEgressNarrowed = "EgressNarrowed"
 const reasonHostsNotEnforced = "HostsNotEnforced"
 
 // egressLocked is the condition of a Bot's declared egress, and whether the daemon writes it: only a
-// Bot that declares egress where the network is on has the workspace wider than it declared. s.mu is
-// held.
+// Bot that declares egress where the network is on and has a workspace from the daemon's provider
+// has the workspace wider than it declared. s.mu is held.
 func (s *service) egressLocked(bot *declaration.Bot) (metav1.Condition, bool) {
-	if !s.opts.WorkspaceNetwork || len(bot.Spec.Permissions.Egress) == 0 {
+	if !s.opts.WorkspaceNetwork || len(bot.Spec.Permissions.Egress) == 0 || !s.hasWorkspaceLocked(bot) {
 		return metav1.Condition{}, false
 	}
 	return metav1.Condition{
@@ -280,6 +280,28 @@ func (s *service) egressLocked(bot *declaration.Bot) (metav1.Condition, bool) {
 			"but no private, link-local or host address",
 		ObservedGeneration: bot.Generation,
 	}, true
+}
+
+// hasWorkspaceLocked reports whether the daemon gives the Bot a workspace: the harness has an image,
+// and the first attachment, the one the driver drives, is a template of the Bot lifetime whose class
+// the linked provider serves. s.mu is held.
+func (s *service) hasWorkspaceLocked(bot *declaration.Bot) bool {
+	if _, ok := s.opts.WorkspaceImages[bot.Spec.Agent.Harness]; !ok {
+		return false
+	}
+	if len(bot.Spec.Workspaces) == 0 {
+		return false
+	}
+	template := bot.Spec.Workspaces[0].Template
+	if template == nil || template.Lifetime != declaration.LifetimeBot {
+		return false
+	}
+	o, ok := s.objects[v1alpha1.KindWorkspaceClass+"/"+template.Class]
+	if !ok {
+		return false
+	}
+	class, ok := o.value.(*declaration.WorkspaceClass)
+	return ok && class.Spec.Provider == s.opts.WorkspaceProviderName
 }
 
 // refreshLocked writes a Bot's status where its Available condition is no longer what it holds, so a
