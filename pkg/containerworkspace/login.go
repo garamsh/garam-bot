@@ -31,11 +31,11 @@ func loginEnv() map[string]string {
 	return map[string]string{"HOME": homePath, "CLAUDE_CONFIG_DIR": LoginPath}
 }
 
-// loginMount binds the folder read and write, since the harness rewrites its credentials as it
-// refreshes them. The engine reads the path, so the provider's account need not reach it, and it
-// refuses a folder that is not there instead of making one.
+// loginMount binds the folder read-only: the daemon alone writes the place's login, so no Bot may
+// change it for the others (ADR 0058 decision 4). The engine reads the path, so the provider's
+// account need not reach it, and it refuses a folder that is not there instead of making one.
 func (p *Provider) loginMount() mount.Mount {
-	return mount.Mount{Type: mount.TypeBind, Source: p.cfg.LoginDir, Target: LoginPath}
+	return mount.Mount{Type: mount.TypeBind, Source: p.cfg.LoginDir, Target: LoginPath, ReadOnly: true}
 }
 
 // staleLogin reports whether a container mounts a login folder the place no longer names.

@@ -23,6 +23,10 @@ import (
 	"github.com/garamsh/garam-bot/internal/workspace/shell"
 )
 
+// version is the binary's build version, which the package build sets from the package version
+// (Makefile §packages, garam-bot#1449). A build that sets none reports the module's own, "(devel)".
+var version = ""
+
 func main() {
 	os.Exit(run())
 }

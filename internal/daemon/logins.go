@@ -148,11 +148,14 @@ func (s *service) StartLogin(ctx context.Context, harness string) (v1alpha1.Logi
 	s.changed(v1alpha1.ChangeLogin, harness)
 	s.mu.Unlock()
 
+	// The run outlives the request that started it: a client that disconnects, or an address that
+	// takes longer than the hold, leaves the session to the watch (LOGIN-4).
+	runCtx := context.WithoutCancel(ctx)
 	updated := make(chan struct{})
 	go func() {
 		defer close(updated)
 		s.loginRun.Lock()
-		run, err := check.SignIn(ctx)
+		run, err := check.SignIn(runCtx)
 		s.loginRun.Unlock()
 		s.mu.Lock()
 		defer s.mu.Unlock()

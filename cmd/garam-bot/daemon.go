@@ -191,21 +191,22 @@ func workspacesOf(ctx context.Context, cfg daemonConfig, place string) (*daemon.
 // isolatedPlaceSuffix names the place of the provider whose network is off, apart from the place's.
 const isolatedPlaceSuffix = "-isolated"
 
-// runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
-// made, so that a client never reaches a socket whose place is not read yet. It returns once the host
-// child has ended too.
-func runDaemon(ctx context.Context, cfg daemonConfig) error {
-	cfg.options.WorkspaceNetwork = cfg.workspaceNetwork
-	cfg.options.WorkspaceImages = cfg.workspaceImages
+// daemonOptions is the place's options from cfg: its workspace provider, and the login it keeps. A
+// login the place keeps is checked at the daemon's start and every 15 minutes (LOGIN-2).
+func daemonOptions(cfg daemonConfig) (daemon.Options, error) {
+	opts := cfg.options
+	opts.Version = version
+	opts.WorkspaceNetwork = cfg.workspaceNetwork
+	opts.WorkspaceImages = cfg.workspaceImages
 	if cfg.containerHost != "" && cfg.helperImage != "" && len(cfg.workspaceImages) > 0 {
-		cfg.options.WorkspaceProviderName = containerProvider
+		opts.WorkspaceProviderName = containerProvider
 	}
 	// A login is the place owner's, and the connector that reaches everything else is refused it
 	// (T-5, CLI-11).
 	if err := daemon.RefuseConnectorLoginOwner(cfg.loginUIDs); err != nil {
-		return err
+		return daemon.Options{}, err
 	}
-	cfg.options.LoginOwners = cfg.loginUIDs
+	opts.LoginOwners = cfg.loginUIDs
 	if cfg.userLoginDir != "" {
 		runner, err := loginrun.New(loginrun.Config{
 			Harness: loginHarness, Image: cfg.workspaceImages[loginHarness],
@@ -213,10 +214,23 @@ func runDaemon(ctx context.Context, cfg daemonConfig) error {
 			Logger: cfg.options.Logger,
 		})
 		if err != nil {
-			return err
+			return daemon.Options{}, err
 		}
-		cfg.options.LoginHarnesses = []daemon.LoginHarness{runner}
+		opts.LoginHarnesses = []daemon.LoginHarness{runner}
+		opts.LoginChecks = true
 	}
+	return opts, nil
+}
+
+// runDaemon serves the place cfg names until ctx ends. The place is started before the socket is
+// made, so that a client never reaches a socket whose place is not read yet. It returns once the host
+// child has ended too.
+func runDaemon(ctx context.Context, cfg daemonConfig) error {
+	opts, err := daemonOptions(cfg)
+	if err != nil {
+		return err
+	}
+	cfg.options = opts
 	svc, err := daemon.NewService(cfg.options)
 	if err != nil {
 		return fmt.Errorf("start the place: %w", err)

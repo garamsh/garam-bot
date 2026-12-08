@@ -92,7 +92,7 @@ Open the address it prints, sign in, and paste the code back. The same command e
 
 Know what this grants:
 
-- Every `claude-code` Bot on this computer can read the login and use your account.
+- Every `claude-code` Bot on this computer can read the login and use your account, and no Bot can change it: each mounts the folder read-only, and the daemon alone writes it.
 - A Bot whose login is not signed in is reported `Available` `False` with the reason `WaitingForGateway`, so the app asks you to sign in before it takes a task.
 - A workspace made before the setting holds no login. Remove its containers and volumes, named `garam-<place>-gb-...`, so that it is made again.
 - Removing the flag and restarting the daemon stops the workspaces that hold the login. To end the login itself, run the command above ending in `auth logout`.

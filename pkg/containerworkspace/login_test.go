@@ -41,7 +41,7 @@ func TestContainerFor_GivesTheLoginImagesWorkspaceTheFolderAndAHomeOnItsData(t *
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=/claude-login", "HOME=/workspace/.home"}, config.Env)
-	assert.Contains(t, host.Mounts, mount.Mount{Type: mount.TypeBind, Source: "/var/lib/login", Target: "/claude-login"})
+	assert.Contains(t, host.Mounts, mount.Mount{Type: mount.TypeBind, Source: "/var/lib/login", Target: "/claude-login", ReadOnly: true}, "the store is read-only in every Bot (ADR 0058 decision 4)")
 	assert.Equal(t, "/var/lib/login", config.Labels[labelLogin])
 }
 
