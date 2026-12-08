@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -51,33 +52,94 @@ func filter(table string, args []string) error {
 
 		return installFilter(table, refused)
 	case "permit":
-		resolvers, permitted, err := permit(args[1:])
+		resolvers, rules, err := permit(args[1:])
 		if err != nil {
 			return err
 		}
 
-		return installAllowFilter(table, permitted, resolvers)
+		return installAllowFilter(table, rules, resolvers)
 	}
 
 	return fmt.Errorf("%q is not a policy: refuse or permit", args[0])
 }
 
 // permit is a permit policy's arguments: the resolvers a workspace may reach on port 53, then the
-// prefixes it may reach on every port.
-func permit(args []string) ([]netip.Addr, []netip.Prefix, error) {
+// rules it may reach: <prefix>/<protocol>[/<ports>], each over IPv4, tcp or udp, on ports (every
+// port where they are not named). A rule is the workspace's own (interface 3's NET-1): the filter
+// matches its prefix, its protocol and its ports.
+func permit(args []string) ([]netip.Addr, []permitRule, error) {
 	if len(args) < 2 {
-		return nil, nil, errors.New("permit takes a resolver list and a prefix")
+		return nil, nil, errors.New("permit takes a resolver list and a rule")
 	}
 	resolvers, err := resolverList(args[0])
 	if err != nil {
 		return nil, nil, err
 	}
-	permitted, err := ipv4Prefixes(args[1:])
+	rules, err := permitRules(args[1:])
 	if err != nil {
 		return nil, nil, err
 	}
 
-	return resolvers, permitted, nil
+	return resolvers, rules, nil
+}
+
+// permitRule is one destination a workspace may reach: prefix over proto, on ports, every port where
+// ports is empty.
+type permitRule struct {
+	prefix netip.Prefix
+	proto  string
+	ports  []portRange
+}
+
+// portRange is one inclusive port range.
+type portRange struct{ first, last uint16 }
+
+// permitRules parses each argument as <prefix>/<protocol>[/<ports>].
+func permitRules(args []string) ([]permitRule, error) {
+	rules := make([]permitRule, 0, len(args))
+	for _, arg := range args {
+		parts := strings.Split(arg, "/")
+		if len(parts) != 3 && len(parts) != 4 {
+			return nil, fmt.Errorf("%q is not <prefix>/<protocol>[/<ports>]", arg)
+		}
+		prefix, err := netip.ParsePrefix(parts[0] + "/" + parts[1])
+		if err != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() {
+			return nil, fmt.Errorf("%q names no canonical IPv4 prefix", arg)
+		}
+		if parts[2] != "tcp" && parts[2] != "udp" {
+			return nil, fmt.Errorf("%q names no protocol of tcp or udp", arg)
+		}
+		rule := permitRule{prefix: prefix, proto: parts[2]}
+		if len(parts) == 4 {
+			ports, err := portRanges(parts[3])
+			if err != nil {
+				return nil, fmt.Errorf("%q: %w", arg, err)
+			}
+			rule.ports = ports
+		}
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
+}
+
+// portRanges parses a comma-separated list of ports or first-last ranges.
+func portRanges(list string) ([]portRange, error) {
+	var ranges []portRange
+	for _, part := range strings.Split(list, ",") {
+		first, last, ranged := strings.Cut(part, "-")
+		from, errFirst := strconv.ParseUint(first, 10, 16)
+		to, errLast := uint64(from), errFirst
+		if ranged {
+			to, errLast = strconv.ParseUint(last, 10, 16)
+		}
+		if errFirst != nil || errLast != nil || from == 0 || to < from {
+			return nil, fmt.Errorf("%q is not a port or port range", part)
+		}
+		ranges = append(ranges, portRange{first: uint16(from), last: uint16(to)})
+	}
+
+	return ranges, nil
 }
 
 // resolverList parses a comma-separated list of IPv4 resolver addresses, empty for none.

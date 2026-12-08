@@ -43,10 +43,11 @@ func installFilter(name string, refused []netip.Prefix) error {
 
 // installAllowFilter writes the nftables table of that name into the caller's network namespace,
 // replacing one it already holds, in one transaction. Out of the namespace go loopback, a DNS query
-// to one of the resolvers on port 53, and any IPv4 address of the permitted prefixes; everything
-// else, IPv6 included, is refused. It is the filter of a workspace whose egress is narrowed to the
-// destinations its spec names (interface 3's NET-1).
-func installAllowFilter(name string, permitted []netip.Prefix, dns []netip.Addr) error {
+// to one of the resolvers on port 53, and each rule's destination — its IPv4 prefix, its protocol
+// and its ports, every port where it names none; everything else, IPv6 included, is refused. It is
+// the filter of a workspace whose egress is narrowed to the rules its spec names (interface 3's
+// NET-1).
+func installAllowFilter(name string, rules []permitRule, dns []netip.Addr) error {
 	conn, err := nftables.New()
 	if err != nil {
 		return fmt.Errorf("reach nftables: %w", err)
@@ -61,10 +62,17 @@ func installAllowFilter(name string, permitted []netip.Prefix, dns []netip.Addr)
 		if !resolver.Is4() {
 			continue
 		}
-		rule(append(append(append(ofFamily(unix.NFPROTO_IPV4), destPrefix(netip.PrefixFrom(resolver, resolver.BitLen()))...), destPort(53)...), accept())...)
+		rule(append(append(append(ofFamily(unix.NFPROTO_IPV4), destPrefix(netip.PrefixFrom(resolver, resolver.BitLen()))...), destPortRange(portRange{first: 53, last: 53})...), accept())...)
 	}
-	for _, prefix := range permitted {
-		rule(append(append(ofFamily(unix.NFPROTO_IPV4), destPrefix(prefix)...), accept())...)
+	for _, r := range rules {
+		matched := append(append(ofFamily(unix.NFPROTO_IPV4), destPrefix(r.prefix)...), l4proto(r.proto)...)
+		if len(r.ports) == 0 {
+			rule(append(matched, accept())...)
+			continue
+		}
+		for _, ports := range r.ports {
+			rule(append(append(matched, destPortRange(ports)...), accept())...)
+		}
 	}
 	rule(refuse())
 	inputChain(conn, table)
@@ -137,11 +145,31 @@ func destPrefix(prefix netip.Prefix) []expr.Any {
 	}
 }
 
-// destPort matches the transport destination port of a packet.
-func destPort(port uint16) []expr.Any {
+// l4proto matches a packet's transport protocol.
+func l4proto(proto string) []expr.Any {
+	number := byte(unix.IPPROTO_TCP)
+	if proto == "udp" {
+		number = unix.IPPROTO_UDP
+	}
+
 	return []expr.Any{
-		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, port)},
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{number}},
+	}
+}
+
+// destPortRange matches the transport destination port of a packet against a range, one port where
+// first and last are equal.
+func destPortRange(r portRange) []expr.Any {
+	load := &expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2}
+	if r.first == r.last {
+		return []expr.Any{load, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, r.first)}}
+	}
+
+	return []expr.Any{
+		load,
+		&expr.Cmp{Op: expr.CmpOpGte, Register: 1, Data: binary.BigEndian.AppendUint16(nil, r.first)},
+		&expr.Cmp{Op: expr.CmpOpLte, Register: 1, Data: binary.BigEndian.AppendUint16(nil, r.last)},
 	}
 }
 

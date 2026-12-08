@@ -61,14 +61,18 @@ func TestHolderFor_HoldsOneCapabilityOnThePlacesNetworkAndNeverRestartsItself(t 
 	assert.Equal(t, resolvers, host.DNS)
 }
 
-// A workspace with egress rules is permitted only the prefixes its spec names, and a DNS query to
-// the place's resolvers on port 53; one with none keeps the place's own rule.
-func TestFilterArgs_NarrowsToTheSpecsPrefixesWhereItDeclaresThem(t *testing.T) {
+// A workspace with egress rules is permitted each rule's prefix over its protocol and ports, and a
+// DNS query to the place's resolvers on port 53; one with none keeps the place's own rule.
+func TestFilterArgs_NarrowsToTheSpecsRulesWhereItDeclaresThem(t *testing.T) {
 	p := provider(t)
 
 	permit, err := p.filterArgs([]v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.0/24"), Protocol: v1alpha1.ProtocolTCP}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"permit", "1.1.1.1,8.8.8.8", "93.184.216.0/24"}, permit)
+	assert.Equal(t, []string{"permit", "1.1.1.1,8.8.8.8", "93.184.216.0/24/tcp"}, permit, "every port where the rule names none")
+
+	withPorts, err := p.filterArgs([]v1alpha1.EgressRule{{Prefix: netip.MustParsePrefix("93.184.216.0/24"), Protocol: v1alpha1.ProtocolUDP, Ports: []v1alpha1.PortRange{{First: 443, Last: 443}, {First: 8000, Last: 8080}}}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"permit", "1.1.1.1,8.8.8.8", "93.184.216.0/24/udp/443,8000-8080"}, withPorts)
 
 	refuse, err := p.filterArgs(nil)
 	require.NoError(t, err)

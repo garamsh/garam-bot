@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -143,8 +144,9 @@ func (p *Provider) holderFor(args []string) (*container.Config, *container.HostC
 
 // filterArgs is the policy a holder's guard installs and the block probe repeats. With no egress
 // rule, the place's rule refuses the private, link-local, host and IPv6 ranges. With rules, the
-// workspace is permitted the prefixes the spec names, and a DNS query to the resolvers on port 53
-// alone, and refused everything else (NET-1).
+// workspace is permitted each rule's prefix over its protocol and ports — every port where the rule
+// names none — and a DNS query to the resolvers on port 53 alone, and refused everything else
+// (NET-1).
 func (p *Provider) filterArgs(egress []v1alpha1.EgressRule) ([]string, error) {
 	if len(egress) == 0 {
 		prefixes, err := refusedHere()
@@ -160,10 +162,29 @@ func (p *Provider) filterArgs(egress []v1alpha1.EgressRule) ([]string, error) {
 	}
 	args := []string{"permit", strings.Join(names, ",")}
 	for _, rule := range egress {
-		args = append(args, rule.Prefix.String())
+		args = append(args, permitArg(rule))
 	}
 
 	return args, nil
+}
+
+// permitArg is one egress rule as the helper's permit policy takes it:
+// <prefix>/<protocol>[/<ports>], the ports comma-separated, each first-last or one port.
+func permitArg(rule v1alpha1.EgressRule) string {
+	arg := rule.Prefix.String() + "/" + string(rule.Protocol)
+	if len(rule.Ports) == 0 {
+		return arg
+	}
+	ports := make([]string, 0, len(rule.Ports))
+	for _, p := range rule.Ports {
+		if p.First == p.Last {
+			ports = append(ports, strconv.Itoa(int(p.First)))
+			continue
+		}
+		ports = append(ports, fmt.Sprintf("%d-%d", p.First, p.Last))
+	}
+
+	return arg + "/" + strings.Join(ports, ",")
 }
 
 // buildNetwork makes the holder of a new workspace, filtered, and returns the network mode that

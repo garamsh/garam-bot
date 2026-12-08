@@ -7,8 +7,9 @@
 // guard <policy> ..." and "workspacefile block <policy> ..." install a filter in the network
 // namespace they run in, which needs CAP_NET_ADMIN there and so is never the workspace itself: guard
 // then holds the namespace open, and block ends. A policy is "refuse <prefix>...", which refuses
-// those IPv4 prefixes, or "permit <resolvers> <prefix>...", which permits only those IPv4 prefixes
-// and a DNS query to the resolvers on port 53, and refuses everything else (interface 3's NET-1).
+// those IPv4 prefixes, or "permit <resolvers> <rule>...", which permits each rule's prefix over its
+// protocol and ports, and a DNS query to the resolvers on port 53, and refuses everything else
+// (interface 3's NET-1). A rule is "<prefix>/<protocol>[/<ports>]".
 package main
 
 import (

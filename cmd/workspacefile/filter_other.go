@@ -14,6 +14,6 @@ func installFilter(string, []netip.Prefix) error {
 
 // installAllowFilter is the helper's on Linux alone, where it runs in a workspace's network
 // namespace.
-func installAllowFilter(string, []netip.Prefix, []netip.Addr) error {
+func installAllowFilter(string, []permitRule, []netip.Addr) error {
 	return errors.New("the file helper filters a network on Linux alone")
 }
