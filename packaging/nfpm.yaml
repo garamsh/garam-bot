@@ -1,11 +1,16 @@
-# The .deb and .rpm of `garam-bot daemon`, built by `make packages`, which sets
-# VERSION and ARCH and builds the binary under dist/packages/. They are
-# installed from the machine that built them and uploaded nowhere
-# (docs/operations/daemon-linux.md).
+# The .deb, .rpm and Arch package of `garam-bot daemon`, built by `make
+# packages`, which sets VERSION and ARCH and builds the binary under
+# dist/packages/. They are installed from the machine that built them and
+# uploaded nowhere (docs/operations/daemon-linux.md).
 name: garam-bot-daemon
 arch: ${ARCH}
 platform: linux
 version: ${VERSION}
+# The version carries the commit count after `+`, which nfpm reads as metadata
+# under the default schema and the deb and rpm write back; Arch has no metadata
+# component and would drop it. Keeping the string as given, every format names
+# the same version.
+version_schema: none
 section: utils
 maintainer: garam
 vendor: garam
@@ -38,14 +43,14 @@ contents:
     dst: /usr/share/polkit-1/actions/sh.garam.bot.admit.policy
     file_info:
       mode: 0644
-  - dst: /etc/garam-bot/admit.d
-    type: dir
+  - src: packaging/sysusers/garam-bot.conf
+    dst: /usr/lib/sysusers.d/garam-bot.conf
     file_info:
-      mode: 0755
-  - dst: /etc/garam-bot/bindings
-    type: dir
+      mode: 0644
+  - src: packaging/tmpfiles/garam-bot.conf
+    dst: /usr/lib/tmpfiles.d/garam-bot.conf
     file_info:
-      mode: 0755
+      mode: 0644
 scripts:
   postinstall: packaging/postinstall.sh
   preremove: packaging/preremove.sh
@@ -68,3 +73,21 @@ overrides:
     recommends:
       - (moby-engine or docker-ce)
       - polkit
+  archlinux:
+    # shadow provides the usermod that puts the daemon in the engine's group.
+    depends:
+      - systemd
+      - shadow
+    recommends:
+      - "docker: run a bot's workspace in a container"
+      - "polkit: let a desktop admit a person through pkexec"
+    # pacman calls post_install on a first install alone and post_upgrade on an
+    # upgrade, so the base scripts' Debian- and rpm-shaped arguments do not reach
+    # them; these split the first install and the upgrade as pacman does.
+    scripts:
+      postinstall: packaging/archlinux/postinstall.sh
+      preremove: packaging/archlinux/preremove.sh
+      postremove: packaging/archlinux/postremove.sh
+    archlinux:
+      scripts:
+        postupgrade: packaging/archlinux/postupgrade.sh

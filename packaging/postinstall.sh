@@ -1,13 +1,11 @@
 #!/bin/sh
 set -eu
 
-# The docker group is made where no engine is installed yet; an engine's package keeps it.
-for group in garam-bot garam-bot-users docker; do
-	getent group "$group" >/dev/null || groupadd --system "$group"
-done
-getent passwd garam-bot >/dev/null ||
-	useradd --system --gid garam-bot --home-dir /var/lib/garam-bot-daemon --no-create-home \
-		--shell /usr/sbin/nologin garam-bot
+# The account and its groups are systemd-sysusers', the directories under /etc
+# are systemd-tmpfiles'; both files serve every package format. Only the engine's
+# group membership is left to a command.
+systemd-sysusers /usr/lib/sysusers.d/garam-bot.conf
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/garam-bot.conf
 usermod --append --groups docker garam-bot
 # garam's host connector, where it is installed already, reaches the socket as a person does. On a
 # first install alone, so that an upgrade does not undo a revocation: Debian passes "configure" with

@@ -15,6 +15,8 @@ The packages are built from a checkout of this repository and installed on a mac
 | `/etc/garam-bot/declarations/workspaceclass-standard.yaml` | The WorkspaceClass `standard`, provider `container` |
 | `/etc/garam-bot/bindings/` | The daemon's bindings directory, empty |
 | `/etc/garam-bot/admit.d/` | Who is admitted: one file per uid |
+| `/usr/lib/sysusers.d/garam-bot.conf` | The account and groups `systemd-sysusers` makes |
+| `/usr/lib/tmpfiles.d/garam-bot.conf` | The directories under `/etc` `systemd-tmpfiles` makes |
 | `/usr/share/polkit-1/actions/sh.garam.bot.admit.policy` | The polkit action that lets `pkexec` run `garam-bot admit` |
 
 It creates the system account `garam-bot`, the groups `garam-bot` and `garam-bot-users`, and a `docker` group where none exists. It adds `garam-bot` to `docker`, and admits `garam-connector`, the account of garam's host connector, where that account exists already, on the first install alone. The daemon keeps its state in `/var/lib/garam-bot-daemon` and serves interface 12 on `/run/garam-bot-daemon/api.sock`.
@@ -29,6 +31,7 @@ Building needs Go, at the version `go.mod` names, and a container engine for the
 make packages
 sudo apt-get install ./dist/packages/*.deb   # Debian, Ubuntu
 sudo dnf install ./dist/packages/*.rpm       # Fedora
+sudo pacman -U ./dist/packages/*.pkg.tar.zst # Arch
 ```
 
 The packages are for the building machine's architecture. Installing neither enables nor starts the service.
@@ -132,9 +135,10 @@ A member stays admitted until the next restart after leaving the group, whatever
 ```sh
 sudo apt-get remove garam-bot-daemon   # Debian, Ubuntu; purge also removes /etc/garam-bot
 sudo dnf remove garam-bot-daemon       # Fedora
+sudo pacman -R garam-bot-daemon        # Arch
 ```
 
-Removal stops and disables the service. A purge of the Debian package, and the removal of the rpm, also forget who was admitted. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
+Removal stops and disables the service. A purge of the Debian package, and the removal of the rpm or the Arch package, also forget who was admitted. The accounts, the groups, the state directory, the login folder and the workspaces' containers and volumes stay. To remove the state and the accounts:
 
 ```sh
 sudo rm -rf /var/lib/garam-bot-daemon
@@ -147,4 +151,6 @@ Leave `docker` where an engine is installed.
 
 ## Test the packages
 
-`make test-packages` installs each package in a privileged Debian container and a privileged Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package. It configures no workspaces.
+`make test-packages` installs the .deb and .rpm in a privileged Debian and Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package.
+
+`make test-package-arch` installs the Arch package in an unprivileged container that runs no systemd, and checks the files, the account and groups `systemd-sysusers` makes and the unit, without starting the service. A privileged Arch container, or systemd inside one, is not run on this host. It configures no workspaces.
