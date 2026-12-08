@@ -98,6 +98,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0056` — A PC workspace gets the user's Claude login from a folder of its own, mounted read and write
 - `0057` — People are admitted to the daemon by a directory of uids it reads live, and reach its socket by ACL
 - `0058` — The place's Claude login is signed in through the daemon and read-only in its Bots
+- `0059` — A Bot keeps its records in a volume of its own, and each task works in a git worktree made inside it
 
 ### Modules
 
