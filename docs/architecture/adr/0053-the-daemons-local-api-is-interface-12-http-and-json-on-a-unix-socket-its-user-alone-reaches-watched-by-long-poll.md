@@ -54,7 +54,7 @@ The precedents:
    - There is no TLS and no bearer token.
    - The socket is the authorization. It has mode 0600 and is owned by the daemon's account, or mode 0660 with one configured group. It sits in a directory no other account may write or enter, apart from an admitted uid that a POSIX ACL entry lets reach it (ADR 0057). Its default path is `/run/garam-bot-daemon/api.sock`, which is kept apart from the host child's `/run/garam-bot/`.
    - The daemon also checks the peer's credentials on every connection (`SO_PEERCRED`, and `LOCAL_PEERCRED` on a Mac). It admits its own uid and the uids its configuration lists, and refuses any other uid with 403.
-   - Every admitted peer has the same rights.
+   - Every admitted peer has the same rights, but for a login: the daemon's own account, the place owner's, alone reaches the login routes and the login data in the watch, and any other admitted peer is refused (ADR 0058).
    - Rejected alternatives:
      - **gRPC.** It needs generated stubs in every client, a desktop toolkit's included, and `curl` cannot drive it.
      - **D-Bus or varlink.** These are Linux-only, and a Mac comes later.
@@ -128,12 +128,12 @@ The precedents:
    - the watch's latency;
    - taking each Bot's tasks from the host child, and telling it of a pending stop.
 
-11. **Out of this version:** different rights for different peers, a TCP listener, and a stop flag on a BotPool. They are open questions in the specification.
+11. **Out of this version:** a general model of different rights for different peers (the login is the one exception, ADR 0058), a TCP listener, and a stop flag on a BotPool. They are open questions in the specification.
 
 ## Consequences
 
 - The PC app, garam's host connector, the CLI and a third party all speak one API with `curl`-level tooling. None of them needs garam code, and the daemon needs none of theirs.
-- The API carries no authentication of its own. Every admitted local process is trusted equally, so one compromised process of the PC's user can stop Bots or claim a registration. This is what ADR 0039 accepted by making the PC's user the boundary.
+- The API carries no authentication of its own. Every admitted local process is trusted equally, but for a login, so one compromised process of the PC's user can stop Bots or claim a registration, but cannot sign the place in (ADR 0058). This is what ADR 0039 accepted by making the PC's user the boundary.
 - A person's stop survives a controller's re-apply. A controller cannot start a Bot that a person stopped, except by calling `start` itself.
 - The daemon keeps a durable store of the objects, flags and bindings written through the API, beside the declarations directory.
 - A restart of the daemon ends every watch with 410, makes every place credential invalid, and drops every pending registration. Clients read the state again, the host child obtains fresh credentials, and the app asks garam for a new token.
