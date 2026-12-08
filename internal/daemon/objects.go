@@ -46,6 +46,9 @@ func (s *service) entry(o *object) v1alpha1.Entry {
 	if o.kind == v1alpha1.KindBot {
 		activity := s.activity[o.name].view(s.oldestKept())
 		entry.Stopped, entry.Stopping, entry.Activity = s.stops[o.name] == stopDone, s.stops[o.name] == stopPending, &activity
+		if bot, ok := o.value.(*declaration.Bot); ok {
+			entry.AuthKind = s.authKindLocked(bot)
+		}
 	}
 	return entry
 }

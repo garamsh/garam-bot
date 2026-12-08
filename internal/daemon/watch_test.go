@@ -16,21 +16,21 @@ func TestADeletionIsForgottenAfterTenMinutes(t *testing.T) {
 	f := newFixture(t)
 	svc := f.start(t)
 	putBot(t, svc, "mira", "", "Game Lead")
-	before := svc.State().Cursor
+	before := svc.State(false).Cursor
 	require.NoError(t, svc.DeleteObject(v1alpha1.KindBot, "mira", "", daemon.Precondition{}))
-	after := svc.State().Cursor
+	after := svc.State(false).Cursor
 
 	f.clock.Add(9 * time.Minute)
-	changes, err := svc.Changes(context.Background(), before, 0)
+	changes, err := svc.Changes(context.Background(), before, 0, false)
 	require.NoError(t, err, "a deletion is answered for 10 minutes (WATCH-6)")
 	require.Len(t, changes.Changes, 1)
 	assert.True(t, changes.Changes[0].Deleted)
 
 	f.clock.Add(2 * time.Minute)
-	_, err = svc.Changes(context.Background(), before, 0)
+	_, err = svc.Changes(context.Background(), before, 0, false)
 	assert.ErrorIs(t, err, daemon.ErrCursorExpired, "a cursor older than a forgotten deletion is refused (WATCH-5)")
 	// Control: a cursor that already saw the deletion is taken.
-	_, err = svc.Changes(context.Background(), after, 0)
+	_, err = svc.Changes(context.Background(), after, 0, false)
 	assert.NoError(t, err)
 }
 

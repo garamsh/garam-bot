@@ -40,8 +40,14 @@ func TestContainerFor_GivesTheLoginImagesWorkspaceTheFolderAndAHomeOnItsData(t *
 	config, host, err := p.containerFor("ws", s, "none")
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=/claude-login", "HOME=/workspace/.home"}, config.Env)
-	assert.Contains(t, host.Mounts, mount.Mount{Type: mount.TypeBind, Source: "/var/lib/login", Target: "/claude-login"})
+	// The store is named by path alone; the Bot's own writable CLAUDE_CONFIG_DIR holds its records
+	// (ADR 0058 decision 4, LOGIN-7).
+	assert.Equal(t, []string{
+		"CLAUDE_CODE_OAUTH_TOKEN_FILE=/claude-login/oauth-token",
+		"CLAUDE_CONFIG_DIR=/workspace/.claude",
+		"HOME=/workspace/.home",
+	}, config.Env)
+	assert.Contains(t, host.Mounts, mount.Mount{Type: mount.TypeBind, Source: "/var/lib/login", Target: "/claude-login", ReadOnly: true}, "the store is read-only in every Bot (ADR 0058 decision 4)")
 	assert.Equal(t, "/var/lib/login", config.Labels[labelLogin])
 }
 
@@ -66,11 +72,15 @@ func TestContainerFor_KeepsWhatTheSpecSetsOverTheLoginsEnvironment(t *testing.T)
 	config, _, err := loginProvider(t, "/var/lib/login", s.Image).containerFor("ws", s, "none")
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"CLAUDE_CONFIG_DIR=/claude-login", "HOME=/elsewhere"}, config.Env)
+	assert.Equal(t, []string{
+		"CLAUDE_CODE_OAUTH_TOKEN_FILE=/claude-login/oauth-token",
+		"CLAUDE_CONFIG_DIR=/workspace/.claude",
+		"HOME=/elsewhere",
+	}, config.Env)
 }
 
 func TestDataDirArchive_HoldsTheDirectoriesBeneathTheDataDirectory(t *testing.T) {
-	archive, err := dataDirArchive(homePath)
+	archive, err := dataDirArchive(homePath, configPath)
 	require.NoError(t, err)
 
 	r := tar.NewReader(archive)
@@ -78,7 +88,7 @@ func TestDataDirArchive_HoldsTheDirectoriesBeneathTheDataDirectory(t *testing.T)
 	for h, err := r.Next(); err == nil; h, err = r.Next() {
 		names = append(names, h.Name)
 	}
-	assert.Equal(t, []string{"workspace/", "workspace/.home/"}, names)
+	assert.Equal(t, []string{"workspace/", "workspace/.home/", "workspace/.claude/"}, names)
 }
 
 func TestRefuseLogin_PassesAWorkspaceWhoseFolderThePlaceStillNames(t *testing.T) {

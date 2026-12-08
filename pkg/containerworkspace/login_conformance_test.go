@@ -61,9 +61,9 @@ func asRoot(ctx context.Context, t *testing.T, engine *client.Client, dir, scrip
 	}
 }
 
-// TestLogin_AWorkspaceReadsAndRewritesTheFolderAndKeepsItsHome runs a login workspace against a
-// folder made as docs/operations/daemon-linux.md has a user make it, for the image's user 65532.
-func TestLogin_AWorkspaceReadsAndRewritesTheFolderAndKeepsItsHome(t *testing.T) {
+// TestLogin_AWorkspaceReadsTheReadOnlyFolderAndKeepsItsHome runs a login workspace against a folder
+// made as docs/operations/daemon-linux.md has a user make it, for the image's user 65532.
+func TestLogin_AWorkspaceReadsTheReadOnlyFolderAndKeepsItsHome(t *testing.T) {
 	engineProvider(t) // skips where no engine run is set up
 	opts := []client.Opt{client.FromEnv}
 	if host := os.Getenv("CONTAINER_WORKSPACE_HOST"); host != "" {
@@ -95,14 +95,21 @@ func TestLogin_AWorkspaceReadsAndRewritesTheFolderAndKeepsItsHome(t *testing.T) 
 	object := "garam-conformance-login-" + name
 	inspected, err := engine.ContainerInspect(t.Context(), object, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	assert.Subset(t, inspected.Container.Config.Env, []string{"HOME=/workspace/.home", "CLAUDE_CONFIG_DIR=" + containerworkspace.LoginPath})
+	assert.Subset(t, inspected.Container.Config.Env, []string{
+		"HOME=/workspace/.home",
+		"CLAUDE_CONFIG_DIR=/workspace/.claude",
+		containerworkspace.LoginTokenFileEnv + "=" + containerworkspace.LoginPath + "/" + containerworkspace.LoginTokenFile,
+	})
 	stat, err := engine.ContainerStatPath(t.Context(), object, client.ContainerStatPathOptions{Path: "/workspace/.home"})
 	require.NoError(t, err)
 	assert.True(t, stat.Stat.Mode.IsDir(), "HOME is a directory before anything writes it")
 
-	// A refresh rewrites the credentials, and the host's folder holds what it wrote.
-	require.NoError(t, provider.WriteFile(t.Context(), name, credentials, []byte("refreshed")))
-	asRoot(t.Context(), t, engine, dir, `test "$(cat /login/.credentials.json)" = refreshed`)
+	// The mount is read-only: the daemon alone writes the place's login, so a write through the
+	// workspace is refused and the folder holds what it held (ADR 0058 decision 4).
+	require.Error(t, provider.WriteFile(t.Context(), name, credentials, []byte("refreshed")))
+	read, err = provider.ReadFile(t.Context(), name, credentials)
+	require.NoError(t, err)
+	assert.Equal(t, dummyCredentials, string(read))
 
 	require.NoError(t, provider.WriteFile(t.Context(), name, "/workspace/.home/kept", []byte("kept")))
 	_, err = provider.Stop(t.Context(), name, time.Second)

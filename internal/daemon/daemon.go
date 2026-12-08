@@ -37,6 +37,15 @@ type Options struct {
 	// WorkspaceImages is the image of each harness's workspaces, as the provider runs them; a Bot
 	// whose harness has none has no workspace from it.
 	WorkspaceImages map[string]string
+	// LoginHarnesses are the harnesses whose login the place keeps, each with its check of the store,
+	// its authenticated call and its sign-in run (LOGIN-1). Empty, the place keeps no login.
+	LoginHarnesses []LoginHarness
+	// LoginOwners are the uids the place names as its login's (T-5). Empty, no peer reaches a login.
+	LoginOwners []int
+	// LoginChecks verifies each login at the daemon's start, checks its store every CheckEvery and
+	// verifies it again as LOGIN-2 says. The conformance fixture leaves it off and drives the state
+	// itself, since it keeps a stand-in for the harness.
+	LoginChecks bool
 }
 
 // Precondition is a write's OBJ-7 headers.
@@ -60,6 +69,8 @@ var (
 	ErrCursorExpired      = errors.New("cursor expired")
 	ErrPreconditionFailed = errors.New("precondition failed")
 	ErrTooManyRequests    = errors.New("too many requests")
+	ErrLoginInProgress    = errors.New("login in progress")
+	ErrLoginNotWaiting    = errors.New("login not waiting")
 	// ErrNotKept is a write the state directory did not take; the place is as it was before it.
 	ErrNotKept = errors.New("not kept")
 	// ErrNoHost is a credential asked for while no host child runs to name as its subject.

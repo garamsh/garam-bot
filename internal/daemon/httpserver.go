@@ -21,10 +21,11 @@ import (
 )
 
 // NewHandler serves svc as interface 12 to the peers whose uids admitted lists at each request, read by
-// v1alpha1.ConnContext (T-4). It is the one place a refusal of svc becomes a status and a code
+// v1alpha1.ConnContext (T-4). The login routes and the login data in state and changes are served to
+// the uids owners names alone (T-5). It is the one place a refusal of svc becomes a status and a code
 // (T-8). It logs each request's method, route and status, and never a body (DMN-6).
-func NewHandler(svc Service, admitted func() []int, logger *slog.Logger) http.Handler {
-	h := &handler{svc: svc, log: logger}
+func NewHandler(svc Service, admitted func() []int, owners []int, logger *slog.Logger) http.Handler {
+	h := &handler{svc: svc, owners: owners, log: logger}
 	mux := http.NewServeMux()
 	route := func(pattern string, methods map[string]http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +58,12 @@ func NewHandler(svc Service, admitted func() []int, logger *slog.Logger) http.Ha
 	route(p+"/registrations/{id}", map[string]http.HandlerFunc{http.MethodGet: h.getRegistration})
 	route(p+"/registrations/{id}/claim", map[string]http.HandlerFunc{http.MethodPost: h.claim})
 	route(p+"/registrations/{id}/report", map[string]http.HandlerFunc{http.MethodPost: h.report})
+	route(p+"/logins", map[string]http.HandlerFunc{http.MethodGet: h.ownerOnly(owners, h.listLogins)})
+	route(p+"/logins/{harness}", map[string]http.HandlerFunc{http.MethodGet: h.ownerOnly(owners, h.getLogin)})
+	route(p+"/logins/{harness}/session", map[string]http.HandlerFunc{
+		http.MethodPost: h.ownerOnly(owners, h.startLogin), http.MethodDelete: h.ownerOnly(owners, h.cancelLogin),
+	})
+	route(p+"/logins/{harness}/session/code", map[string]http.HandlerFunc{http.MethodPost: h.ownerOnly(owners, h.answerLoginCode)})
 	route(p+"/credentials/jwks", map[string]http.HandlerFunc{http.MethodGet: h.jwks})
 	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: h.state})
 	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: h.changes})
@@ -87,7 +94,9 @@ func Serve(ctx context.Context, listener net.Listener, h http.Handler) error {
 
 type handler struct {
 	svc Service
-	log *slog.Logger
+	// owners are the uids the place names as its login's (T-5).
+	owners []int
+	log    *slog.Logger
 }
 
 // traceKey is the context key a request's trace_id is kept under.
@@ -188,6 +197,8 @@ var refusals = []refusal{
 	{ErrPreconditionFailed, http.StatusPreconditionFailed, v1alpha1.ErrPreconditionFailed},
 	{ErrTooManyRequests, http.StatusTooManyRequests, v1alpha1.ErrTooManyRequests},
 	{ErrNotKept, http.StatusServiceUnavailable, v1alpha1.ErrTemporarilyUnavailable},
+	{ErrLoginInProgress, http.StatusConflict, v1alpha1.ErrLoginInProgress},
+	{ErrLoginNotWaiting, http.StatusConflict, v1alpha1.ErrLoginNotWaiting},
 }
 
 // fail answers err with its status and code. A body past MaxBody is 413 (T-7), a failure of no
@@ -435,12 +446,72 @@ func (h *handler) report(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, reg)
 }
 
+// ownerOnly serves h to the uids the place names as its login's: a login is the owner's, and any
+// other admitted peer, a controller's connector included, is refused (T-5, CLI-11).
+func (h *handler) ownerOnly(owners []int, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !v1alpha1.Admitted(r.Context(), owners) {
+			answer(w, http.StatusForbidden, v1alpha1.Error{Error: v1alpha1.ErrLoginForbidden, Message: "the login is the place owner's"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *handler) listLogins(w http.ResponseWriter, _ *http.Request) {
+	answer(w, http.StatusOK, v1alpha1.List[v1alpha1.Login]{Items: h.svc.Logins()})
+}
+
+func (h *handler) getLogin(w http.ResponseWriter, r *http.Request) {
+	l, err := h.svc.Login(r.PathValue("harness"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusOK, l)
+}
+
+// startLogin starts a session and answers 201 with the login and its new session (LOGIN-4).
+func (h *handler) startLogin(w http.ResponseWriter, r *http.Request) {
+	l, err := h.svc.StartLogin(r.Context(), r.PathValue("harness"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusCreated, l)
+}
+
+// answerLoginCode hands the harness the person's code (LOGIN-6).
+func (h *handler) answerLoginCode(w http.ResponseWriter, r *http.Request) {
+	var body v1alpha1.LoginCode
+	if err := decode(r, &body); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	l, err := h.svc.AnswerLoginCode(r.Context(), r.PathValue("harness"), body.ID, body.Code)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusOK, l)
+}
+
+// cancelLogin ends a running session (LOGIN-8).
+func (h *handler) cancelLogin(w http.ResponseWriter, r *http.Request) {
+	l, err := h.svc.CancelLogin(r.PathValue("harness"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	answer(w, http.StatusOK, l)
+}
+
 func (h *handler) jwks(w http.ResponseWriter, _ *http.Request) {
 	answer(w, http.StatusOK, h.svc.JWKS())
 }
 
-func (h *handler) state(w http.ResponseWriter, _ *http.Request) {
-	answer(w, http.StatusOK, h.svc.State())
+func (h *handler) state(w http.ResponseWriter, r *http.Request) {
+	answer(w, http.StatusOK, h.svc.State(v1alpha1.Admitted(r.Context(), h.owners)))
 }
 
 func (h *handler) changes(w http.ResponseWriter, r *http.Request) {
@@ -452,7 +523,7 @@ func (h *handler) changes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	changes, err := h.svc.Changes(r.Context(), r.URL.Query().Get("after"), time.Duration(wait)*time.Second)
+	changes, err := h.svc.Changes(r.Context(), r.URL.Query().Get("after"), time.Duration(wait)*time.Second, v1alpha1.Admitted(r.Context(), h.owners))
 	if errors.Is(err, r.Context().Err()) && r.Context().Err() != nil {
 		return
 	}

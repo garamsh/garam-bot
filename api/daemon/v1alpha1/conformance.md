@@ -99,7 +99,7 @@ What the suite does not hold, and why:
 - ACT-1 and DMN-7 name where activity comes from, and STOP-6's 5 seconds need a host child. ACT-3's rule on what a summary holds binds the host that writes it.
 - REG-3's hour and REG-6's 24 hours are not waited out.
 - WATCH-6 is held only as far as the tests wait. WATCH-7's 429 past the daemon's bound is not held: the bound is the daemon's own, and a daemon with none passes.
-- LOGIN-2's checks at the start and every 15 minutes, the 60 seconds LOGIN-4 and LOGIN-6 hold an answer, LOGIN-7's disk and log, and LOGIN-8's 10 minutes, are not waited out or seen at a socket. LOGIN-4's and LOGIN-8's store left as it was, and DMN-8, bind the daemon's harness runs, which its own tests hold.
+- LOGIN-2's verifications and store checks and when they run, the 60 seconds LOGIN-4 and LOGIN-6 hold an answer, LOGIN-7's disk and log, and LOGIN-8's 10 minutes, are not waited out or seen at a socket. LOGIN-4's and LOGIN-8's store left as it was, LOGIN-4's one whole token, LOGIN-8's cancel once the write has begun, and DMN-8, bind the daemon's harness runs, which its own tests hold.
 - CRED-4 binds the server that verifies a credential, not the daemon. VER-3 to VER-5 bind the client.
 
 ## Client suite

@@ -506,8 +506,12 @@ func TestAdapter_RunsTheHarnessWithTheUsersLoginAndNoModelCredentialOrEndpoint(t
 	home, config := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	credentials := []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"}
-	for _, name := range credentials {
+	// The place's token, in the file the workspace names (ADR 0058).
+	tokenFile := filepath.Join(t.TempDir(), "oauth-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("sk-ant-oat01-from-the-place\n"), 0o600))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN_FILE", tokenFile)
+	// The adapter's own environment holds credentials that must not reach the harness.
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		t.Setenv(name, "from-the-adapters-environment")
 	}
 
@@ -516,8 +520,10 @@ func TestAdapter_RunsTheHarnessWithTheUsersLoginAndNoModelCredentialOrEndpoint(t
 		r.spec.Model = v1alpha1.Model{UserLogin: true, Name: "a-model"}
 		env := r.seenBy(t)
 		assert.Equal(t, home, env["HOME"])
-		assert.Equal(t, config, env["CLAUDE_CONFIG_DIR"])
-		for _, name := range credentials {
+		assert.Equal(t, config, env["CLAUDE_CONFIG_DIR"], "the Bot's own writable config directory (ADR 0058 decision 4)")
+		// The place's token, and not the adapter's own, reaches the harness process (MODEL-1).
+		assert.Equal(t, "sk-ant-oat01-from-the-place", env["CLAUDE_CODE_OAUTH_TOKEN"])
+		for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
 			assert.NotContains(t, env, name)
 		}
 	})
@@ -527,17 +533,21 @@ func TestAdapter_RunsTheHarnessWithTheUsersLoginAndNoModelCredentialOrEndpoint(t
 		assert.NotEqual(t, config, env["CLAUDE_CONFIG_DIR"])
 		assert.Equal(t, "garam-bot-proxy", env["ANTHROPIC_AUTH_TOKEN"])
 		assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
+		assert.NotContains(t, env, "CLAUDE_CODE_OAUTH_TOKEN", "a gateway session uses no user's login")
 	})
 }
 
-func TestAdapter_RefusesUserLoginWithoutAUsersHome(t *testing.T) {
-	for name, home := range map[string]string{
-		"no HOME":             "",
-		"a relative HOME":     ".",
-		"a HOME that is gone": filepath.Join(t.TempDir(), "gone"),
+func TestAdapter_RefusesUserLoginWithoutATokenFile(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	for name, file := range map[string]string{
+		"an empty name":       "",
+		"a relative path":     "oauth-token",
+		"a file that is gone": filepath.Join(t.TempDir(), "gone"),
+		"an empty file":       empty,
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("HOME", home)
+			t.Setenv("CLAUDE_CODE_OAUTH_TOKEN_FILE", file)
 			r := newRig(t)
 			gateway := r.spec
 			r.spec.Model = v1alpha1.Model{UserLogin: true}
@@ -547,6 +557,41 @@ func TestAdapter_RefusesUserLoginWithoutAUsersHome(t *testing.T) {
 			// The control: the same adapter takes a session through the gateway.
 			status, body = r.do(http.MethodPut, "sessions/one", gateway)
 			assert.Equal(t, http.StatusCreated, status, string(body))
+		})
+	}
+}
+
+// TestAdapter_WithNoTokenFileNamedLeavesTheLoginToTheHarness holds MODEL-1 before release 0.6.0,
+// which 0.6.0 keeps where the place names no token file: the harness finds the user's login in a home
+// directory, and the adapter reads none and refuses a session without one.
+func TestAdapter_WithNoTokenFileNamedLeavesTheLoginToTheHarness(t *testing.T) {
+	unset := func(name string) {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	unset("CLAUDE_CODE_OAUTH_TOKEN_FILE")
+	unset("CLAUDE_CODE_OAUTH_TOKEN")
+
+	t.Run("with a home directory", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		r := newRig(t)
+		r.spec.Model = v1alpha1.Model{UserLogin: true, Name: "a-model"}
+		env := r.seenBy(t)
+		assert.Equal(t, home, env["HOME"])
+		assert.NotContains(t, env, "CLAUDE_CODE_OAUTH_TOKEN", "the adapter supplies no login (MODEL-1)")
+	})
+	for name, home := range map[string]string{
+		"no HOME":             "",
+		"a HOME that is gone": filepath.Join(t.TempDir(), "gone"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", home)
+			r := newRig(t)
+			r.spec.Model = v1alpha1.Model{UserLogin: true}
+			status, body := r.do(http.MethodPut, "sessions/one", r.spec)
+			assert.Equal(t, http.StatusBadRequest, status, string(body))
+			assert.Contains(t, string(body), `"invalid"`)
 		})
 	}
 }

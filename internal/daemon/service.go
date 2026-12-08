@@ -80,15 +80,33 @@ type Service interface {
 	// Report records a claimed registration's outcome (REG-5).
 	Report(id string, report v1alpha1.Report) (v1alpha1.Registration, error)
 
+	// Logins lists the place's logins, sorted by harness (LOGIN-1).
+	Logins() []v1alpha1.Login
+	// Login is one harness's login (LOGIN-1).
+	Login(harness string) (v1alpha1.Login, error)
+	// StartLogin starts a session of a harness's login (LOGIN-4).
+	StartLogin(ctx context.Context, harness string) (v1alpha1.Login, error)
+	// AnswerLoginCode hands a session the code the person pasted, once (LOGIN-6).
+	AnswerLoginCode(ctx context.Context, harness, id, code string) (v1alpha1.Login, error)
+	// CancelLogin ends a running session (LOGIN-8).
+	CancelLogin(harness string) (v1alpha1.Login, error)
+	// SetLoginState records a login's state as a verification would (LOGIN-2). The conformance
+	// fixture drives it, since it keeps a stand-in for the harness.
+	SetLoginState(harness, state, account string) error
+	// LoginOwners are the uids the place names as its login's (T-5).
+	LoginOwners() []int
+
 	// JWKS is the keys the place's credentials are signed with (CRED-1).
 	JWKS() jose.JSONWebKeySet
 	// Credential issues a place credential of one audience to the host child's instance (CRED-2).
 	Credential(audience string, life time.Duration) (string, error)
 
-	// State is the whole place in one snapshot (WATCH-1).
-	State() v1alpha1.State
-	// Changes answers the changes after a cursor, waiting up to wait for one (WATCH-2 to WATCH-7).
-	Changes(ctx context.Context, after string, wait time.Duration) (v1alpha1.Changes, error)
+	// State is the whole place in one snapshot (WATCH-1). A peer that is not a login owner is given
+	// no login (T-5).
+	State(owner bool) v1alpha1.State
+	// Changes answers the changes after a cursor, waiting up to wait for one (WATCH-2 to WATCH-7). A
+	// peer that is not a login owner is given no login change (T-5).
+	Changes(ctx context.Context, after string, wait time.Duration, owner bool) (v1alpha1.Changes, error)
 
 	// PutWorkspace records a workspace the daemon made through interface 3 (WS-1).
 	PutWorkspace(ws v1alpha1.Workspace) error
@@ -146,8 +164,12 @@ type service struct {
 	providers     map[string]v1alpha1.Provider
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
-	keys          []*signingKey
-	scanned       scanned
+	logins        map[string]*login
+	// loginRun serializes the harness runs against the place's login store, so a session and a
+	// check never reach it at once (DMN-8).
+	loginRun sync.Mutex
+	keys     []*signingKey
+	scanned  scanned
 }
 
 // changeKey is one resource of the watch feed.
@@ -209,6 +231,7 @@ func NewService(opts Options) (Service, error) {
 		providers:     map[string]v1alpha1.Provider{},
 		bindings:      map[string]v1alpha1.Binding{},
 		registrations: map[string]*registration{},
+		logins:        map[string]*login{},
 		changes:       map[changeKey]changeMark{},
 		wake:          make(chan struct{}),
 	}
@@ -231,6 +254,13 @@ func (s *service) start() error {
 	s.host = v1alpha1.Host{
 		State: v1alpha1.HostStopped, Since: s.opts.Now().UTC().Truncate(time.Second),
 		Message: "the host child has not started",
+	}
+	// A login the place keeps starts unknown until a verification finds otherwise (LOGIN-2),
+	// and no session runs (LOGIN-9).
+	s.logins = map[string]*login{}
+	for _, harness := range s.opts.LoginHarnesses {
+		name := harness.Harness()
+		s.logins[name] = &login{Login: v1alpha1.Login{Harness: name, State: v1alpha1.LoginUnknown}, harness: harness}
 	}
 	kept, err := s.load()
 	if err != nil {
@@ -260,6 +290,11 @@ func (s *service) start() error {
 }
 
 func (s *service) Run(ctx context.Context) {
+	// A login is verified at the daemon's start and checked every CheckEvery after (LOGIN-2). The runs
+	// are off the loop, since each reaches the harness's image (DMN-8).
+	if s.opts.LoginChecks {
+		go s.runLoginChecks(ctx)
+	}
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 	for {
@@ -273,7 +308,24 @@ func (s *service) Run(ctx context.Context) {
 			s.rotateKeysLocked()
 			s.purgeChangesLocked()
 			s.ageLocked()
+			s.ageLoginsLocked()
 			s.mu.Unlock()
+		}
+	}
+}
+
+// runLoginChecks verifies or checks each login whose turn is due, one at a time, until ctx ends
+// (LOGIN-2).
+func (s *service) runLoginChecks(ctx context.Context) {
+	s.checkLogins(ctx)
+	ticker := time.NewTicker(tickInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.checkLogins(ctx)
 		}
 	}
 }

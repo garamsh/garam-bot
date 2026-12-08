@@ -661,7 +661,7 @@ NFPM = go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
 packages:
 	rm -rf $(PACKAGE_DIR)
 	mkdir -p $(PACKAGE_DIR)
-	CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath -ldflags="-s -w" -o $(PACKAGE_DIR)/garam-bot ./cmd/garam-bot
+	CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath -ldflags="-s -w -X main.version=$(PACKAGE_VERSION)" -o $(PACKAGE_DIR)/garam-bot ./cmd/garam-bot
 	@arch=$$(go env GOARCH) && for format in deb rpm archlinux; do \
 		VERSION='$(PACKAGE_VERSION)' ARCH=$$arch $(NFPM) package --config packaging/nfpm.yaml --packager $$format --target $(PACKAGE_DIR)/ || exit $$?; \
 	done

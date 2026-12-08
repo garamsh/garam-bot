@@ -12,30 +12,43 @@ import (
 )
 
 const (
-	// LoginPath is where a workspace sees the user's login folder, and what CLAUDE_CONFIG_DIR
-	// names in it (ADR 0056).
+	// LoginPath is where a workspace sees the place's login store, read-only (ADR 0058).
 	LoginPath = "/claude-login"
+	// LoginTokenFile is the file of the store the place's long-lived token is written to. The adapter
+	// reads it through LoginTokenFileEnv and gives it to the harness process alone.
+	LoginTokenFile = "oauth-token"
+	// LoginTokenFileEnv names the store's token file to the adapter, never the token itself.
+	LoginTokenFileEnv = "CLAUDE_CODE_OAUTH_TOKEN_FILE"
 	// homePath is a login workspace's HOME, on the data volume, so that it outlives the container.
 	homePath = v1alpha1.DataPath + "/.home"
+	// configPath is the Bot's own CLAUDE_CONFIG_DIR, on its data volume: the harness writes its own
+	// records there, so the store stays read-only (ADR 0058 decision 4).
+	configPath = v1alpha1.DataPath + "/.claude"
 	// labelLogin holds the host folder a workspace's container mounts, on a container that has one.
 	labelLogin = labelPrefix + "login"
 )
 
-// mountsLogin reports whether a workspace made now from image gets the user's login folder.
+// mountsLogin reports whether a workspace made now from image gets the place's login store.
 func (p *Provider) mountsLogin(image string) bool {
 	return p.cfg.LoginDir != "" && image == p.cfg.LoginImage
 }
 
-// loginEnv is what a login workspace's environment adds, beneath what its spec sets.
+// loginEnv is what a login workspace's environment adds, beneath what its spec sets. The store is
+// named by path alone: the token reaches the harness process through the adapter, not the container
+// environment (LOGIN-7).
 func loginEnv() map[string]string {
-	return map[string]string{"HOME": homePath, "CLAUDE_CONFIG_DIR": LoginPath}
+	return map[string]string{
+		"HOME":              homePath,
+		"CLAUDE_CONFIG_DIR": configPath,
+		LoginTokenFileEnv:   LoginPath + "/" + LoginTokenFile,
+	}
 }
 
-// loginMount binds the folder read and write, since the harness rewrites its credentials as it
-// refreshes them. The engine reads the path, so the provider's account need not reach it, and it
-// refuses a folder that is not there instead of making one.
+// loginMount binds the folder read-only: the daemon alone writes the place's login, so no Bot may
+// change it for the others (ADR 0058 decision 4). The engine reads the path, so the provider's
+// account need not reach it, and it refuses a folder that is not there instead of making one.
 func (p *Provider) loginMount() mount.Mount {
-	return mount.Mount{Type: mount.TypeBind, Source: p.cfg.LoginDir, Target: LoginPath}
+	return mount.Mount{Type: mount.TypeBind, Source: p.cfg.LoginDir, Target: LoginPath, ReadOnly: true}
 }
 
 // staleLogin reports whether a container mounts a login folder the place no longer names.
