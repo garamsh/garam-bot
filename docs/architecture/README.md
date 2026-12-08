@@ -97,6 +97,7 @@ A record and a title below that say `sherlock` name this repository and its in-h
 - `0055` — A PC workspace's network is the place's opt-in: the public IPv4 internet, filtered in the workspace's own network namespace
 - `0056` — A PC workspace gets the user's Claude login from a folder of its own, mounted read and write
 - `0057` — People are admitted to the daemon by a directory of uids it reads live, and reach its socket by ACL
+- `0058` — The place's Claude login is signed in through the daemon and read-only in its Bots
 
 ### Modules
 

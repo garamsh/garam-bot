@@ -7,7 +7,7 @@ package v1alpha1
 import "time"
 
 // SpecRelease is the release of this version's specification that this package implements (VER-1).
-const SpecRelease = "0.3.0"
+const SpecRelease = "0.4.0"
 
 // Version is this version's name, as discovery answers it (VER-2).
 const Version = "v1alpha1"
@@ -67,6 +67,9 @@ const (
 	ErrRequestTooLarge        = "request_too_large"
 	ErrTooManyRequests        = "too_many_requests"
 	ErrTemporarilyUnavailable = "temporarily_unavailable"
+	ErrLoginInProgress        = "login_in_progress"
+	ErrLoginNotWaiting        = "login_not_waiting"
+	ErrLoginForbidden         = "login_forbidden"
 )
 
 // ConditionAvailable is a Bot's condition that STA-2 of interface 1 sets, and ReasonStopped the reason
@@ -114,6 +117,46 @@ const (
 	ChangeWorkspace    = "workspace"
 	ChangeBinding      = "binding"
 	ChangeRegistration = "registration"
+	ChangeLogin        = "login"
+)
+
+// The states of a login (LOGIN-2). The enumeration is open (VER-5).
+const (
+	LoginLoggedIn = "loggedIn"
+	LoginMissing  = "missing"
+	LoginExpired  = "expired"
+	LoginUnknown  = "unknown"
+)
+
+// The auth kinds of a Bot (OBJ-9). The enumeration is open (VER-5).
+const (
+	AuthKindSubscription = "subscription"
+	AuthKindAPIKey       = "apiKey"
+)
+
+// The states of a login session (LOGIN-3). The enumeration is open (VER-5).
+const (
+	SessionStarting       = "starting"
+	SessionWaitingForCode = "waitingForCode"
+	SessionVerifying      = "verifying"
+	SessionSucceeded      = "succeeded"
+	SessionFailed         = "failed"
+	SessionCancelled      = "cancelled"
+	SessionExpired        = "expired"
+)
+
+// The bounds of a login session (LOGIN-4 to LOGIN-8).
+const (
+	// MaxLoginURL bounds a session's url (LOGIN-5).
+	MaxLoginURL = 4096
+	// MaxLoginCode bounds a session's code (LOGIN-6).
+	MaxLoginCode = 1024
+	// SessionHeld is the longest a start or a code is held for its answer (LOGIN-4, LOGIN-6).
+	SessionHeld = 60 * time.Second
+	// CodeWait is how long a session waits for its code (LOGIN-8).
+	CodeWait = 10 * time.Minute
+	// CheckEvery is the longest between two checks of a login (LOGIN-2).
+	CheckEvery = 15 * time.Minute
 )
 
 // IssuerPrefix begins a place credential's iss, which ends in the place's id (CRED-2).

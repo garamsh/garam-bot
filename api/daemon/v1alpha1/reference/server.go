@@ -55,6 +55,8 @@ type Options struct {
 	Kind string
 	// Admitted are the uids T-4 admits.
 	Admitted []int
+	// Owners are the uids the place names as its login's (T-5); none keeps no login.
+	Owners []int
 	// Now is the clock; time.Now where nil.
 	Now func() time.Time
 }
@@ -80,6 +82,7 @@ type Server struct {
 	workspaces    map[string]v1alpha1.Workspace
 	bindings      map[string]v1alpha1.Binding
 	registrations map[string]*registration
+	logins        map[string]*login
 	key           *ecdsa.PrivateKey
 	kid           string
 }
@@ -122,13 +125,17 @@ func New(opts Options) *Server {
 		stopping:   map[string]bool{},
 		workspaces: map[string]v1alpha1.Workspace{},
 		bindings:   map[string]v1alpha1.Binding{},
+		logins:     map[string]*login{},
 	}
+	checked := s.now()
+	s.logins[LoginHarness] = &login{Login: v1alpha1.Login{Harness: LoginHarness, State: v1alpha1.LoginMissing, CheckedAt: &checked}}
 	s.start()
 	return s
 }
 
 // start begins a start of the daemon: a new boot, so every cursor before it expires (WATCH-5), new
-// signing keys (CRED-3), no registrations (REG-6), and a new instance of the host child.
+// signing keys (CRED-3), no registrations (REG-6), no login session (LOGIN-9), and a new instance of
+// the host child.
 func (s *Server) start() {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -140,6 +147,9 @@ func (s *Server) start() {
 	s.wake = make(chan struct{})
 	s.registrations = map[string]*registration{}
 	s.activity = map[string]*v1alpha1.Activity{}
+	for _, l := range s.logins {
+		l.Session, l.code = nil, ""
+	}
 	for name := range s.stopping {
 		s.completeStopLocked(name)
 	}
@@ -164,10 +174,10 @@ func (s *Server) changed(typ, key string) {
 
 // Handler serves the API. Every request is refused unless its connection's peer, read by
 // v1alpha1.ConnContext, is one of Options.Admitted (T-4).
-func (s *Server) Handler() http.Handler { return s.handler(s.opts.Admitted) }
+func (s *Server) Handler() http.Handler { return s.handler(s.opts.Admitted, s.opts.Owners) }
 
-// handler serves the API to the peers of admitted.
-func (s *Server) handler(admitted []int) http.Handler {
+// handler serves the API to the peers of admitted, with a login for the owner uids alone (T-5).
+func (s *Server) handler(admitted []int, owners []int) http.Handler {
 	mux := http.NewServeMux()
 	route := func(pattern string, methods map[string]http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -200,9 +210,13 @@ func (s *Server) handler(admitted []int) http.Handler {
 	route(p+"/registrations/{id}", map[string]http.HandlerFunc{http.MethodGet: s.getRegistration})
 	route(p+"/registrations/{id}/claim", map[string]http.HandlerFunc{http.MethodPost: s.claim})
 	route(p+"/registrations/{id}/report", map[string]http.HandlerFunc{http.MethodPost: s.report})
+	route(p+"/logins", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owners, s.listLogins)})
+	route(p+"/logins/{harness}", map[string]http.HandlerFunc{http.MethodGet: ownerOnly(owners, s.getLogin)})
+	route(p+"/logins/{harness}/session", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owners, s.startSession), http.MethodDelete: ownerOnly(owners, s.cancelSession)})
+	route(p+"/logins/{harness}/session/code", map[string]http.HandlerFunc{http.MethodPost: ownerOnly(owners, s.answerCode)})
 	route(p+"/credentials/jwks", map[string]http.HandlerFunc{http.MethodGet: s.jwks})
-	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: s.state})
-	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: s.watch})
+	route(p+"/state", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.state(w, r, owners) }})
+	route(p+"/changes", map[string]http.HandlerFunc{http.MethodGet: func(w http.ResponseWriter, r *http.Request) { s.watch(w, r, owners) }})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, v1alpha1.ErrNotFound, "no such path: "+r.URL.Path)
 	})
@@ -215,6 +229,18 @@ func (s *Server) handler(admitted []int) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, v1alpha1.MaxBody)
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// ownerOnly serves h to the uids the place names as its login's: a login is the owner's, and any
+// other admitted peer, a controller's connector included, is refused (T-5).
+func ownerOnly(owners []int, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !v1alpha1.Admitted(r.Context(), owners) {
+			fail(w, http.StatusForbidden, v1alpha1.ErrLoginForbidden, "the login is the place owner's")
+			return
+		}
+		h(w, r)
+	}
 }
 
 func (s *Server) versions(w http.ResponseWriter, _ *http.Request) {
@@ -252,8 +278,20 @@ func (s *Server) entry(o *object) v1alpha1.Entry {
 		e.Stopped, e.Stopping = s.stopped[o.name], s.stopping[o.name]
 		activity := s.activityLocked(o.name)
 		e.Activity = &activity
+		if bot, ok := o.value.(*declaration.Bot); ok {
+			e.AuthKind = s.authKindLocked(bot)
+		}
 	}
 	return e
+}
+
+// authKindLocked is how a Bot reaches its model (OBJ-9): the place's login where the place keeps a
+// login for the Bot's harness, and the model gateway otherwise. s.mu is held.
+func (s *Server) authKindLocked(bot *declaration.Bot) string {
+	if _, ok := s.logins[bot.Spec.Agent.Harness]; ok {
+		return v1alpha1.AuthKindSubscription
+	}
+	return v1alpha1.AuthKindAPIKey
 }
 
 // entriesLocked answers the objects of kind, or of every kind where kind is empty, sorted by kind and
@@ -864,14 +902,18 @@ func (s *Server) Credential(audience string, life time.Duration) (string, error)
 // cursor is the cursor of the current position. s.mu is held.
 func (s *Server) cursor() string { return s.boot + "." + strconv.FormatUint(s.seq, 10) }
 
-func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) state(w http.ResponseWriter, r *http.Request, owners []int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ageActivityLocked()
 	registrations := s.registrationsLocked()
+	logins := s.loginsLocked()
+	if !v1alpha1.Admitted(r.Context(), owners) {
+		logins = []v1alpha1.Login{}
+	}
 	answer(w, http.StatusOK, v1alpha1.State{
 		Place: s.placeLocked(), Objects: s.entriesLocked(""), Workspaces: s.workspacesLocked(),
-		Bindings: s.bindingsLocked(), Registrations: registrations, Cursor: s.cursor(),
+		Bindings: s.bindingsLocked(), Registrations: registrations, Logins: logins, Cursor: s.cursor(),
 	})
 }
 
@@ -892,6 +934,12 @@ func (s *Server) valueLocked(k changeKey) (any, bool) {
 	case v1alpha1.ChangeBinding:
 		b, ok := s.bindings[k.key]
 		return b, ok
+	case v1alpha1.ChangeLogin:
+		l, ok := s.logins[k.key]
+		if !ok {
+			return nil, false
+		}
+		return l.Login, true
 	default:
 		reg, ok := s.registrations[k.key]
 		if !ok {
@@ -901,7 +949,7 @@ func (s *Server) valueLocked(k changeKey) (any, bool) {
 	}
 }
 
-func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
+func (s *Server) watch(w http.ResponseWriter, r *http.Request, owners []int) {
 	query := r.URL.Query()
 	boot, position, found := strings.Cut(query.Get("after"), ".")
 	after, err := strconv.ParseUint(position, 10, 64)
@@ -918,6 +966,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline := time.NewTimer(time.Duration(wait) * time.Second)
 	defer deadline.Stop()
+	ownerSees := v1alpha1.Admitted(r.Context(), owners)
 	s.mu.Lock()
 	if s.waiters >= maxWaiters {
 		s.mu.Unlock()
@@ -940,6 +989,9 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 			return cmp.Compare(s.changes[a], s.changes[b])
 		}) {
 			if s.changes[k] <= after {
+				continue
+			}
+			if k.typ == v1alpha1.ChangeLogin && !ownerSees {
 				continue
 			}
 			change := v1alpha1.Change{Type: k.typ, Key: k.key}

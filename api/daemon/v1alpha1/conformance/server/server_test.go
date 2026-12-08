@@ -94,6 +94,17 @@ func TestServer(t *testing.T) {
 	t.Run("server/watch/refuses-a-wait-out-of-range", watchRefusesWait)
 	t.Run("server/watch/holds-16-requests-at-once", watchHolds16)
 	t.Run("server/restart/expires-cursors-keys-and-registrations", restartExpires)
+	t.Run("server/logins/answers-each-login", since040(loginsAnswerEach))
+	t.Run("server/logins/reports-what-the-harness-check-finds", since040(loginsReportTheCheck))
+	t.Run("server/logins/a-session-answers-a-url-then-takes-the-code", since040(loginsSessionSignsIn))
+	t.Run("server/logins/refuses-a-second-session-until-the-first-ends", since040(loginsRefuseASecondSession))
+	t.Run("server/logins/takes-one-code-of-the-current-session", since040(loginsTakeOneCode))
+	t.Run("server/logins/a-refused-code-fails-the-session-and-leaves-the-login", since040(loginsRefusedCodeFails))
+	t.Run("server/logins/never-answers-the-code", since040(loginsNeverAnswerTheCode))
+	t.Run("server/logins/answers-an-https-url-alone", since040(loginsAnswerHTTPSAlone))
+	t.Run("server/logins/a-restart-drops-the-session-and-keeps-the-login", since040(loginsRestartDropsTheSession))
+	t.Run("server/logins/are-the-place-owners-alone", since040(loginsAreTheOwnersAlone))
+	t.Run("server/objects/report-each-bots-auth-kind", since040(objectsReportTheAuthKind))
 }
 
 // answer is one answer of the daemon.
@@ -183,12 +194,17 @@ func unique(prefix string) string { return fmt.Sprintf("%s-%d", prefix, names.Ad
 
 // bot is a Bot in interface 1's file form, owned by owner where owner is not empty.
 func bot(name, owner, role string, extra ...string) []byte {
+	return botHarness(name, owner, role, "claude-code", extra...)
+}
+
+// botHarness is bot with the harness named, so a test can place a Bot the place keeps no login for.
+func botHarness(name, owner, role, harness string, extra ...string) []byte {
 	labels := ""
 	if owner != "" {
 		labels = fmt.Sprintf(`,"labels":{%q:%q}`, "bot.garam.sh/managed-by", owner)
 	}
 	return []byte(fmt.Sprintf(`{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":%q%s},`+
-		`"spec":{"persona":{"role":%q},"agent":{"harness":"claude-code"}}%s}`, name, labels, role, strings.Join(extra, "")))
+		`"spec":{"persona":{"role":%q},"agent":{"harness":%q}}%s}`, name, labels, role, harness, strings.Join(extra, "")))
 }
 
 // binding is a binding's body.

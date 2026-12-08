@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,10 @@ import (
 // suite, and the reading of the specification a real client is held against.
 type ReferenceClient struct{}
 
-var _ Client = ReferenceClient{}
+var (
+	_ Client = ReferenceClient{}
+	_ Login  = ReferenceClient{}
+)
 
 // The backoff of T-9: from 1 second, doubling to 30.
 const (
@@ -36,10 +40,16 @@ type answer struct {
 	retryAfter time.Duration
 }
 
-// send makes one request to the socket the environment names (T-2). It answers an error where the
-// daemon gave no answer. Each request has a connection of its own, closed with its answer, so the
-// transport never repeats a request on a connection the daemon closed, and leaves none open.
+// send makes one request with no body to the socket the environment names (T-2).
 func send(ctx context.Context, method, path string, query url.Values) (answer, error) {
+	return exchange(ctx, method, path, query, nil)
+}
+
+// exchange makes one request to the socket the environment names (T-2), with body as JSON where body
+// is not nil. It answers an error where the daemon gave no answer. Each request has a connection of its
+// own, closed with its answer, so the transport never repeats a request on a connection the daemon
+// closed, and leaves none open.
+func exchange(ctx context.Context, method, path string, query url.Values, body []byte) (answer, error) {
 	socket := v1alpha1.SocketPath()
 	client := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
@@ -51,20 +61,27 @@ func send(ctx context.Context, method, path string, query url.Values) (answer, e
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, method, target, nil)
+	var content io.Reader
+	if body != nil {
+		content = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, content)
 	if err != nil {
 		return answer{}, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	response, err := client.Do(request)
 	if err != nil {
 		return answer{}, fmt.Errorf("reach the daemon at %s: %w", socket, err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, v1alpha1.MaxBody))
+	data, err := io.ReadAll(io.LimitReader(response.Body, v1alpha1.MaxBody))
 	if err != nil {
 		return answer{}, fmt.Errorf("read the daemon's answer: %w", err)
 	}
-	a := answer{status: response.StatusCode, body: body}
+	a := answer{status: response.StatusCode, body: data}
 	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds > 0 {
 		a.retryAfter = time.Duration(seconds) * time.Second
 	}
@@ -79,7 +96,11 @@ func (a answer) failure(method, path string) error {
 }
 
 // Check reads discovery (VER-3).
-func (ReferenceClient) Check(ctx context.Context, _ Place) error {
+func (ReferenceClient) Check(ctx context.Context, _ Place) error { return check(ctx, reliesOn) }
+
+// check reads discovery, and answers nil where the daemon serves a release with every feature of
+// wanted (VER-3).
+func check(ctx context.Context, wanted string) error {
 	a, err := send(ctx, http.MethodGet, v1alpha1.VersionsPath, nil)
 	if err != nil {
 		return err
@@ -97,18 +118,22 @@ func (ReferenceClient) Check(ctx context.Context, _ Place) error {
 			served = append(served, v.Version+" "+v.SpecRelease)
 			continue
 		}
-		if covers(v.SpecRelease, reliesOn) {
+		if covers(v.SpecRelease, wanted) {
 			return nil
 		}
 		served = append(served, v.Version+" "+v.SpecRelease)
 	}
 	return fmt.Errorf("%w: it serves [%s], and this client speaks %s %s", ErrUnsupported,
-		strings.Join(served, ", "), v1alpha1.Version, reliesOn)
+		strings.Join(served, ", "), v1alpha1.Version, wanted)
 }
 
-// reliesOn is the release that has every feature ReferenceClient relies on (VER-3): it uses nothing a
-// later release added.
-const reliesOn = "0.1.0"
+// reliesOn is the release that has every feature ReferenceClient relies on (VER-3), but for its sign-in:
+// it uses nothing a later release added. signsInFrom is the release that added logins (LOGIN-1), which
+// its sign-in relies on.
+const (
+	reliesOn    = "0.1.0"
+	signsInFrom = "0.4.0"
+)
 
 // covers says whether release has every feature of wanted: the same major, and a minor no lower. A
 // patch is not compared (VER-3).
@@ -225,7 +250,7 @@ func (v *view) reset(state v1alpha1.State) {
 	objects := make(map[string]v1alpha1.Entry, len(state.Objects))
 	for _, e := range state.Objects {
 		if key, ok := keyOf(e); ok {
-			objects[key] = e
+			objects[key] = normaliseEntry(e)
 		}
 	}
 	v.mu.Lock()
@@ -250,7 +275,7 @@ func (v *view) apply(changes []v1alpha1.Change) {
 			case change.Deleted:
 				delete(v.objects, change.Key)
 			case json.Unmarshal(change.Value, &e) == nil:
-				v.objects[change.Key] = e
+				v.objects[change.Key] = normaliseEntry(e)
 			}
 		}
 	}
@@ -287,6 +312,16 @@ func normalise(p v1alpha1.Place) v1alpha1.Place {
 	return p
 }
 
+// normaliseEntry reads an open enumeration's unknown value as unknown (VER-5).
+func normaliseEntry(e v1alpha1.Entry) v1alpha1.Entry {
+	switch e.AuthKind {
+	case "", v1alpha1.AuthKindSubscription, v1alpha1.AuthKindAPIKey:
+	default:
+		e.AuthKind = unknown
+	}
+	return e
+}
+
 // Claim claims the registration id once, and never again whatever the answer (CLI-6).
 func (c ReferenceClient) Claim(ctx context.Context, place Place, id string) (string, error) {
 	if err := c.Check(ctx, place); err != nil {
@@ -321,4 +356,70 @@ func (c ReferenceClient) Delete(ctx context.Context, place Place, owner, kind, n
 		return a.failure(http.MethodDelete, path)
 	}
 	return nil
+}
+
+// SignIn signs the place in to harness: it starts a session, hands person its url where the url is an
+// https address (CLI-9), and sends person's code once, whatever the answer (CLI-10).
+func (ReferenceClient) SignIn(ctx context.Context, _ Place, harness string, person Person) (v1alpha1.LoginSession, error) {
+	if err := check(ctx, signsInFrom); err != nil {
+		return v1alpha1.LoginSession{}, err
+	}
+	path := v1alpha1.Prefix + "/logins/" + url.PathEscape(harness) + "/session"
+	a, err := send(ctx, http.MethodPost, path, nil)
+	if err != nil {
+		return v1alpha1.LoginSession{}, err
+	}
+	if a.status != http.StatusCreated {
+		return v1alpha1.LoginSession{}, a.failure(http.MethodPost, path)
+	}
+	session, err := sessionOf(a)
+	if err != nil {
+		return session, err
+	}
+	if session.State != v1alpha1.SessionWaitingForCode {
+		return session, fmt.Errorf("the login session is %s: %s", session.State, session.Message)
+	}
+	if !isHTTPS(session.URL) {
+		return session, errors.New("the login session's url is not an https address")
+	}
+	if err := person.Open(session.URL); err != nil {
+		return session, err
+	}
+	code, err := person.Code(ctx)
+	if err != nil {
+		return session, err
+	}
+	body, err := json.Marshal(v1alpha1.LoginCode{ID: session.ID, Code: code})
+	if err != nil {
+		return session, err
+	}
+	a, err = exchange(ctx, http.MethodPost, path+"/code", nil, body)
+	if err != nil {
+		return session, err
+	}
+	if a.status != http.StatusOK {
+		return session, a.failure(http.MethodPost, path+"/code")
+	}
+	if session, err = sessionOf(a); err != nil {
+		return session, err
+	}
+	if session.State != v1alpha1.SessionSucceeded {
+		return session, fmt.Errorf("the login session is %s: %s", session.State, session.Message)
+	}
+	return session, nil
+}
+
+// sessionOf is the session a login's answer carries.
+func sessionOf(a answer) (v1alpha1.LoginSession, error) {
+	var login v1alpha1.Login
+	if err := json.Unmarshal(a.body, &login); err != nil || login.Session == nil {
+		return v1alpha1.LoginSession{}, errors.Join(errors.New("the answer holds no login session"), err)
+	}
+	return *login.Session, nil
+}
+
+// isHTTPS says whether address is an absolute https URL (CLI-9).
+func isHTTPS(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }

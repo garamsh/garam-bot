@@ -50,6 +50,22 @@ type Client interface {
 	Delete(ctx context.Context, place Place, owner, kind, name string) error
 }
 
+// Person is the person a client signs the place in for.
+type Person struct {
+	// Open shows the person the address they sign in at.
+	Open func(url string) error
+	// Code answers the code the person pasted after signing in.
+	Code func(ctx context.Context) (string, error)
+}
+
+// Login is the code of a client that signs the place in to a harness (LOGIN-4 to LOGIN-6). A client
+// that offers no sign-in need not implement it: the cases that sign in skip a client that does not.
+type Login interface {
+	// SignIn starts a session of harness's login, hands person its url, and sends the code person
+	// answers. It answers the session as it last read it, and an error unless the session succeeded.
+	SignIn(ctx context.Context, place Place, harness string, person Person) (v1alpha1.LoginSession, error)
+}
+
 // Case is one test of the client suite.
 type Case struct {
 	// Requirement is the identifier of the requirement in ../../README.md the case tests.
@@ -65,12 +81,16 @@ func Cases() []Case {
 		{Requirement: "CLI-1", Name: "a client reaches the socket the environment names and reads discovery first", run: readsDiscoveryFirst},
 		{Requirement: "CLI-1", Name: "a client reports a daemon of no release it speaks as unsupported, and one it cannot reach as unreachable", run: unsupportedIsNotUnreachable},
 		{Requirement: "CLI-2", Name: "a client ignores unknown members, reads an unknown enumeration value as unknown, and skips an unknown change type", run: ignoresWhatItDoesNotKnow},
+		{Requirement: "CLI-2", Name: "a client reads a Bot's auth kind, and an unknown one as unknown", run: readsTheAuthKind},
 		{Requirement: "CLI-3", Name: "a client whose cursor expired reads the state again and never repeats the cursor", run: rereadsStateOnExpiry},
 		{Requirement: "CLI-4", Name: "a client repeats changes at once after an answer", run: repollsAtOnce},
 		{Requirement: "CLI-4", Name: "a client whose request failed waits from 1 second, doubling to at least 30", run: waitsDoubling},
 		{Requirement: "CLI-4", Name: "a client waits a Retry-After at least", run: waitsRetryAfter},
 		{Requirement: "CLI-5", Name: "a controller's delete names its binding as the owner", run: deleteNamesOwner},
 		{Requirement: "CLI-6", Name: "a client never repeats a claim, after an answer or after none", run: neverRepeatsAClaim},
+		{Requirement: "CLI-1", Name: "a client signs in only at a daemon of release 0.4 or later", run: signsInFrom040},
+		{Requirement: "CLI-9", Name: "a client hands the person an https url alone", run: opensHTTPSAlone},
+		{Requirement: "CLI-10", Name: "a client never repeats a code, after an answer or after none", run: neverRepeatsACode},
 	}
 }
 

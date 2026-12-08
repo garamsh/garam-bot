@@ -1,6 +1,7 @@
 package client
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ type reply struct {
 type request struct {
 	method, path string
 	query        map[string][]string
+	body         string
 }
 
 // daemon is the suite's scripted daemon, on a socket the environment names (T-2). Each route answers
@@ -48,10 +50,15 @@ const (
 	changesGet = "GET " + v1alpha1.Prefix + "/changes"
 )
 
-// entryJSON is an entry of the Bot name.
+// entryJSON is an entry of the Bot name, reaching its model with the place's login.
 func entryJSON(name string) string {
+	return entryAuthKindJSON(name, v1alpha1.AuthKindSubscription)
+}
+
+// entryAuthKindJSON is an entry of the Bot name with the auth kind kind (OBJ-9).
+func entryAuthKindJSON(name, kind string) string {
 	return `{"object":{"apiVersion":"bot.garam.sh/v1alpha1","kind":"Bot","metadata":{"name":"` + name +
-		`","namespace":"default","generation":1},"spec":{"persona":{"role":"Game Lead"},"agent":{"harness":"claude-code"}}},"origin":"api","owner":"cluster","revision":"1"}`
+		`","namespace":"default","generation":1},"spec":{"persona":{"role":"Game Lead"},"agent":{"harness":"claude-code"}}},"origin":"api","owner":"cluster","revision":"1","authKind":"` + kind + `"}`
 }
 
 // stateJSON is a state of the place holding one Bot, at cursor.
@@ -100,8 +107,9 @@ func (d *daemon) otherwise(route string, r reply) {
 
 func (d *daemon) serve(w http.ResponseWriter, r *http.Request) {
 	route := r.Method + " " + r.URL.Path
+	body, _ := io.ReadAll(io.LimitReader(r.Body, v1alpha1.MaxBody))
 	d.mu.Lock()
-	d.requests = append(d.requests, request{method: r.Method, path: r.URL.Path, query: r.URL.Query()})
+	d.requests = append(d.requests, request{method: r.Method, path: r.URL.Path, query: r.URL.Query(), body: string(body)})
 	answer, scripted := reply{}, false
 	if script := d.scripts[route]; len(script) > 0 {
 		answer, d.scripts[route], scripted = script[0], script[1:], true

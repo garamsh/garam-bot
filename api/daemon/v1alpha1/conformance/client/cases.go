@@ -2,10 +2,12 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,6 +152,24 @@ func ignoresWhatItDoesNotKnow(t *testing.T, c Client) {
 	}
 }
 
+// readsTheAuthKind holds OBJ-9 and VER-5: a client reads how each Bot reaches its model, and reads
+// an open enumeration's unknown value as unknown.
+func readsTheAuthKind(t *testing.T, c Client) {
+	s := newScene(t, c)
+	s.d.otherwise(versions, servedRelease("0.4.0"))
+	s.d.otherwise(statePath, reply{status: http.StatusOK, body: `{"place":` + placeJSON + `,"objects":[` +
+		entryAuthKindJSON("mira", v1alpha1.AuthKindSubscription) + `,` + entryAuthKindJSON("nova", "aLaterKind") +
+		`],"workspaces":[],"bindings":[],"registrations":[],"cursor":"boot.1"}`})
+	view := s.watch()
+	s.holds(view, "Bot/mira", "Bot/nova")
+	if got := view.Objects()["Bot/mira"].AuthKind; got != v1alpha1.AuthKindSubscription {
+		t.Fatalf("OBJ-9: a client reads a Bot's auth kind, not %q", got)
+	}
+	if got := view.Objects()["Bot/nova"].AuthKind; got != unknown {
+		t.Fatalf("VER-5: an unknown auth kind is read as unknown, not %q", got)
+	}
+}
+
 func rereadsStateOnExpiry(t *testing.T, c Client) {
 	s := newScene(t, c)
 	s.d.then(statePath, reply{status: http.StatusOK, body: stateJSON("first.1", "mira")}, reply{status: http.StatusOK, body: stateJSON("second.1", "nova")})
@@ -285,6 +305,160 @@ func neverRepeatsAClaim(t *testing.T, c Client) {
 		}
 		if sent := s.d.sent(route); len(sent) != 1 {
 			t.Fatalf("CLI-6: a claim met by %s is not repeated, yet %d were sent", label, len(sent))
+		}
+	}
+}
+
+// The suite's login session, and the routes a sign-in takes.
+const (
+	sessionID    = "9d3e1f2a-5b6c-4d7e-8f90-a1b2c3d4e5f6"
+	sessionStart = "POST " + v1alpha1.Prefix + "/logins/claude-code/session"
+	sessionCode  = "POST " + v1alpha1.Prefix + "/logins/claude-code/session/code"
+	signInURL    = "https://login.example/authorize?state=suite"
+)
+
+// servedRelease is discovery of release.
+func servedRelease(release string) reply {
+	return reply{status: http.StatusOK, body: `{"versions":[{"version":"v1alpha1","specRelease":"` + release + `"}],"daemon":{"version":"suite"},"declaration":{"versions":[]}}`}
+}
+
+// loginReply is a login's answer, with status, carrying a session in state at address.
+func loginReply(status int, state, address string) reply {
+	url := ""
+	if address != "" {
+		url = `,"url":"` + address + `"`
+	}
+	return reply{status: status, body: `{"harness":"claude-code","state":"missing","session":{"id":"` + sessionID + `","state":"` + state + `"` + url +
+		`,"createdAt":"2026-12-06T00:00:00Z","updatedAt":"2026-12-06T00:00:00Z"}}`}
+}
+
+// signer is the client c as a Login, or skips the case where c signs in to no harness.
+func signer(t *testing.T, c Client) Login {
+	t.Helper()
+	login, ok := c.(Login)
+	if !ok {
+		t.Skip("the client signs in to no harness")
+	}
+	return login
+}
+
+// person is a person who pastes code, and the addresses they were shown.
+type person struct {
+	mu     sync.Mutex
+	opened []string
+	asked  int
+	code   string
+}
+
+func (p *person) Person() Person {
+	return Person{
+		Open: func(url string) error {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.opened = append(p.opened, url)
+			return nil
+		},
+		Code: func(context.Context) (string, error) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.asked++
+			return p.code, nil
+		},
+	}
+}
+
+// signIn runs the client's sign-in to claude-code in s, as p.
+func (s *scene) signIn(login Login, p *person) error {
+	s.t.Helper()
+	return s.drive(func() error {
+		_, err := login.SignIn(s.ctx, s.place, "claude-code", p.Person())
+		return err
+	})
+}
+
+func signsInFrom040(t *testing.T, c Client) {
+	login := signer(t, c)
+	for _, release := range []string{"0.3.0", "0.1.0"} {
+		s := newScene(t, c)
+		s.d.otherwise(versions, servedRelease(release))
+		s.d.otherwise(sessionStart, loginReply(http.StatusCreated, v1alpha1.SessionWaitingForCode, signInURL))
+		if err := s.signIn(login, &person{code: "pasted"}); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("VER-3: a sign-in at a daemon of %s, before logins, is unsupported, not %v", release, err)
+		}
+		if sent := s.d.sent(sessionStart); len(sent) > 0 {
+			t.Fatalf("VER-3: a sign-in at a daemon of %s starts no session, yet %d were sent", release, len(sent))
+		}
+	}
+	// Control: at a daemon of 0.4.0, the sign-in runs.
+	s := newScene(t, c)
+	s.d.otherwise(versions, servedRelease("0.4.0"))
+	s.d.then(sessionStart, loginReply(http.StatusCreated, v1alpha1.SessionWaitingForCode, signInURL))
+	s.d.then(sessionCode, loginReply(http.StatusOK, v1alpha1.SessionSucceeded, ""))
+	if err := s.signIn(login, &person{code: "pasted"}); err != nil {
+		t.Fatalf("a sign-in whose session succeeded succeeds: %v", err)
+	}
+}
+
+func opensHTTPSAlone(t *testing.T, c Client) {
+	login := signer(t, c)
+	for _, address := range []string{"http://login.example/authorize", "file:///etc/passwd", "javascript:alert(1)", "https:///no-host"} {
+		s := newScene(t, c)
+		s.d.otherwise(versions, servedRelease("0.4.0"))
+		s.d.then(sessionStart, loginReply(http.StatusCreated, v1alpha1.SessionWaitingForCode, address))
+		s.d.otherwise(sessionCode, loginReply(http.StatusOK, v1alpha1.SessionSucceeded, ""))
+		p := &person{code: "pasted"}
+		if err := s.signIn(login, p); err == nil {
+			t.Fatalf("CLI-9: a sign-in whose session answered %s fails", address)
+		}
+		if len(p.opened) > 0 || p.asked > 0 {
+			t.Fatalf("CLI-9: the person is shown %q alone, yet was shown %v and asked for a code %d times", address, p.opened, p.asked)
+		}
+	}
+	// Control: an https url is handed to the person as the daemon answered it, and their code sent with
+	// the session's id.
+	s := newScene(t, c)
+	s.d.otherwise(versions, servedRelease("0.4.0"))
+	s.d.then(sessionStart, loginReply(http.StatusCreated, v1alpha1.SessionWaitingForCode, signInURL))
+	s.d.then(sessionCode, loginReply(http.StatusOK, v1alpha1.SessionSucceeded, ""))
+	p := &person{code: "pasted#code"}
+	if err := s.signIn(login, p); err != nil {
+		t.Fatalf("a sign-in whose session succeeded succeeds: %v", err)
+	}
+	if len(p.opened) != 1 || p.opened[0] != signInURL {
+		t.Fatalf("CLI-9: the person is shown the session's url, not %v", p.opened)
+	}
+	var body v1alpha1.LoginCode
+	if sent := s.d.sent(sessionCode); len(sent) != 1 || json.Unmarshal([]byte(sent[0].body), &body) != nil || body != (v1alpha1.LoginCode{ID: sessionID, Code: "pasted#code"}) {
+		t.Fatalf("LOGIN-6: the code is sent once, naming the session: %+v", sent)
+	}
+}
+
+func neverRepeatsACode(t *testing.T, c Client) {
+	login := signer(t, c)
+	for label, r := range map[string]reply{
+		"no answer":    {hangUp: true},
+		"a 503":        {status: http.StatusServiceUnavailable, body: `{"error":"temporarily_unavailable","message":"scripted"}`, retryAfter: 1},
+		"a 409":        failure(http.StatusConflict, v1alpha1.ErrLoginNotWaiting),
+		"a failed one": loginReply(http.StatusOK, v1alpha1.SessionFailed, ""),
+	} {
+		s := newScene(t, c)
+		s.d.otherwise(versions, servedRelease("0.4.0"))
+		s.d.then(sessionStart, loginReply(http.StatusCreated, v1alpha1.SessionWaitingForCode, signInURL))
+		s.d.then(sessionCode, r)
+		s.d.otherwise(sessionCode, loginReply(http.StatusOK, v1alpha1.SessionSucceeded, ""))
+		p := &person{code: "pasted"}
+		if err := s.signIn(login, p); err == nil {
+			t.Fatalf("CLI-10: a code met by %s fails the sign-in", label)
+		}
+		for range 20 {
+			s.clk.Advance(time.Hour)
+			time.Sleep(tick)
+		}
+		if sent := s.d.sent(sessionCode); len(sent) != 1 {
+			t.Fatalf("CLI-10: a code met by %s is not repeated, yet %d were sent", label, len(sent))
+		}
+		if p.asked != 1 {
+			t.Fatalf("CLI-10: the person is asked for one code, yet was asked %d times", p.asked)
 		}
 	}
 }
