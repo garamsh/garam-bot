@@ -83,7 +83,7 @@ overrides:
       - "polkit: let a desktop admit a person through pkexec"
     # pacman calls post_install on a first install alone and post_upgrade on an
     # upgrade, so the base scripts' Debian- and rpm-shaped arguments do not reach
-    # them; these read Arch's version argument instead.
+    # them; these split the first install and the upgrade as pacman does.
     scripts:
       postinstall: packaging/archlinux/postinstall.sh
       preremove: packaging/archlinux/preremove.sh

@@ -28,15 +28,13 @@ connector=/etc/garam-bot/admit.d/$(id -u garam-connector)
 case $package in
 *.deb) apt-get install -y -q --no-install-recommends "$package" ;;
 *.rpm) dnf install -y -q --setopt=install_weak_deps=False "$package" ;;
-*.pkg.tar.zst) pacman -U --noconfirm "$package" ;;
-*) fail "$package is neither a .deb, an .rpm, nor an Arch package" ;;
+*) fail "$package is neither a .deb nor a .rpm" ;;
 esac
 [ -f "$connector" ] || fail "the first install did not admit garam-connector"
 garam-bot admit --revoke garam-connector
 case $package in
 *.deb) apt-get install -y -q --no-install-recommends --reinstall "$package" ;;
 *.rpm) dnf reinstall -y -q "$package" ;;
-*.pkg.tar.zst) pacman -U --noconfirm "$package" ;;
 esac
 [ ! -e "$connector" ] || fail "installing again undid the revocation of garam-connector"
 
@@ -141,7 +139,6 @@ garam-bot admit person
 case $package in
 *.deb) apt-get remove -y -q garam-bot-daemon ;;
 *.rpm) dnf remove -y -q garam-bot-daemon ;;
-*.pkg.tar.zst) pacman -R --noconfirm garam-bot-daemon ;;
 esac
 ! systemctl is-active --quiet "$unit" || fail "$unit still runs after the removal"
 [ ! -e /usr/bin/garam-bot ] || fail "/usr/bin/garam-bot is left after the removal"
@@ -151,6 +148,6 @@ case $package in
 	apt-get purge -y -q garam-bot-daemon
 	;;
 esac
-[ ! -e /etc/garam-bot/admit.d ] || fail "who was admitted is left after the purge or removal"
+[ ! -e /etc/garam-bot/admit.d ] || fail "who was admitted is left after the purge or rpm removal"
 
 echo "install test: $package passed"

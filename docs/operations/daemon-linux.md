@@ -151,4 +151,6 @@ Leave `docker` where an engine is installed.
 
 ## Test the packages
 
-`make test-packages` installs each package in a privileged Debian, Fedora and Arch container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package. It configures no workspaces.
+`make test-packages` installs the .deb and .rpm in a privileged Debian and Fedora container that boot systemd, verifies the unit, starts the service, reaches the socket as a member and not as another account, admits and revokes an account whose process was already running, through `pkexec` too, checks that the daemon itself refuses a revoked member of the group, checks the polkit action, checks that installing again does not admit `garam-connector` again, and removes the package.
+
+`make test-package-arch` installs the Arch package in an unprivileged container that runs no systemd, and checks the files, the account and groups `systemd-sysusers` makes and the unit, without starting the service. A privileged Arch container, or systemd inside one, is not run on this host. It configures no workspaces.

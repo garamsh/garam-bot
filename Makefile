@@ -1,4 +1,4 @@
-.PHONY: packages test-packages local-images lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-workspace-access-reference conformance-workspace-access-production conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
+.PHONY: packages test-packages test-package-arch local-images lint format format-fix test test-privileged test-podworkspace test-containerworkspace test-claude-code build build-images toolchain-image proto proto-breaking generate ci hooks conformance-workspace conformance-bot-token conformance-workspace-access conformance-workspace-access-reference conformance-workspace-access-production conformance-hosting conformance-hosting-reference conformance-hosting-production conformance-model-gateway conformance-model-gateway-place conformance-model-gateway-model conformance-model-gateway-apart conformance-daemon conformance-daemon-reference conformance-daemon-production conformance-naru-live
 
 # The toolchain floor every go command below runs under: `go install tool@version`
 # and `go run tool@version` take the toolchain from the tool's own `go.mod` rather
@@ -667,16 +667,14 @@ packages:
 	done
 	@ls -l $(PACKAGE_DIR)/*.deb $(PACKAGE_DIR)/*.rpm $(PACKAGE_DIR)/*.pkg.tar.zst
 
-# Installs each package in a container booted with systemd and runs
+# Installs the .deb and .rpm in a container booted with systemd and runs
 # packaging/test/install.sh there. The container is privileged, which systemd
-# needs, and is removed afterwards. It is not part of `make ci`: it pulls three
+# needs, and is removed afterwards. It is not part of `make ci`: it pulls two
 # images and their packages.
 DEBIAN_TEST_IMAGE = debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 FEDORA_TEST_IMAGE = fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
-ARCH_TEST_IMAGE = archlinux:base@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
 DEBIAN_TEST_SETUP = apt-get update -q && apt-get install -y -q --no-install-recommends systemd curl dbus pkexec polkitd && exec /lib/systemd/systemd
 FEDORA_TEST_SETUP = dnf install -y -q systemd curl util-linux polkit && exec /usr/lib/systemd/systemd
-ARCH_TEST_SETUP = pacman -Syu --noconfirm --needed curl polkit && exec /usr/lib/systemd/systemd
 
 # install_test <image> <setup> <package suffix>
 install_test = set -e; \
@@ -695,7 +693,19 @@ install_test = set -e; \
 test-packages: packages
 	@$(call install_test,$(DEBIAN_TEST_IMAGE),$(DEBIAN_TEST_SETUP),deb)
 	@$(call install_test,$(FEDORA_TEST_IMAGE),$(FEDORA_TEST_SETUP),rpm)
-	@$(call install_test,$(ARCH_TEST_IMAGE),$(ARCH_TEST_SETUP),pkg.tar.zst)
+
+# Installs the Arch package in an unprivileged container that runs no systemd and
+# runs packaging/test/install-arch.sh there. A privileged Arch container, or
+# systemd inside one, crashed this host (sauce, 2026-12-08), and neither is
+# needed to install with pacman and read the files, the account systemd-sysusers
+# makes and the unit. It is not part of `make ci` either.
+ARCH_TEST_IMAGE = archlinux:base@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+
+test-package-arch: packages
+	@package=$$(cd $(PACKAGE_DIR) && ls *.pkg.tar.zst); \
+	docker run --rm \
+		-v '$(CURDIR)/$(PACKAGE_DIR):/packages:ro' -v '$(CURDIR)/packaging/test:/test:ro' \
+		$(ARCH_TEST_IMAGE) /test/install-arch.sh "/packages/$$package"
 
 # Builds the images on this machine's engine (build-images) and prints the line
 # of /etc/garam-bot/daemon.env that names them. Both are named by digest, as
