@@ -1,6 +1,6 @@
-# ADR 0056: A PC workspace gets the user's Claude login from a folder of its own, mounted read and write
+# ADR 0056: A PC workspace gets the user's Claude login from a folder of its own
 
-> Status: accepted; the sign-in and the mount amended by ADR 0058, the write path by ADR 0059
+> Status: accepted; the sign-in and the mount amended by ADR 0058, the write path and the login at mvmd by ADR 0059
 > Date: 2026-12-06
 
 ## Context
@@ -11,7 +11,7 @@ At a PC, interface 2's `model.userLogin` has the harness use the user's own logi
 
 `--user-login-dir` names a folder of the engine's host. Each workspace made from the `claude-code` image while it is set:
 
-- mounts the folder at `/claude-login`. This record first mounted it **read and write**, as `CLAUDE_CONFIG_DIR`, because a login that refreshes rewrites its credentials file. ADR 0058 mounts it read-only instead, since the official long-lived token it signs in with has no refresh token, and the harness writes nothing there: its `CLAUDE_CONFIG_DIR` is the Bot's own folder, `/workspace/.claude`, on the Bot's own volume (ADR 0059).
+- mounts the folder read-only at `/claude-login` (ADR 0058). The official long-lived token it holds has no refresh token, so nothing is written back, and the harness writes nothing there: its `CLAUDE_CONFIG_DIR` is the Bot's own folder, `/workspace/.claude`, on the Bot's own volume (ADR 0059).
 - has `HOME` at `/workspace/.home`, on its data volume, so what the harness writes under its home outlives the container.
 
 The folder is given to the user the workspace image runs as, `65532`, and signed in once: through interface 12's login session, which the daemon runs against it (ADR 0058), or by hand ([daemon-linux.md](../../operations/daemon-linux.md)). The engine does the mount, so the daemon's account reaches the folder only through the login runs of ADR 0058, and the engine refuses a folder that does not exist. The daemon takes the flag at a PC alone.
@@ -30,7 +30,7 @@ Rejected:
 - Every `claude-code` Bot of the place shares one login, and its harness and tools can read it and send it wherever the workspace's network reaches. The mount is read-only (ADR 0058), so no Bot changes it for the others. The user trusts each such Bot with the account.
 - The harness keeps no session file or setting in the folder: each Bot keeps its own records on its own volume, which interface 3's `Delete` of its workspace removes (ADR 0059). The daemon's login runs hold a lock of their own (ADR 0058).
 - The harness reaches its model only where the workspace has the network (ADR 0055).
-- The login stays on the user's computer: garam-bot copies it into no image, volume or message, and the harness alone sends it, to its provider.
+- The login stays on the user's computer: garam-bot copies it into no image, volume or message, but for the read-only disk of its own that carries the token to an mvmd Machine (ADR 0059), and the harness alone sends it, to its provider.
 - The workspace's user is the image's, so another image user needs the folder given to it again.
 - A host with user-namespace remapping, rootless Podman or an enforcing SELinux has not been tried.
 
