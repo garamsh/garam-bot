@@ -249,8 +249,9 @@ func parseStore(out []byte) (daemon.LoginFinding, []byte) {
 }
 
 // verdictOf reads the harness's JSON result. Only a run that exits 0 with a result that is no error
-// verifies the token; only the provider's 401 or 403 refuses it; anything else, such as an overloaded
-// or unreachable provider, is no verdict (LOGIN-2).
+// verifies the token; only the provider's 401, or an authentication_error, refuses it; anything else,
+// such as an overloaded or unreachable provider, is no verdict (LOGIN-2). A 403 is no verdict too: no
+// live run has shown whether the provider answers a dead token or a refused model or plan with it.
 func verdictOf(code int, out []byte) daemon.LoginVerdict {
 	var result struct {
 		Type      string `json:"type"`
@@ -265,8 +266,7 @@ func verdictOf(code int, out []byte) daemon.LoginVerdict {
 	switch {
 	case code == 0 && !result.IsError:
 		return daemon.VerdictVerified
-	case result.Status == 401 || result.Status == 403 ||
-		result.ErrorType == "authentication_error" || result.ErrorType == "permission_error":
+	case result.Status == 401 || result.ErrorType == "authentication_error":
 		return daemon.VerdictRefused
 	}
 	return daemon.VerdictInconclusive

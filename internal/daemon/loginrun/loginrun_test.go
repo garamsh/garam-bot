@@ -275,14 +275,16 @@ func TestVerdictOf(t *testing.T) {
 		out  string
 		want daemon.LoginVerdict
 	}{
-		"an answer":              {0, verified, daemon.VerdictVerified},
-		"a 401":                  {1, refused, daemon.VerdictRefused},
-		"a 403":                  {1, `{"type":"result","is_error":true,"api_error_status":403}`, daemon.VerdictRefused},
-		"a rate limit":           {1, `{"type":"result","is_error":true,"api_error_status":429}`, daemon.VerdictInconclusive},
-		"an error that exits 0":  {0, `{"type":"result","is_error":true}`, daemon.VerdictInconclusive},
-		"an answer that fails":   {1, verified, daemon.VerdictInconclusive},
-		"no JSON":                {0, "OK", daemon.VerdictInconclusive},
-		"JSON that is no result": {0, `{"is_error":false}`, daemon.VerdictInconclusive},
+		"an answer":               {0, verified, daemon.VerdictVerified},
+		"a 401":                   {1, refused, daemon.VerdictRefused},
+		"an authentication error": {1, `{"type":"result","is_error":true,"api_error_type":"authentication_error"}`, daemon.VerdictRefused},
+		"a 403":                   {1, `{"type":"result","is_error":true,"api_error_status":403}`, daemon.VerdictInconclusive},
+		"a permission error":      {1, `{"type":"result","is_error":true,"api_error_type":"permission_error"}`, daemon.VerdictInconclusive},
+		"a rate limit":            {1, `{"type":"result","is_error":true,"api_error_status":429}`, daemon.VerdictInconclusive},
+		"an error that exits 0":   {0, `{"type":"result","is_error":true}`, daemon.VerdictInconclusive},
+		"an answer that fails":    {1, verified, daemon.VerdictInconclusive},
+		"no JSON":                 {0, "OK", daemon.VerdictInconclusive},
+		"JSON that is no result":  {0, `{"is_error":false}`, daemon.VerdictInconclusive},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, c.want, verdictOf(c.code, []byte("noise\n"+c.out+"\n")))
