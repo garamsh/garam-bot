@@ -37,7 +37,7 @@ The lead settled the points that decision left open (garam-bot#1450 part 4): the
    - its own memory files and settings in its configuration folder.
 
    Earlier tasks' transcripts stay in the configuration folder, and the model does not see them.
-5. **Nothing removes a task's worktree before its volume goes.** A worktree outlives its task, uncommitted changes included, until the Bot's volume is deleted. Pruning is a follow-up.
+5. **Nothing removes a task's worktree before its volume goes.** A worktree outlives its task, uncommitted changes included, until the Bot's volume is deleted. Pruning is garam-bot#1469.
 6. **What removes a Bot's records.**
    - Interface 3's `Delete` of the Bot's workspace removes its data volume, and the records with it (LIFE-4). The daemon calls it when the Bot is gone, deleted or no longer assigned (garam-bot#1439, interface 7's "What the server deletes").
    - Interface 2's session `DELETE` (SES-3) removes nothing of the volume: a caller sends it on every change of the session's spec, so records removed there would be lost on every reconnect.
@@ -63,7 +63,7 @@ Rejected:
 
 - No Bot reads or changes another Bot's settings, sessions or transcripts: each sits on a volume that only that Bot's workspace mounts.
 - A Bot with an earlier task in its conversation no longer has it: work that should carry over is merged into `main` or written to its memory files. A Bot's first task after the change starts a new conversation.
-- A Bot's volume grows with every task until pruning exists, since worktrees are kept.
+- A Bot's volume grows with every task until pruning exists (garam-bot#1469), since worktrees are kept.
 - A `Task` Bot pays for a new workspace on every task: an image start, a helper install and an empty volume.
 - A `Task` workspace whose task never ends stays until the next acquire or until the Bot is gone.
 - The `claude-code` image grows by `git`.
